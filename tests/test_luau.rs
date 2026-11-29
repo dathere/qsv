@@ -366,6 +366,103 @@ fn luau_map_repeated_column_reads() {
 }
 
 #[test]
+fn luau_map_deleted_column_stays_deleted() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_deleted_column_stays_deleted",
+        luau_lazy_binding_rows(),
+        &[
+            "r",
+            "local l = letter; letter = nil; col.number = nil; return tostring(letter) .. \
+             tostring(col.number)",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "nilnil"],
+        svec!["b", "24", "nilnil"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_helper_write_to_column_global_resets_next_row() {
+    let wrk = Workdir::new("luau_map_helper_write_to_column_global_resets_next_row");
+    wrk.create("data.csv", luau_lazy_binding_rows());
+    wrk.create_from_string("x.json", r#"{"k": 1}"#);
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("r")
+        .arg(r#"if _IDX == 1 then qsv_loadjson("letter", "x.json") end; return type(letter)"#)
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "table"],
+        svec!["b", "24", "string"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_end_after_no_rows_sees_begin_globals_and_builtins() {
+    // `type` is both a column and a builtin; with no rows, END still sees the builtin
+    let (got, end) = luau_lazy_binding_run(
+        "luau_map_end_after_no_rows_sees_begin_globals_and_builtins",
+        vec![svec!["letter", "type"]],
+        &[
+            "r",
+            "--begin",
+            "letter = 'x'",
+            "--end",
+            "return letter .. type(1)",
+            "return 1",
+        ],
+    );
+    assert_eq!(got, vec![svec!["letter", "type", "r"]]);
+    assert_eq!(end, "xnumber\n");
+}
+
+#[test]
+fn luau_map_non_utf8_col_key_misses() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_non_utf8_col_key_misses",
+        luau_lazy_binding_rows(),
+        &["r", "return tostring(col[string.char(255)])"],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "nil"],
+        svec!["b", "24", "nil"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_user_date_module_sees_column_globals() {
+    // an existing date.lua is the user's own module, not the bundled LuaDate library
+    let wrk = Workdir::new("luau_map_user_date_module_sees_column_globals");
+    wrk.create("data.csv", luau_lazy_binding_rows());
+    wrk.create_from_string(
+        "date.lua",
+        r#"return { get = function() return rawget(getfenv(2), "letter") end }"#,
+    );
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("r")
+        .arg(r#"local d = require "./date"; return tostring(d.get())"#)
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "a"],
+        svec!["b", "24", "b"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn luau_map_random_access_global_changed_by_begin_function() {
     let wrk = Workdir::new("luau_map_random_access_global_changed_by_begin_function");
     wrk.create(

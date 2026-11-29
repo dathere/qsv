@@ -239,7 +239,7 @@ fi
 # luau side of the pairs is skipped.
 has_py_luau=0
 if [[ "$has_python" -eq 1 ]]; then
-  if [[ "$py_raw_version" == *"Luau"* ]]; then
+  if "$qsv_py_bin" luau --help &>/dev/null; then
     has_py_luau=1
   else
     echo "NOTE: $qsv_py_bin lacks the luau feature - skipping the luau side of the luau/py pairs."

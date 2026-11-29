@@ -796,12 +796,17 @@ fn sequential_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
-    // create the header keys once, not on every row
-    let header_keys = headers
-        .iter()
-        .take(orig_headers_count)
-        .map(|h| luau.create_string(h))
-        .collect::<mlua::Result<Vec<_>>>()?;
+    // create the header keys once, not on every row. Without headers, `headers` is the first
+    // data row and the named keys are never used.
+    let header_keys = if rconfig.no_headers {
+        Vec::new()
+    } else {
+        headers
+            .iter()
+            .take(orig_headers_count)
+            .map(|h| luau.create_string(h))
+            .collect::<mlua::Result<Vec<_>>>()?
+    };
     let col_key = luau.create_string("col")?;
 
     // main loop
@@ -1215,12 +1220,17 @@ fn random_access_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
-    // create the header keys once, not on every row
-    let header_keys = headers
-        .iter()
-        .take(orig_headers_count)
-        .map(|h| luau.create_string(h))
-        .collect::<mlua::Result<Vec<_>>>()?;
+    // create the header keys once, not on every row. Without headers, `headers` is the first
+    // data row and the named keys are never used.
+    let header_keys = if rconfig.no_headers {
+        Vec::new()
+    } else {
+        headers
+            .iter()
+            .take(orig_headers_count)
+            .map(|h| luau.create_string(h))
+            .collect::<mlua::Result<Vec<_>>>()?
+    };
     let col_key = luau.create_string("col")?;
 
     // check if qsv_break() was called in the MAIN script

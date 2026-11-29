@@ -91,6 +91,129 @@ fn luau_map_idx() {
 }
 
 #[test]
+fn luau_map_global_changed_by_begin_function() {
+    let wrk = Workdir::new("luau_map_global_changed_by_begin_function");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["letter", "number"],
+            svec!["a", "13"],
+            svec!["b", "24"],
+            svec!["c", "72"],
+            svec!["d", "7"],
+        ],
+    );
+    // the MAIN script only reads count; inc() changes it during the same row
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("count")
+        .arg("--begin")
+        .arg("count = 0; function inc() count = count + 1 end")
+        .arg("inc(); return count")
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "count"],
+        svec!["a", "13", "1"],
+        svec!["b", "24", "2"],
+        svec!["c", "72", "3"],
+        svec!["d", "7", "4"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_column_global_set_in_begin() {
+    let wrk = Workdir::new("luau_map_column_global_set_in_begin");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["letter", "number"],
+            svec!["a", "13"],
+            svec!["b", "24"],
+            svec!["c", "72"],
+        ],
+    );
+    // each row's value must replace the one BEGIN gave the column's global
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("copy")
+        .arg("--begin")
+        .arg(r#"letter = "x""#)
+        .arg("return letter")
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "copy"],
+        svec!["a", "13", "a"],
+        svec!["b", "24", "b"],
+        svec!["c", "72", "c"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_setfenv_does_not_leak_into_later_rows() {
+    let wrk = Workdir::new("luau_map_setfenv_does_not_leak_into_later_rows");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["letter", "number"],
+            svec!["a", "13"],
+            svec!["b", "24"],
+            svec!["c", "72"],
+        ],
+    );
+    // the environment set by setfenv() must not carry over to the next row
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("copy")
+        .arg(r#"local l = letter; setfenv(1, {letter = "stale", setfenv = setfenv}); return l"#)
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "copy"],
+        svec!["a", "13", "a"],
+        svec!["b", "24", "b"],
+        svec!["c", "72", "c"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_random_access_global_changed_by_begin_function() {
+    let wrk = Workdir::new("luau_map_random_access_global_changed_by_begin_function");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["letter", "number"],
+            svec!["a", "13"],
+            svec!["b", "24"],
+            svec!["c", "72"],
+        ],
+    );
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("count")
+        .arg("--begin")
+        .arg("qsv_autoindex(); count = 0; function inc() count = count + 1 end; _INDEX = _LASTROW")
+        .arg("inc(); _INDEX = _INDEX - 1; return count")
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "count"],
+        svec!["c", "72", "1"],
+        svec!["b", "24", "2"],
+        svec!["a", "13", "3"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn luau_aggregation() {
     let wrk = Workdir::new("luau");
     wrk.create(

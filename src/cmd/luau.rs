@@ -590,7 +590,10 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     luau.set_compiler(luau_compiler.clone());
 
     let globals = luau.globals();
-    globals.set_safeenv(true);
+    // safeenv must stay off: under it, Luau resolves a global the chunk only reads (e.g. _IDX,
+    // a column name set in BEGIN, a global changed by a function) once, when the chunk is
+    // loaded. The MAIN script is loaded once and called per row, so it would see stale values.
+    globals.set_safeenv(false);
 
     // check the QSV_CKAN_API environment variable
     let ckan_api = if let Ok(api) = std::env::var("QSV_CKAN_API") {
@@ -766,6 +769,18 @@ fn sequential_mode(
     let col = luau.create_table_with_capacity(headers_count, 1)?;
     col.set_safeenv(true);
 
+    // load the bytecode into a function once; re-loading it per row deserializes it every time.
+    // Keep its environment so each row starts in it even if the script called setfenv().
+    let main_fn = if debug_enabled {
+        None
+    } else {
+        let main_fn = luau.load(&main_bytecode).into_function()?;
+        let main_env = main_fn
+            .environment()
+            .ok_or("MAIN script has no environment")?;
+        Some((main_fn, main_env))
+    };
+
     let flag_no_globals = args.flag_no_globals;
     let flag_remap = args.flag_remap;
     let no_headers = rconfig.no_headers;
@@ -837,8 +852,12 @@ fn sequential_mode(
                     Err(mlua::Error::RuntimeError(error_msg))
                 },
             }
+        } else if let Some((main_fn, main_env)) = &main_fn {
+            main_fn
+                .set_environment(main_env.clone())
+                .and_then(|_| main_fn.call::<Value>(()))
         } else {
-            luau.load(&main_bytecode).eval()
+            unreachable!("main_fn is loaded whenever debug is disabled")
         };
 
         let row_errored = computed_result.is_err();
@@ -1162,6 +1181,18 @@ fn random_access_mode(
     let col = luau.create_table_with_capacity(headers_count, 1)?;
     col.set_safeenv(true);
 
+    // load the bytecode into a function once; re-loading it per row deserializes it every time.
+    // Keep its environment so each row starts in it even if the script called setfenv().
+    let main_fn = if debug_enabled {
+        None
+    } else {
+        let main_fn = luau.load(&main_bytecode).into_function()?;
+        let main_env = main_fn
+            .environment()
+            .ok_or("MAIN script has no environment")?;
+        Some((main_fn, main_env))
+    };
+
     let flag_no_globals = args.flag_no_globals;
     let flag_remap = args.flag_remap;
     let no_headers = rconfig.no_headers;
@@ -1219,8 +1250,12 @@ fn random_access_mode(
 
         computed_result = if debug_enabled {
             luau.load(main_script).eval()
+        } else if let Some((main_fn, main_env)) = &main_fn {
+            main_fn
+                .set_environment(main_env.clone())
+                .and_then(|_| main_fn.call::<Value>(()))
         } else {
-            luau.load(&main_bytecode).eval()
+            unreachable!("main_fn is loaded whenever debug is disabled")
         };
 
         let row_errored = computed_result.is_err();

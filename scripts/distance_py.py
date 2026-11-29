@@ -14,4 +14,4 @@ def distance(latitude, longitude):
         lon = float(longitude)
     except ValueError:
         return ""
-    return "%.6f" % math.sqrt((lat - 40.7128) ** 2 + (lon + 74.006) ** 2)
+    return f"{math.sqrt((lat - 40.7128) ** 2 + (lon + 74.006) ** 2):.6f}"

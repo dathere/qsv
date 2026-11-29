@@ -1671,7 +1671,8 @@ if [[ "$has_python" -eq 1 ]]; then
   # whole command, not just the interpreter: py also builds a dict of every column for each
   # row, while luau hands a value to Luau only when the script reads it.
   #   luau_passthrough / py_passthrough: map x 1 (per-row overhead)
-  #   luau_upper / py_upper: uppercase one column
+  #   luau_upper / py_upper: uppercase one column (Descriptor is ASCII-only in the sample;
+  #     Luau's string.upper only changes ASCII letters, Python's str.upper any letter)
   #   luau_distance / py_distance: parse two floats, square root, format
   #   luau_filter_col / py_filter: the same col['Location'] == '' expression
   #   luau_dateformat / py_dateformat: one day-of-week column; LuaDate vs Python's datetime,
@@ -1687,9 +1688,10 @@ if [[ "$has_python" -eq 1 ]]; then
     # shellcheck disable=SC2016
     printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$QSVBM_ROWCOUNT" && test "$("$QSVBM_QSV" headers --just-names "$QSVBM_STDOUT" | tail -n 1)" = %q && test "$("$QSVBM_QSV" search --select %q . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = %s' "$1" "$1" "$nonempty_src"
   }
-  # the rows with an empty Location, counted independently with search
+  # exactly the rows with an empty Location: as many as search counts in $data, and none
+  # with a Location (a filter only keeps input rows, so together they pin the row set)
   # shellcheck disable=SC2016
-  verify_filter_location=$(printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$("$QSVBM_QSV" search --select Location %q %q | "$QSVBM_QSV" count)"' '^$' "$data")
+  verify_filter_location=$(printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$("$QSVBM_QSV" search --select Location %q %q | "$QSVBM_QSV" count)" && test "$("$QSVBM_QSV" search --select Location . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = 0' '^$' "$data")
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
   run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
   run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"

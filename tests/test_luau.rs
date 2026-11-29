@@ -333,6 +333,22 @@ fn luau_map_column_named_like_a_builtin() {
 }
 
 #[test]
+fn luau_map_deleted_builtin_named_column_shows_builtin() {
+    // deleting the `type` column global uncovers the type() builtin for the rest of the row
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_deleted_builtin_named_column_shows_builtin",
+        vec![svec!["type", "number"], svec!["a", "13"], svec!["b", "24"]],
+        &["t", "local v = type; type = nil; return v .. type(1)"],
+    );
+    let expected = vec![
+        svec!["type", "number", "t"],
+        svec!["a", "13", "anumber"],
+        svec!["b", "24", "bnumber"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn luau_map_column_named_col() {
     let (got, _) = luau_lazy_binding_run(
         "luau_map_column_named_col",
@@ -458,8 +474,10 @@ fn luau_eager_binding_envvar_forces_eager() {
         });
         std::fs::create_dir_all(&log_dir).unwrap();
         let mut cmd = wrk.command("luau");
+        // a QSV_DOTENV_PATH profile could otherwise set QSV_LUAU_EAGER_BINDING
         cmd.env("QSV_LOG_LEVEL", "info")
             .env("QSV_LOG_DIR", &log_dir)
+            .env("QSV_DOTENV_PATH", "<NONE>")
             .arg("map")
             .arg("r")
             .arg("return letter .. col.number")
@@ -470,7 +488,12 @@ fn luau_eager_binding_envvar_forces_eager() {
             cmd.env_remove("QSV_LUAU_EAGER_BINDING");
         }
         wrk.assert_success(&mut cmd);
-        let log = std::fs::read_to_string(log_dir.join("qsv_rCURRENT.log")).unwrap();
+        // the log is named after the binary under test (qsv, qsvlite, qsvdp, ...)
+        let log_name = format!(
+            "{}_rCURRENT.log",
+            wrk.qsv_bin().file_stem().unwrap().to_string_lossy()
+        );
+        let log = std::fs::read_to_string(log_dir.join(log_name)).unwrap();
         log.lines()
             .find_map(|line| {
                 line.split_once("Column binding: ")

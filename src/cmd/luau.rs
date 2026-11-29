@@ -829,13 +829,12 @@ impl RowBinder {
                 deleted.clone(),
             );
             let fill_fn = luau.create_function(move |lua, (t, k): (mlua::Table, Value)| {
+                // a column set to nil falls through to the fallback (e.g. a builtin of its name)
                 if let Value::String(s) = &k
                     && let Some(&i) = ni.get(&*s.as_bytes())
                     && bnd.get()
+                    && !del.borrow().contains(&*s.as_bytes())
                 {
-                    if del.borrow().contains(&*s.as_bytes()) {
-                        return Ok(Value::Nil);
-                    }
                     let v =
                         Value::String(lua.create_string(cur.borrow().get(i).unwrap_or_default())?);
                     t.raw_set(k, v.clone())?;

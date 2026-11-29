@@ -11232,7 +11232,7 @@ const NAN_BLIND_MINMAX_STATS: [&str; 5] = ["min", "max", "range", "sort_order", 
 #[test]
 fn stats_nan_cells_are_skipped_by_min_max() {
     // a leading NaN used to seed min AND max, and every later comparison against NaN is
-    // false, so both stayed NaN for good; a NaN later on broke the sort_order instead
+    // false, so both stayed NaN for good; NaN cells elsewhere must stay harmless too
     let without = stats_first_row("stats_nan_min_max_without", "v\n1.5\n3.5\n4.5\n", &[]);
     assert_eq!(
         NAN_BLIND_MINMAX_STATS.map(|s| without[s].as_str()),

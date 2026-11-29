@@ -442,6 +442,32 @@ fn sniff_flexible_json() {
 }
 
 #[test]
+fn sniff_header_narrower_than_data_json() {
+    // csv-nose < 2 took a header row narrower than the data for preamble, so the first data
+    // row became the header (`fields` = ["alice","30","NY","x"], preamble_rows = 1). Since
+    // csv-nose 2 the header is kept and padded with placeholders, and `fields`, `types` and
+    // `num_fields` always agree on the width.
+    let wrk = Workdir::new("sniff_header_narrower_than_data_json");
+    wrk.create_from_string(
+        "narrow.csv",
+        "name,age\nalice,30,NY,x\nbob,40,LA,y\ncarol,50,SF,z\ndave,60,DC,w\neve,70,TX,v\n",
+    );
+
+    let mut cmd = wrk.command("sniff");
+    cmd.arg("--json").arg("narrow.csv");
+    let got: serde_json::Value = serde_json::from_str(&wrk.stdout::<String>(&mut cmd)).unwrap();
+
+    assert_eq!(got["header_row"], true);
+    assert_eq!(got["preamble_rows"], 0);
+    assert_eq!(got["num_fields"], 4);
+    assert_eq!(
+        got["fields"],
+        serde_json::json!(["name", "age", "field_3", "field_4"])
+    );
+    assert_eq!(got["types"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn sniff_pretty_json() {
     let wrk = Workdir::new("sniff_pretty_json");
     let test_file = wrk.load_test_file("snifftest.csv");

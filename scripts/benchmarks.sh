@@ -1688,10 +1688,10 @@ if [[ "$has_python" -eq 1 ]]; then
     # shellcheck disable=SC2016
     printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$QSVBM_ROWCOUNT" && test "$("$QSVBM_QSV" headers --just-names "$QSVBM_STDOUT" | tail -n 1)" = %q && test "$("$QSVBM_QSV" search --select %q . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = %s' "$1" "$1" "$nonempty_src"
   }
-  # exactly the rows with an empty Location: as many as search counts in $data, and none
-  # with a Location (a filter only keeps input rows, so together they pin the row set)
+  # exactly the rows with an empty Location, in order: byte-identical to an independent
+  # search of $data (both are written by qsv's CSV writer)
   # shellcheck disable=SC2016
-  verify_filter_location=$(printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$("$QSVBM_QSV" search --select Location %q %q | "$QSVBM_QSV" count)" && test "$("$QSVBM_QSV" search --select Location . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = 0' '^$' "$data")
+  verify_filter_location=$(printf '"$QSVBM_QSV" search --select Location %q %q | cmp -s - "$QSVBM_STDOUT"' '^$' "$data")
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
   run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
   run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"

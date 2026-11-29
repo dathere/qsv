@@ -7273,7 +7273,12 @@ impl TypedMinMax {
                 self.floats.add(float_val);
             },
             TFloat => {
-                self.floats.add(float_val);
+                // a "NaN" cell is skipped, as the mean skips it: MinMax seeds min AND max from
+                // the first sample, and every later `<`/`>` against NaN is false, so a leading
+                // NaN would pin both at NaN (and make chunk merges order-dependent).
+                if !float_val.is_nan() {
+                    self.floats.add(float_val);
+                }
             },
             // TString length & lex captured above.
             TString | TNull => {},

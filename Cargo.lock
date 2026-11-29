@@ -1994,7 +1994,7 @@ dependencies = [
 [[package]]
 name = "csvs_convert"
 version = "0.13.2"
-source = "git+https://github.com/jqnatividad/csvs_convert?branch=replace-streaming-stats-redux#b79a454214ce4f6bfb3f9f021f5eb4b164d207b2"
+source = "git+https://github.com/jqnatividad/csvs_convert?branch=replace-streaming-stats-redux#beff38ed969892406c44bc96682d9570ccf84cf4"
 dependencies = [
  "chrono",
  "counter",
@@ -7122,9 +7122,9 @@ dependencies = [
 
 [[package]]
 name = "qsv-stats"
-version = "0.57.1"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "725b4c79f26b87f7e521d8ebe8a600c666c08453478ff93beb6fecbb4e836a11"
+checksum = "42d17b151c7540171d5a67adda777b029fb3ac5612b38347ea678db0edba75c4"
 dependencies = [
  "compact_bytes",
  "hashbrown 0.17.1",

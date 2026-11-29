@@ -11226,6 +11226,96 @@ fn stats_nan_cell_after_integers_keeps_the_integer_total() {
     );
 }
 
+/// The min/max-derived stats columns, which must also skip a "NaN" cell.
+const NAN_BLIND_MINMAX_STATS: [&str; 5] = ["min", "max", "range", "sort_order", "sortiness"];
+
+#[test]
+fn stats_nan_cells_are_skipped_by_min_max() {
+    // a leading NaN used to seed min AND max, and every later comparison against NaN is
+    // false, so both stayed NaN for good; a NaN later on broke the sort_order instead
+    let without = stats_first_row("stats_nan_min_max_without", "v\n1.5\n3.5\n4.5\n", &[]);
+    assert_eq!(
+        NAN_BLIND_MINMAX_STATS.map(|s| without[s].as_str()),
+        ["1.5", "4.5", "3", "Ascending", "1"]
+    );
+    for (name, csv) in [
+        ("first", "v\nNaN\n1.5\n3.5\n4.5\n"),
+        ("middle", "v\n1.5\nnan\n3.5\n4.5\n"),
+        ("last", "v\n1.5\n3.5\n4.5\nNAN\n"),
+    ] {
+        let with = stats_first_row(&format!("stats_nan_min_max_{name}"), csv, &[]);
+        for stat in NAN_BLIND_MINMAX_STATS {
+            assert_eq!(with[stat], without[stat], "{stat} (NaN {name})");
+        }
+    }
+    // a NaN after integers widens the column to Float without becoming its min/max
+    let row = stats_first_row("stats_nan_min_max_after_ints", "v\n1\n2\nNaN\n", &[]);
+    assert_eq!(
+        [&row["type"], &row["min"], &row["max"], &row["sort_order"]],
+        ["Float", "1.0", "2.0", "Ascending"]
+    );
+}
+
+#[test]
+fn stats_all_nan_column_has_no_min_max() {
+    // like an all-NULL column: no min, max, range or sort order, rather than "NaN"
+    let row = stats_first_row("stats_all_nan_column_has_no_min_max", "v\nNaN\nnan\n", &[]);
+    assert_eq!(row["type"], "Float");
+    for stat in NAN_BLIND_MINMAX_STATS {
+        assert_eq!(row[stat], "", "{stat}");
+    }
+}
+
+#[test]
+fn stats_nan_first_chunk_does_not_pin_merged_min_max() {
+    // an indexed file runs in parallel chunks; neither the chunk that starts with a NaN nor
+    // NaN-only chunks in the middle (an empty float MinMax) may skew the merged min/max
+    let ascending =
+        |r: std::ops::RangeInclusive<i32>| -> String { r.map(|i| format!("{i}.5\n")).collect() };
+    for (name, csv, max, range) in [
+        (
+            "nan_first",
+            format!("v\nNaN\n{}", ascending(1..=3999)),
+            "3999.5",
+            "3998",
+        ),
+        (
+            "nan_block_middle",
+            format!(
+                "v\n{}{}{}",
+                ascending(1..=1000),
+                "NaN\n".repeat(2000),
+                ascending(1001..=2000)
+            ),
+            "2000.5",
+            "1999",
+        ),
+    ] {
+        let wrk = Workdir::new(&format!("stats_nan_chunk_min_max_{name}"));
+        wrk.create_from_string("d.csv", &csv);
+        let mut idx = wrk.command("index");
+        idx.arg("d.csv");
+        wrk.assert_success(&mut idx);
+        let mut cmd = wrk.command("stats");
+        cmd.args(["--jobs", "4"]).arg("d.csv");
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        let row: std::collections::HashMap<_, _> =
+            got[0].iter().cloned().zip(got[1].iter().cloned()).collect();
+        assert_eq!(
+            [
+                &row["type"],
+                &row["min"],
+                &row["max"],
+                &row["range"],
+                &row["sort_order"],
+                &row["sortiness"]
+            ],
+            ["Float", "1.5", max, range, "Ascending", "1"],
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn stats_weighted_nan_cells_are_skipped() {
     // one NaN value used to blank the weighted mean and stddev of the whole column

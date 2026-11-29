@@ -796,6 +796,18 @@ fn sequential_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
+    // create the header keys once, not on every row. Without headers, `headers` is the first
+    // data row and the named keys are never used.
+    let header_keys = if rconfig.no_headers {
+        Vec::new()
+    } else {
+        headers
+            .iter()
+            .take(orig_headers_count)
+            .map(|h| luau.create_string(h))
+            .collect::<mlua::Result<Vec<_>>>()?
+    };
+    let col_key = luau.create_string("col")?;
 
     // main loop
     // without an index, we stream the CSV in sequential order
@@ -822,16 +834,16 @@ fn sequential_mode(
             // iterate by header so missing trailing fields become "" rather than
             // retaining a stale binding from a prior, longer row.
             // Only original columns; appended map output columns aren't in the input.
-            for (i, h) in headers.iter().take(orig_headers_count).enumerate() {
-                col.raw_set(h, record.get(i).unwrap_or_default())?;
+            for (i, key) in header_keys.iter().enumerate() {
+                col.raw_set(key, record.get(i).unwrap_or_default())?;
             }
         }
-        globals.raw_set("col", &col)?;
+        globals.raw_set(&col_key, &col)?;
 
         // Updating global
         if !flag_no_globals && !no_headers {
-            for (i, h) in headers.iter().take(orig_headers_count).enumerate() {
-                globals.raw_set(h, record.get(i).unwrap_or_default())?;
+            for (i, key) in header_keys.iter().enumerate() {
+                globals.raw_set(key, record.get(i).unwrap_or_default())?;
             }
         }
 
@@ -1208,6 +1220,18 @@ fn random_access_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
+    // create the header keys once, not on every row. Without headers, `headers` is the first
+    // data row and the named keys are never used.
+    let header_keys = if rconfig.no_headers {
+        Vec::new()
+    } else {
+        headers
+            .iter()
+            .take(orig_headers_count)
+            .map(|h| luau.create_string(h))
+            .collect::<mlua::Result<Vec<_>>>()?
+    };
+    let col_key = luau.create_string("col")?;
 
     // check if qsv_break() was called in the MAIN script
     let qsv_break_used = main_script.contains("qsv_break(");
@@ -1235,16 +1259,16 @@ fn random_access_mode(
             // iterate by header so missing trailing fields become "" rather than
             // retaining a stale binding from a prior, longer row.
             // Only original columns; appended map output columns aren't in the input.
-            for (i, h) in headers.iter().take(orig_headers_count).enumerate() {
-                col.raw_set(h, record.get(i).unwrap_or_default())?;
+            for (i, key) in header_keys.iter().enumerate() {
+                col.raw_set(key, record.get(i).unwrap_or_default())?;
             }
         }
-        globals.raw_set("col", &col)?;
+        globals.raw_set(&col_key, &col)?;
 
         // Updating global
         if !flag_no_globals && !no_headers {
-            for (i, h) in headers.iter().take(orig_headers_count).enumerate() {
-                globals.raw_set(h, record.get(i).unwrap_or_default())?;
+            for (i, key) in header_keys.iter().enumerate() {
+                globals.raw_set(key, record.get(i).unwrap_or_default())?;
             }
         }
 

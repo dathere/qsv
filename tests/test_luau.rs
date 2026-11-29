@@ -192,7 +192,12 @@ fn luau_lazy_binding_run(
     let wrk = Workdir::new(name);
     wrk.create("data.csv", rows);
     let mut cmd = wrk.command("luau");
-    cmd.arg("map").args(args).arg("data.csv");
+    // exercise lazy binding even if the environment or a .env profile forces eager binding
+    cmd.env_remove("QSV_LUAU_EAGER_BINDING")
+        .env("QSV_DOTENV_PATH", "<NONE>")
+        .arg("map")
+        .args(args)
+        .arg("data.csv");
     wrk.read_stdout_and_stderr_on_success(&mut cmd)
 }
 

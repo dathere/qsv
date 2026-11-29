@@ -27,6 +27,11 @@ This is only available with the --colindex or --no-headers options.
 Of course, if your input has no headers, then 3. will be the only available
 option.
 
+For speed, a column's value is only handed to Luau when a script reads it.
+Scripts that could notice this (e.g. ones iterating col with pairs(), or using
+_G, getfenv, setfenv or require) get every column up front instead. Set the
+QSV_LUAU_EAGER_BINDING environment variable to true to always do that.
+
 It has two subcommands:  
 map     - Create new columns by mapping the result of a Luau script for each row.
 filter  - Filter rows by executing a Luau script for each row. Rows that return

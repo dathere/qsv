@@ -1645,23 +1645,6 @@ run luau_script_debug env QSV_LOG_LEVEL=debug bash -c \'"$qsv_bin" luau map turn
 run luau_script_colidx "$qsv_bin" luau map turnaround_time --colindex "file:turnaround_time.luau" "$data"
 run luau_script_no_globals "$qsv_bin" luau map turnaround_time --no-globals "file:turnaround_time.luau" "$data"
 run luau_script_no_globals_colidx "$qsv_bin" luau map turnaround_time --no-globals --colindex "file:turnaround_time.luau" "$data"
-# luau benchmarks paired with py ones (below) that do exactly the same work and read columns the
-# same way (col['...']), with output that matches byte for byte, so each pair isolates the cost of
-# the interpreter: luau_passthrough/py_passthrough (per-row overhead), luau_upper/py_upper (one
-# string op), luau_distance/py_distance (parsing and arithmetic), luau_filter_col/py_filter and
-# luau_dateformat/py_dateformat (a date library each: LuaDate vs Python's datetime).
-# shellcheck disable=SC2016
-verify_filter_location='test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = 254695'
-# a map keeps every row and appends the column named $1
-verify_map_column() {
-  # shellcheck disable=SC2016
-  printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$QSVBM_ROWCOUNT" && test "$("$QSVBM_QSV" headers --just-names "$QSVBM_STDOUT" | tail -n 1)" = %s' "$1"
-}
-run --verify "$(verify_map_column x)" luau_passthrough "$qsv_bin luau map x 1 $data"
-run --verify "$(verify_map_column descriptor_upper)" luau_upper "$qsv_bin luau map descriptor_upper \"string.upper(col['Descriptor'])\" $data"
-run --verify "$(verify_map_column distance)" luau_distance "$qsv_bin luau map distance file:distance.luau $data"
-run --verify "$verify_filter_location" luau_filter_col "$qsv_bin luau filter \"col['Location'] == ''\" $data"
-run --verify "$(verify_map_column dow)" luau_dateformat "$qsv_bin luau map dow file:dt_dow.luau $data"
 # py benchmarks mirror the luau ones above so the Luau-vs-Python interpreter
 # performance gap is readily apparent (qsv issue #1351). They run with the python-enabled
 # $qsv_py_bin (e.g. the qsvpyNNN flavors) instead of the PGO-optimized $qsv_bin, and only
@@ -1671,10 +1654,39 @@ if [[ "$has_python" -eq 1 ]]; then
   run py_dateformat "$qsv_py_bin py map dow --helper dt_format_py.py \"qsv_uh.dtformat(col['Created Date'])\" $data"
   run py_script "$qsv_py_bin py map turnaround_time --helper turnaround_time_py.py \"qsv_uh.turnaround(col['Created Date'], col['Closed Date'])\" $data"
   run py_script_batchall "$qsv_py_bin py map turnaround_time --batch 0 --helper turnaround_time_py.py \"qsv_uh.turnaround(col['Created Date'], col['Closed Date'])\" $data"
-  # paired with the luau_passthrough, luau_upper and luau_distance benchmarks above
+  # Matched luau/py pairs: each does exactly the same work, reads columns the same way
+  # (col['...']) and writes byte-identical output. Both sides run on $qsv_py_bin, so a
+  # build difference (e.g. the PGO-built $qsv_bin) doesn't skew the pair. They time the
+  # whole command, not just the interpreter: py also builds a dict of every column for each
+  # row, while luau hands a value to Luau only when the script reads it.
+  #   luau_passthrough / py_passthrough: map x 1 (per-row overhead)
+  #   luau_upper / py_upper: uppercase one column
+  #   luau_distance / py_distance: parse two floats, square root, format
+  #   luau_filter_col / py_filter: the same col['Location'] == '' expression
+  #   luau_dateformat / py_dateformat: one day-of-week column; LuaDate vs Python's datetime,
+  #     so it compares the date libraries as much as the interpreters
+  # a map keeps every row and appends the column named $1, which must be non-empty on as
+  # many rows as column $2 of $data (on every row when $2 is empty)
+  verify_map_column() {
+    local nonempty_src='"$QSVBM_ROWCOUNT"'
+    if [ -n "${2:-}" ]; then
+      # shellcheck disable=SC2016
+      nonempty_src=$(printf '"$("$QSVBM_QSV" search --select %q . %q | "$QSVBM_QSV" count)"' "$2" "$data")
+    fi
+    # shellcheck disable=SC2016
+    printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$QSVBM_ROWCOUNT" && test "$("$QSVBM_QSV" headers --just-names "$QSVBM_STDOUT" | tail -n 1)" = %q && test "$("$QSVBM_QSV" search --select %q . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = %s' "$1" "$1" "$nonempty_src"
+  }
+  # the rows with an empty Location, counted independently with search
+  # shellcheck disable=SC2016
+  verify_filter_location=$(printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$("$QSVBM_QSV" search --select Location %q %q | "$QSVBM_QSV" count)"' '^$' "$data")
+  run --verify "$(verify_map_column x)" luau_passthrough "$qsv_py_bin luau map x 1 $data"
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
-  run --verify "$(verify_map_column descriptor_upper)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
-  run --verify "$(verify_map_column distance)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"
+  run --verify "$(verify_map_column descriptor_upper Descriptor)" luau_upper "$qsv_py_bin luau map descriptor_upper \"string.upper(col['Descriptor'])\" $data"
+  run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
+  run --verify "$(verify_map_column distance Latitude)" luau_distance "$qsv_py_bin luau map distance file:distance.luau $data"
+  run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"
+  run --verify "$verify_filter_location" luau_filter_col "$qsv_py_bin luau filter \"col['Location'] == ''\" $data"
+  run --verify "$(verify_map_column dow 'Created Date')" luau_dateformat "$qsv_py_bin luau map dow file:dt_dow.luau $data"
 fi
 run --index moarstats_index "$qsv_bin" moarstats "$data"
 run --index moarstats_advanced_index "$qsv_bin" moarstats --advanced "$data"

@@ -183,6 +183,188 @@ fn luau_map_setfenv_does_not_leak_into_later_rows() {
     assert_eq!(got, expected);
 }
 
+// runs `luau map <args>` over `rows` and returns the CSV output and the END output (stderr)
+fn luau_lazy_binding_run(
+    name: &str,
+    rows: Vec<Vec<String>>,
+    args: &[&str],
+) -> (Vec<Vec<String>>, String) {
+    let wrk = Workdir::new(name);
+    wrk.create("data.csv", rows);
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map").args(args).arg("data.csv");
+    wrk.read_stdout_and_stderr_on_success(&mut cmd)
+}
+
+fn luau_lazy_binding_rows() -> Vec<Vec<String>> {
+    vec![
+        svec!["letter", "number"],
+        svec!["a", "13"],
+        svec!["b", "24"],
+    ]
+}
+
+#[test]
+fn luau_map_pairs_col_sees_every_column() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_pairs_col_sees_every_column",
+        luau_lazy_binding_rows(),
+        &[
+            "n",
+            "local n = 0; for _ in pairs(col) do n = n + 1 end; return n",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "n"],
+        svec!["a", "13", "2"],
+        svec!["b", "24", "2"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_rawget_col_sees_unread_column() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_rawget_col_sees_unread_column",
+        luau_lazy_binding_rows(),
+        &["r", "return tostring(rawget(col, 'letter'))"],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "a"],
+        svec!["b", "24", "b"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_pairs_getfenv_sees_column_globals() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_pairs_getfenv_sees_column_globals",
+        luau_lazy_binding_rows(),
+        &[
+            "seen",
+            "local seen = 'no'; for k in pairs(getfenv()) do if k == 'letter' then seen = 'yes' \
+             end end; return seen",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "seen"],
+        svec!["a", "13", "yes"],
+        svec!["b", "24", "yes"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_end_sees_last_row() {
+    let (got, end) = luau_lazy_binding_run(
+        "luau_map_end_sees_last_row",
+        luau_lazy_binding_rows(),
+        &["x", "--end", "return letter .. col.number", "return 1"],
+    );
+    let expected = vec![
+        svec!["letter", "number", "x"],
+        svec!["a", "13", "1"],
+        svec!["b", "24", "1"],
+    ];
+    assert_eq!(got, expected);
+    assert_eq!(end, "b24\n");
+}
+
+#[test]
+fn luau_map_end_after_no_rows_sees_nil_columns() {
+    let (got, end) = luau_lazy_binding_run(
+        "luau_map_end_after_no_rows_sees_nil_columns",
+        vec![svec!["letter", "number"]],
+        &["x", "--end", "return type(letter) .. type(col)", "return 1"],
+    );
+    assert_eq!(got, vec![svec!["letter", "number", "x"]]);
+    assert_eq!(end, "nilnil\n");
+}
+
+#[test]
+fn luau_map_column_global_write_resets_next_row() {
+    // the write happens before any read of number, and only on the first row
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_column_global_write_resets_next_row",
+        luau_lazy_binding_rows(),
+        &["n", "if letter == 'a' then number = 'w' end; return number"],
+    );
+    let expected = vec![
+        svec!["letter", "number", "n"],
+        svec!["a", "13", "w"],
+        svec!["b", "24", "24"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_col_write_resets_next_row() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_col_write_resets_next_row",
+        luau_lazy_binding_rows(),
+        &[
+            "n",
+            "if col.letter == 'a' then col.number = 'w' end; return col.number",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "n"],
+        svec!["a", "13", "w"],
+        svec!["b", "24", "24"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_column_named_like_a_builtin() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_column_named_like_a_builtin",
+        vec![svec!["type", "number"], svec!["a", "13"], svec!["b", "24"]],
+        &["t", "return type .. number"],
+    );
+    let expected = vec![
+        svec!["type", "number", "t"],
+        svec!["a", "13", "a13"],
+        svec!["b", "24", "b24"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_column_named_col() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_column_named_col",
+        vec![svec!["col", "number"], svec!["a", "13"], svec!["b", "24"]],
+        &["c", "return col .. number"],
+    );
+    let expected = vec![
+        svec!["col", "number", "c"],
+        svec!["a", "13", "a13"],
+        svec!["b", "24", "b24"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_repeated_column_reads() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_repeated_column_reads",
+        luau_lazy_binding_rows(),
+        &[
+            "r",
+            "local s = ''; for i = 1, 3 do s = s .. letter .. col.number end; return s",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "a13a13a13"],
+        svec!["b", "24", "b24b24b24"],
+    ];
+    assert_eq!(got, expected);
+}
+
 #[test]
 fn luau_map_random_access_global_changed_by_begin_function() {
     let wrk = Workdir::new("luau_map_random_access_global_changed_by_begin_function");

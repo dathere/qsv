@@ -264,10 +264,11 @@ Common options:
 "#;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::atomic::{AtomicBool, AtomicI8, AtomicU16, Ordering},
 };
 
@@ -659,6 +660,248 @@ impl Drop for RemoveOnDrop {
     }
 }
 
+// True if `script` may reach the globals table as a whole (`_G`, `getfenv`, `setfenv`) or
+// load other code (`require`, except the bundled LuaDate library). Such scripts could see that
+// column values are bound lazily, so they get eagerly bound columns.
+fn uses_dynamic_env(script: &str) -> bool {
+    let without_date = script
+        .replace(r#"require "./date""#, "")
+        .replace(r#"require("./date")"#, "")
+        .replace("require './date'", "")
+        .replace("require('./date')", "");
+    ["_G", "getfenv", "setfenv", "require"]
+        .iter()
+        .any(|word| without_date.contains(word))
+}
+
+// True if every `col` token in `script` is indexed (`col.name` or `col[...]`). Any other use
+// (`pairs(col)`, `#col`, `rawget(col, ...)`, passing `col` to a function) could see that `col`
+// is filled lazily, so such scripts get an eagerly filled `col`.
+fn col_is_only_indexed(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut from = 0;
+    while let Some(found) = script[from..].find("col") {
+        let start = from + found;
+        let end = start + 3;
+        from = end;
+        if (start > 0 && is_ident(bytes[start - 1])) || bytes.get(end).is_some_and(|&b| is_ident(b))
+        {
+            continue;
+        }
+        let rest = script[end..].trim_start().as_bytes();
+        let indexed = match rest {
+            [b'.', next, ..] => *next != b'.',
+            [b'[', ..] => true,
+            _ => false,
+        };
+        if !indexed {
+            return false;
+        }
+    }
+    true
+}
+
+// Binds each row's values to the `col` table and the column globals. When the scripts can't
+// tell the difference, a value only becomes a Lua string when a script reads it: copying all of
+// a row's values into Lua dominated the per-row cost.
+struct RowBinder {
+    header_keys:  Vec<mlua::LuaString>,
+    col_key:      mlua::LuaString,
+    lazy_col:     bool,
+    lazy_globals: bool,
+    // number every field in col (--colindex, or no headers)
+    col_index:    bool,
+    // bind the column globals (no --no-globals, and headers)
+    set_globals:  bool,
+    // the row being processed, read by the lazy lookups
+    cur_record:   Rc<RefCell<csv::StringRecord>>,
+    // false until the first row is bound, so an END after no rows sees nil, as when eager
+    bound:        Rc<Cell<bool>>,
+    // column globals cached as raw globals this row, removed before the next row
+    touched:      Rc<RefCell<Vec<Value>>>,
+}
+
+impl RowBinder {
+    // must be called after BEGIN has run: lazy globals replace the column globals BEGIN set
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        luau: &Lua,
+        globals: &mlua::Table,
+        col: &mlua::Table,
+        headers: &csv::StringRecord,
+        orig_headers_count: usize,
+        no_headers: bool,
+        flag_colindex: bool,
+        flag_no_globals: bool,
+        scripts: &[&str],
+    ) -> mlua::Result<Self> {
+        let header_keys = if no_headers {
+            Vec::new()
+        } else {
+            headers
+                .iter()
+                .take(orig_headers_count)
+                .map(|h| luau.create_string(h))
+                .collect::<mlua::Result<Vec<_>>>()?
+        };
+        let col_index = flag_colindex || no_headers;
+        let set_globals = !flag_no_globals && !no_headers;
+        let dynamic_env = scripts.iter().any(|s| uses_dynamic_env(s));
+        let name_idx: Rc<HashMap<String, usize>> = Rc::new(
+            headers
+                .iter()
+                .take(if no_headers { 0 } else { orig_headers_count })
+                .enumerate()
+                .map(|(i, h)| (h.to_string(), i))
+                .collect(),
+        );
+        let lazy_col = !col_index && !dynamic_env && scripts.iter().all(|s| col_is_only_indexed(s));
+        // a column named like a global qsv sets on every row is shadowed by it when eager
+        let lazy_globals = set_globals
+            && !dynamic_env
+            && !["col", QSV_V_IDX, QSV_V_INDEX, QSV_V_ROWCOUNT, QSV_V_LASTROW]
+                .iter()
+                .any(|name| name_idx.contains_key(*name));
+
+        let binder = Self {
+            header_keys,
+            col_key: luau.create_string("col")?,
+            lazy_col,
+            lazy_globals,
+            col_index,
+            set_globals,
+            cur_record: Rc::new(RefCell::new(csv::StringRecord::new())),
+            bound: Rc::new(Cell::new(false)),
+            touched: Rc::new(RefCell::new(Vec::new())),
+        };
+
+        // returns the current row's value for a column name, or None if `key` isn't one
+        let field = {
+            let cur = binder.cur_record.clone();
+            let bound = binder.bound.clone();
+            let ni = name_idx.clone();
+            move |lua: &Lua, key: &Value| -> mlua::Result<Option<Value>> {
+                let Value::String(s) = key else {
+                    return Ok(None);
+                };
+                let Some(&i) = ni.get(&*s.to_str()?) else {
+                    return Ok(None);
+                };
+                if !bound.get() {
+                    return Ok(Some(Value::Nil));
+                }
+                let value = lua.create_string(cur.borrow().get(i).unwrap_or_default())?;
+                Ok(Some(Value::String(value)))
+            }
+        };
+
+        if lazy_col {
+            let field = field.clone();
+            // the first read of a field caches it in col, which is cleared every row
+            let index_fn = luau.create_function(move |lua, (t, k): (mlua::Table, Value)| {
+                match field(lua, &k)? {
+                    Some(v) => {
+                        t.raw_set(k, v.clone())?;
+                        Ok(v)
+                    },
+                    None => Ok(Value::Nil),
+                }
+            })?;
+            let mt = luau.create_table()?;
+            mt.raw_set("__index", index_fn)?;
+            col.set_metatable(Some(mt))?;
+        }
+
+        if lazy_globals {
+            let base: mlua::Table = globals
+                .metatable()
+                .ok_or_else(|| mlua::Error::runtime("sandboxed globals have no metatable"))?
+                .raw_get("__index")?;
+            // copy the builtins into the globals table so looking them up never reaches __index
+            for pair in base.pairs::<Value, Value>() {
+                let (k, v) = pair?;
+                if globals.raw_get::<Value>(k.clone())?.is_nil() {
+                    globals.raw_set(k, v)?;
+                }
+            }
+            // a column hides a builtin or a global BEGIN set under its name, as when eager
+            for name in name_idx.keys() {
+                globals.raw_remove(name.as_str())?;
+            }
+
+            let touched = binder.touched.clone();
+            // the first read of a column global caches it as a raw global until the row ends
+            let index_fn = luau.create_function(move |lua, (t, k): (mlua::Table, Value)| {
+                match field(lua, &k)? {
+                    Some(v) => {
+                        t.raw_set(k.clone(), v.clone())?;
+                        touched.borrow_mut().push(k);
+                        Ok(v)
+                    },
+                    None => base.raw_get::<Value>(k),
+                }
+            })?;
+            let touched = binder.touched.clone();
+            let newindex_fn =
+                luau.create_function(move |_, (t, k, v): (mlua::Table, Value, Value)| {
+                    if let Value::String(s) = &k
+                        && name_idx.contains_key(&*s.to_str()?)
+                    {
+                        touched.borrow_mut().push(k.clone());
+                    }
+                    t.raw_set(k, v)
+                })?;
+            let mt = luau.create_table()?;
+            mt.raw_set("__index", index_fn)?;
+            mt.raw_set("__newindex", newindex_fn)?;
+            globals.set_metatable(Some(mt))?;
+        }
+
+        Ok(binder)
+    }
+
+    fn bind_row(
+        &self,
+        globals: &mlua::Table,
+        col: &mlua::Table,
+        record: &csv::StringRecord,
+    ) -> mlua::Result<()> {
+        if self.lazy_col || self.lazy_globals {
+            self.cur_record.borrow_mut().clone_from(record);
+            self.bound.set(true);
+        }
+        if self.lazy_globals {
+            for key in self.touched.borrow_mut().drain(..) {
+                globals.raw_remove(key)?;
+            }
+        }
+
+        let _ = col.clear();
+        if !self.lazy_col {
+            if self.col_index {
+                for (i, v) in record.iter().enumerate() {
+                    col.raw_set(i + 1, v)?;
+                }
+            }
+            // iterate by header so missing trailing fields become "" rather than
+            // retaining a stale binding from a prior, longer row.
+            // Only original columns; appended map output columns aren't in the input.
+            for (i, key) in self.header_keys.iter().enumerate() {
+                col.raw_set(key, record.get(i).unwrap_or_default())?;
+            }
+        }
+        globals.raw_set(&self.col_key, col)?;
+
+        if self.set_globals && !self.lazy_globals {
+            for (i, key) in self.header_keys.iter().enumerate() {
+                globals.raw_set(key, record.get(i).unwrap_or_default())?;
+            }
+        }
+        Ok(())
+    }
+}
+
 // ------------ SEQUENTIAL MODE ------------
 // this mode is used when the user does not use _INDEX or _LASTROW in their script,
 // so we just scan the CSV, processing the MAIN script in sequence.
@@ -796,18 +1039,17 @@ fn sequential_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
-    // create the header keys once, not on every row. Without headers, `headers` is the first
-    // data row and the named keys are never used.
-    let header_keys = if rconfig.no_headers {
-        Vec::new()
-    } else {
-        headers
-            .iter()
-            .take(orig_headers_count)
-            .map(|h| luau.create_string(h))
-            .collect::<mlua::Result<Vec<_>>>()?
-    };
-    let col_key = luau.create_string("col")?;
+    let binder = RowBinder::new(
+        luau,
+        globals,
+        &col,
+        &headers,
+        orig_headers_count,
+        no_headers,
+        flag_colindex,
+        flag_no_globals,
+        &[begin_script, main_script, end_script],
+    )?;
 
     // main loop
     // without an index, we stream the CSV in sequential order
@@ -823,29 +1065,7 @@ fn sequential_mode(
             globals.raw_set(QSV_V_IDX, idx)?;
         }
 
-        // Updating col
-        let _ = col.clear();
-        if flag_colindex {
-            for (i, v) in record.iter().enumerate() {
-                col.raw_set(i + 1, v)?;
-            }
-        }
-        if !no_headers {
-            // iterate by header so missing trailing fields become "" rather than
-            // retaining a stale binding from a prior, longer row.
-            // Only original columns; appended map output columns aren't in the input.
-            for (i, key) in header_keys.iter().enumerate() {
-                col.raw_set(key, record.get(i).unwrap_or_default())?;
-            }
-        }
-        globals.raw_set(&col_key, &col)?;
-
-        // Updating global
-        if !flag_no_globals && !no_headers {
-            for (i, key) in header_keys.iter().enumerate() {
-                globals.raw_set(key, record.get(i).unwrap_or_default())?;
-            }
-        }
+        binder.bind_row(globals, &col, &record)?;
 
         // if debug is enabled, we eval the script as string instead of precompiled bytecode
         // so we can get more detailed error messages with line numbers
@@ -1220,18 +1440,17 @@ fn random_access_mode(
         len = headers.len(),
     );
     let orig_headers_count = headers.len().saturating_sub(new_column_count);
-    // create the header keys once, not on every row. Without headers, `headers` is the first
-    // data row and the named keys are never used.
-    let header_keys = if rconfig.no_headers {
-        Vec::new()
-    } else {
-        headers
-            .iter()
-            .take(orig_headers_count)
-            .map(|h| luau.create_string(h))
-            .collect::<mlua::Result<Vec<_>>>()?
-    };
-    let col_key = luau.create_string("col")?;
+    let binder = RowBinder::new(
+        luau,
+        globals,
+        &col,
+        &headers,
+        orig_headers_count,
+        no_headers,
+        flag_colindex,
+        flag_no_globals,
+        &[begin_script, main_script, end_script],
+    )?;
 
     // check if qsv_break() was called in the MAIN script
     let qsv_break_used = main_script.contains("qsv_break(");
@@ -1248,29 +1467,7 @@ fn random_access_mode(
 
         processed_count += 1;
 
-        // Updating col
-        let _ = col.clear();
-        if flag_colindex {
-            for (i, v) in record.iter().enumerate() {
-                col.raw_set(i + 1, v)?;
-            }
-        }
-        if !no_headers {
-            // iterate by header so missing trailing fields become "" rather than
-            // retaining a stale binding from a prior, longer row.
-            // Only original columns; appended map output columns aren't in the input.
-            for (i, key) in header_keys.iter().enumerate() {
-                col.raw_set(key, record.get(i).unwrap_or_default())?;
-            }
-        }
-        globals.raw_set(&col_key, &col)?;
-
-        // Updating global
-        if !flag_no_globals && !no_headers {
-            for (i, key) in header_keys.iter().enumerate() {
-                globals.raw_set(key, record.get(i).unwrap_or_default())?;
-            }
-        }
+        binder.bind_row(globals, &col, &record)?;
 
         computed_result = if debug_enabled {
             luau.load(main_script).eval()

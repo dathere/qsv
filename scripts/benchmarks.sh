@@ -154,7 +154,7 @@ if [[ "$arg_pat" == "help" ]]; then
   echo "  benchmarking: $raw_version"
   echo "  dogfooding: $benchmarker_version"
   echo "  qsv binary: $qsv_bin"
-  echo "  qsv python binary: $qsv_py_bin (py benchmarks only)"
+  echo "  qsv python binary: $qsv_py_bin (py benchmarks and both sides of the luau/py pairs)"
   echo "  qsv benchmarker binary: $qsv_benchmarker_bin"
   echo "  benchmark data: $data"
   echo "  benchmark data url: $benchmark_data_url"
@@ -232,6 +232,17 @@ else
     has_python=0
     echo "NOTE: $qsv_py_bin version ($py_base_version) differs from $qsv_bin version ($qsv_base_version)"
     echo "      - skipping py benchmarks to avoid misattributing results to the wrong version."
+  fi
+fi
+# the matched luau/py pairs run both commands on $qsv_py_bin, so it also needs the luau
+# feature. The prebuilt qsvpyNNN flavors have it; a custom build may not, and then only the
+# luau side of the pairs is skipped.
+has_py_luau=0
+if [[ "$has_python" -eq 1 ]]; then
+  if [[ "$py_raw_version" == *"Luau"* ]]; then
+    has_py_luau=1
+  else
+    echo "NOTE: $qsv_py_bin lacks the luau feature - skipping the luau side of the luau/py pairs."
   fi
 fi
 
@@ -1679,14 +1690,16 @@ if [[ "$has_python" -eq 1 ]]; then
   # the rows with an empty Location, counted independently with search
   # shellcheck disable=SC2016
   verify_filter_location=$(printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$("$QSVBM_QSV" search --select Location %q %q | "$QSVBM_QSV" count)"' '^$' "$data")
-  run --verify "$(verify_map_column x)" luau_passthrough "$qsv_py_bin luau map x 1 $data"
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
-  run --verify "$(verify_map_column descriptor_upper Descriptor)" luau_upper "$qsv_py_bin luau map descriptor_upper \"string.upper(col['Descriptor'])\" $data"
   run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
-  run --verify "$(verify_map_column distance Latitude)" luau_distance "$qsv_py_bin luau map distance file:distance.luau $data"
   run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"
-  run --verify "$verify_filter_location" luau_filter_col "$qsv_py_bin luau filter \"col['Location'] == ''\" $data"
-  run --verify "$(verify_map_column dow 'Created Date')" luau_dateformat "$qsv_py_bin luau map dow file:dt_dow.luau $data"
+  if [[ "$has_py_luau" -eq 1 ]]; then
+    run --verify "$(verify_map_column x)" luau_passthrough "$qsv_py_bin luau map x 1 $data"
+    run --verify "$(verify_map_column descriptor_upper Descriptor)" luau_upper "$qsv_py_bin luau map descriptor_upper \"string.upper(col['Descriptor'])\" $data"
+    run --verify "$(verify_map_column distance Latitude)" luau_distance "$qsv_py_bin luau map distance file:distance.luau $data"
+    run --verify "$verify_filter_location" luau_filter_col "$qsv_py_bin luau filter \"col['Location'] == ''\" $data"
+    run --verify "$(verify_map_column dow 'Created Date')" luau_dateformat "$qsv_py_bin luau map dow file:dt_dow.luau $data"
+  fi
 fi
 run --index moarstats_index "$qsv_bin" moarstats "$data"
 run --index moarstats_advanced_index "$qsv_bin" moarstats --advanced "$data"

@@ -28,14 +28,19 @@ See [benchmarks.sh](benchmarks.sh) for more details.
 
 > [!NOTE]
 > **Two binaries are benchmarked.** All commands run against the PGO-optimized prebuilt
-> `qsv` (`qsv_bin`), except the `py_*` benchmarks, which run against a python-enabled
-> `qsvpyNNN` flavor (`qsv_py_bin`, defaults to `qsvpy313`) since the `python` feature is
-> not compiled into the regular prebuilt qsv. The py benchmarks are skipped if no
-> python-enabled binary is found. Because of this, the Luau-vs-Python comparison
-> (qsv issue #1351) is not strictly binary-for-binary: Luau runs on the PGO-optimized
-> binary while Python runs on the non-PGO `qsvpyNNN` flavor. The comparison still reflects
-> the interpreter-overhead gap it was designed to show, as PGO has little effect on the
-> interpreter hot loops.
+> `qsv` (`qsv_bin`), except the `py_*` benchmarks and the luau side of the matched
+> luau/py pairs, which run against a python-enabled `qsvpyNNN` flavor (`qsv_py_bin`,
+> defaults to `qsvpy314`) since the `python` feature is not compiled into the regular
+> prebuilt qsv. They are skipped if no python-enabled binary is found (and the luau side of
+> the pairs if it lacks the `luau` feature).
+>
+> The matched pairs (`luau_passthrough`/`py_passthrough`, `luau_upper`/`py_upper`,
+> `luau_distance`/`py_distance`, `luau_filter_col`/`py_filter` and
+> `luau_dateformat`/`py_dateformat`) do the same work and write byte-identical output on
+> one binary, so they compare the two commands binary for binary (qsv issue #1351). They
+> time the whole command, not just the interpreter: `py` also builds a dict of every column
+> for each row, while `luau` hands a value to Luau only when the script reads it. The other
+> `luau_*` benchmarks still run on the PGO-optimized `qsv_bin`.
 
 ## gen_benchmark_viz.py - interactive benchmark Data Schematic generator
 

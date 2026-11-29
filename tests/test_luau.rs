@@ -343,12 +343,15 @@ fn luau_map_deleted_builtin_named_column_shows_builtin() {
     let (got, _) = luau_lazy_binding_run(
         "luau_map_deleted_builtin_named_column_shows_builtin",
         vec![svec!["type", "number"], svec!["a", "13"], svec!["b", "24"]],
-        &["t", "local v = type; type = nil; return v .. type(1)"],
+        &[
+            "t",
+            "local v = type; type = nil; return v .. ':' .. type(1)",
+        ],
     );
     let expected = vec![
         svec!["type", "number", "t"],
-        svec!["a", "13", "anumber"],
-        svec!["b", "24", "bnumber"],
+        svec!["a", "13", "a:number"],
+        svec!["b", "24", "b:number"],
     ];
     assert_eq!(got, expected);
 }

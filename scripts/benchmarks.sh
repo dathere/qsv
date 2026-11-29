@@ -1691,7 +1691,7 @@ if [[ "$has_python" -eq 1 ]]; then
   # exactly the rows with an empty Location, in order: byte-identical to an independent
   # search of $data (both are written by qsv's CSV writer)
   # shellcheck disable=SC2016
-  verify_filter_location=$(printf '"$QSVBM_QSV" search --select Location %q %q | cmp -s - "$QSVBM_STDOUT"' '^$' "$data")
+  verify_filter_location=$(printf 'set -o pipefail; "$QSVBM_QSV" search --select Location %q %q | cmp -s - "$QSVBM_STDOUT"' '^$' "$data")
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
   run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
   run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"

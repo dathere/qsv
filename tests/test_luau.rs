@@ -385,6 +385,110 @@ fn luau_map_deleted_column_stays_deleted() {
 }
 
 #[test]
+fn luau_map_column_set_to_nil_by_expression_stays_nil() {
+    // nil that no text scan could spot: parenthesized, and from a lookup miss
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_column_set_to_nil_by_expression_stays_nil",
+        luau_lazy_binding_rows(),
+        &[
+            "r",
+            "local t = {}; col.letter = (nil); number = t[number]; return tostring(col.letter) .. \
+             tostring(number)",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "nilnil"],
+        svec!["b", "24", "nilnil"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_deleted_column_returns_next_row() {
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_deleted_column_returns_next_row",
+        luau_lazy_binding_rows(),
+        &[
+            "r",
+            "if _IDX == 1 then letter = (nil); col.number = (nil) end; return tostring(letter) .. \
+             tostring(col.number)",
+        ],
+    );
+    let expected = vec![
+        svec!["letter", "number", "r"],
+        svec!["a", "13", "nilnil"],
+        svec!["b", "24", "b24"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_map_column_named_like_qsv_state() {
+    // qsv_accumulate keeps its state in the _qsv_accumulate_<name> global
+    let (got, _) = luau_lazy_binding_run(
+        "luau_map_column_named_like_qsv_state",
+        vec![
+            svec!["_qsv_accumulate_total", "n"],
+            svec!["a", "1"],
+            svec!["b", "2"],
+        ],
+        &[
+            "r",
+            r#"if _IDX == 1 then qsv_accumulate(n, function(acc, x) return acc + x end, 0, "total") end; return tostring(_qsv_accumulate_total)"#,
+        ],
+    );
+    let expected = vec![
+        svec!["_qsv_accumulate_total", "n", "r"],
+        svec!["a", "1", "1"],
+        svec!["b", "2", "b"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn luau_eager_binding_envvar_forces_eager() {
+    let wrk = Workdir::new("luau_eager_binding_envvar_forces_eager");
+    wrk.create("data.csv", luau_lazy_binding_rows());
+    let binding_logged = |eager: Option<&str>| -> String {
+        let log_dir = wrk.path(if eager.is_some() {
+            "logs_eager"
+        } else {
+            "logs_default"
+        });
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let mut cmd = wrk.command("luau");
+        cmd.env("QSV_LOG_LEVEL", "info")
+            .env("QSV_LOG_DIR", &log_dir)
+            .arg("map")
+            .arg("r")
+            .arg("return letter .. col.number")
+            .arg("data.csv");
+        if let Some(value) = eager {
+            cmd.env("QSV_LUAU_EAGER_BINDING", value);
+        } else {
+            cmd.env_remove("QSV_LUAU_EAGER_BINDING");
+        }
+        wrk.assert_success(&mut cmd);
+        let log = std::fs::read_to_string(log_dir.join("qsv_rCURRENT.log")).unwrap();
+        log.lines()
+            .find_map(|line| {
+                line.split_once("Column binding: ")
+                    .map(|(_, b)| b.to_string())
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        binding_logged(None),
+        "col is lazy, column globals are lazy."
+    );
+    assert_eq!(
+        binding_logged(Some("true")),
+        "col is eager, column globals are eager."
+    );
+}
+
+#[test]
 fn luau_map_helper_write_to_column_global_resets_next_row() {
     let wrk = Workdir::new("luau_map_helper_write_to_column_global_resets_next_row");
     wrk.create("data.csv", luau_lazy_binding_rows());

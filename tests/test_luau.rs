@@ -155,6 +155,35 @@ fn luau_map_column_global_set_in_begin() {
 }
 
 #[test]
+fn luau_map_setfenv_does_not_leak_into_later_rows() {
+    let wrk = Workdir::new("luau_map_setfenv_does_not_leak_into_later_rows");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["letter", "number"],
+            svec!["a", "13"],
+            svec!["b", "24"],
+            svec!["c", "72"],
+        ],
+    );
+    // the environment set by setfenv() must not carry over to the next row
+    let mut cmd = wrk.command("luau");
+    cmd.arg("map")
+        .arg("copy")
+        .arg(r#"local l = letter; setfenv(1, {letter = "stale", setfenv = setfenv}); return l"#)
+        .arg("data.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["letter", "number", "copy"],
+        svec!["a", "13", "a"],
+        svec!["b", "24", "b"],
+        svec!["c", "72", "c"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn luau_map_random_access_global_changed_by_begin_function() {
     let wrk = Workdir::new("luau_map_random_access_global_changed_by_begin_function");
     wrk.create(

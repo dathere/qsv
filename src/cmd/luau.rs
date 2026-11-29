@@ -769,11 +769,16 @@ fn sequential_mode(
     let col = luau.create_table_with_capacity(headers_count, 1)?;
     col.set_safeenv(true);
 
-    // load the bytecode into a function once; re-loading it per row deserializes it every time
+    // load the bytecode into a function once; re-loading it per row deserializes it every time.
+    // Keep its environment so each row starts in it even if the script called setfenv().
     let main_fn = if debug_enabled {
         None
     } else {
-        Some(luau.load(&main_bytecode).into_function()?)
+        let main_fn = luau.load(&main_bytecode).into_function()?;
+        let main_env = main_fn
+            .environment()
+            .ok_or("MAIN script has no environment")?;
+        Some((main_fn, main_env))
     };
 
     let flag_no_globals = args.flag_no_globals;
@@ -847,8 +852,10 @@ fn sequential_mode(
                     Err(mlua::Error::RuntimeError(error_msg))
                 },
             }
-        } else if let Some(main_fn) = &main_fn {
-            main_fn.call::<Value>(())
+        } else if let Some((main_fn, main_env)) = &main_fn {
+            main_fn
+                .set_environment(main_env.clone())
+                .and_then(|_| main_fn.call::<Value>(()))
         } else {
             unreachable!("main_fn is loaded whenever debug is disabled")
         };
@@ -1174,11 +1181,16 @@ fn random_access_mode(
     let col = luau.create_table_with_capacity(headers_count, 1)?;
     col.set_safeenv(true);
 
-    // load the bytecode into a function once; re-loading it per row deserializes it every time
+    // load the bytecode into a function once; re-loading it per row deserializes it every time.
+    // Keep its environment so each row starts in it even if the script called setfenv().
     let main_fn = if debug_enabled {
         None
     } else {
-        Some(luau.load(&main_bytecode).into_function()?)
+        let main_fn = luau.load(&main_bytecode).into_function()?;
+        let main_env = main_fn
+            .environment()
+            .ok_or("MAIN script has no environment")?;
+        Some((main_fn, main_env))
     };
 
     let flag_no_globals = args.flag_no_globals;
@@ -1238,8 +1250,10 @@ fn random_access_mode(
 
         computed_result = if debug_enabled {
             luau.load(main_script).eval()
-        } else if let Some(main_fn) = &main_fn {
-            main_fn.call::<Value>(())
+        } else if let Some((main_fn, main_env)) = &main_fn {
+            main_fn
+                .set_environment(main_env.clone())
+                .and_then(|_| main_fn.call::<Value>(()))
         } else {
             unreachable!("main_fn is loaded whenever debug is disabled")
         };

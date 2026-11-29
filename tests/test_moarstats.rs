@@ -2097,68 +2097,59 @@ fn moarstats_kurtosis_gini_insufficient_data() {
 fn moarstats_kurtosis_gini_constant_values() {
     let wrk = Workdir::new("moarstats_kurtosis_gini_constant");
 
-    // Create CSV with constant values
+    // a constant fractional column: qsv-stats < 0.58 summed it into a Gini of ~2.2e-16
+    // (float residue), which --round 9999 exposes; 0.58 returns exactly 0 for constant data
     wrk.create(
         "test.csv",
         vec![
             svec!["field", "value"],
-            svec!["test", "5"],
-            svec!["test", "5"],
-            svec!["test", "5"],
-            svec!["test", "5"],
-            svec!["test", "5"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
+            svec!["test", "0.1"],
         ],
     );
 
-    // Generate stats
     let mut stats_cmd = wrk.command("stats");
-    stats_cmd.arg("--everything").arg("test.csv");
+    stats_cmd
+        .args(["--everything", "--round", "9999"])
+        .arg("test.csv");
     wrk.assert_success(&mut stats_cmd);
 
-    // Run moarstats
     let mut cmd = wrk.command("moarstats");
-    cmd.arg("test.csv").arg("--advanced");
+    cmd.args(["--advanced", "--round", "9999"]).arg("test.csv");
     wrk.assert_success(&mut cmd);
 
-    // Verify columns exist
     let stats_content = wrk.read_to_string("test.stats.csv").unwrap();
     let mut rdr = ReaderBuilder::new()
         .has_headers(true)
         .from_reader(stats_content.as_bytes());
-
     let headers = rdr.headers().unwrap().clone();
     let field_idx = get_column_index(&headers, "field").unwrap();
+    let gini_idx = get_column_index(&headers, "gini_coefficient").unwrap();
+    let kurtosis_idx = get_column_index(&headers, "kurtosis").unwrap();
 
-    for result in rdr.records() {
-        let record = result.unwrap();
-        let field_name = get_field_value(&record, field_idx).unwrap();
+    let record = rdr
+        .records()
+        .map(Result::unwrap)
+        .find(|r| get_field_value(r, field_idx).as_deref() == Some("value"))
+        .expect("no stats row for the `value` column");
 
-        if field_name == "test" {
-            // With constant values, Gini should be 0 (perfect equality)
-            if let Some(gini_idx) = get_column_index(&headers, "gini_coefficient") {
-                let gini_val = get_field_value(&record, gini_idx);
-                if let Some(val_str) = gini_val
-                    && !val_str.is_empty()
-                {
-                    let gini: f64 = val_str.parse().unwrap();
-                    // Gini should be 0 for constant values (perfect equality)
-                    assert!(
-                        gini.abs() < 0.001,
-                        "gini_coefficient should be approximately 0 for constant values, got: {}",
-                        gini
-                    );
-                }
-            }
-
-            // Kurtosis might be computed or might be empty depending on implementation
-            if let Some(kurtosis_idx) = get_column_index(&headers, "kurtosis") {
-                let _kurtosis_val = get_field_value(&record, kurtosis_idx);
-                // Value might be empty or computed - both are acceptable
-            }
-
-            break;
-        }
-    }
+    // perfect equality: exactly 0, not a float residue
+    assert_eq!(
+        get_field_value(&record, gini_idx).as_deref(),
+        Some("0.0"),
+        "gini_coefficient"
+    );
+    // zero variance: excess kurtosis is undefined, so it is left empty
+    assert_eq!(
+        get_field_value(&record, kurtosis_idx).as_deref(),
+        Some(""),
+        "kurtosis"
+    );
 }
 
 #[test]

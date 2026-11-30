@@ -150,6 +150,8 @@ Excel options:
                                region's other cells, which are otherwise exported empty.
                                Only the part of a region inside the exported sheet, range or
                                table is filled. Supported for xls, xlsx, xlsm and xlsb files.
+                               A header cell merged across columns repeats its name in each
+                               of them; pipe the output to "qsv safenames" for unique names.
     --date-format <format>     Optional date format to use when formatting dates.
                                See https://docs.rs/chrono/latest/chrono/format/strftime/index.html
                                for the full list of supported format specifiers.

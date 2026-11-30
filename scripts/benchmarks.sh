@@ -258,6 +258,16 @@ else
   echo "      Build with the synthesize feature enabled to benchmark the synthesize command."
 fi
 
+# check if $qsv_bin has the timebucketp command - also a SOFT check. It is new in qsv 30.0.0,
+# so a run against an older qsv skips its benchmarks instead of recording failures for them.
+has_timebucketp=0
+if "$qsv_bin" timebucketp --help &>/dev/null; then
+  has_timebucketp=1
+else
+  echo "NOTE: $qsv_bin does not have the timebucketp command - skipping the timebucketp benchmarks."
+  echo "      It needs qsv 30.0.0 or later, built with the polars feature."
+fi
+
 # check if $qsv_bin has the readstat & writestat commands (both gated by the readstat feature).
 # Also a SOFT check. The benchmarks' inputs are prepared by dogfooding writestat, so the
 # benchmarker binary must have the feature too, or we skip the whole group.
@@ -1906,25 +1916,27 @@ run template_lookup_outdir "$qsv_bin" template --template-file template-with-cb-
 # add up to SUM (each row counts once per window it falls in, so SUM is the rowcount unless
 # windows overlap), and with ROWS the output must have exactly ROWS windows (or rows, when
 # rolling). The pinned numbers are for the 1M-row NYC 311 sample.
-function verify_timebucketp {
-  test "$("$QSVBM_QSV" select count "$QSVBM_STDOUT" |
-    awk 'NR > 1 { s += $1 } END { printf "%d", s }')" = "$1" &&
-    { [ -z "$2" ] || test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$2"; }
-}
-export -f verify_timebucketp
-tb_date_format='"%m/%d/%Y %I:%M:%S %p"'
-# shellcheck disable=SC2016 # expanded later, by the bash -c that runs the check
-run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 4010' timebucketp_daily "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1d "$data"
-# shellcheck disable=SC2016
-run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 3444' timebucketp_weekly_by "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1w --start-by monday --by Borough "$data"
-# shellcheck disable=SC2016
-run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 132' timebucketp_monthly_aggs "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1mo -a len,mean:Latitude,max:Longitude,q@0.5:Latitude "$data"
-# 1h windows every 15m: each row falls in 4 windows, less those cut off at the data's edges
-run --verify 'verify_timebucketp 3999856 367858' timebucketp_overlapping "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 15m --period 1h "$data"
-# shellcheck disable=SC2016
-run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 96218' timebucketp_fill_gaps "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1h --fill-gaps "$data"
-# shellcheck disable=SC2016
-run --verify 'verify_timebucketp 1804961061 "$QSVBM_ROWCOUNT"' timebucketp_rolling "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --rolling --period 7d "$data"
+if [[ "$has_timebucketp" -eq 1 ]]; then
+  function verify_timebucketp {
+    test "$("$QSVBM_QSV" select count "$QSVBM_STDOUT" |
+      awk 'NR > 1 { s += $1 } END { printf "%d", s }')" = "$1" &&
+      { [ -z "$2" ] || test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$2"; }
+  }
+  export -f verify_timebucketp
+  tb_date_format='"%m/%d/%Y %I:%M:%S %p"'
+  # shellcheck disable=SC2016 # expanded later, by the bash -c that runs the check
+  run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 4010' timebucketp_daily "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1d "$data"
+  # shellcheck disable=SC2016
+  run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 3444' timebucketp_weekly_by "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1w --start-by monday --by Borough "$data"
+  # shellcheck disable=SC2016
+  run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 132' timebucketp_monthly_aggs "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1mo -a len,mean:Latitude,max:Longitude,q@0.5:Latitude "$data"
+  # 1h windows every 15m: each row falls in 4 windows, less those cut off at the data's edges
+  run --verify 'verify_timebucketp 3999856 367858' timebucketp_overlapping "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 15m --period 1h "$data"
+  # shellcheck disable=SC2016
+  run --verify 'verify_timebucketp "$QSVBM_ROWCOUNT" 96218' timebucketp_fill_gaps "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --every 1h --fill-gaps "$data"
+  # shellcheck disable=SC2016
+  run --verify 'verify_timebucketp 1804961061 "$QSVBM_ROWCOUNT"' timebucketp_rolling "$qsv_bin" timebucketp -i \"Created Date\" --date-format "$tb_date_format" --rolling --period 7d "$data"
+fi
 run to_xlsx "$qsv_bin" to xlsx benchmark_work.xlsx "$data"
 # `to sqlite` ERRORS OUT if the target db already has the table, so the db must be
 # removed between hyperfine runs — otherwise only the first run does real work and the

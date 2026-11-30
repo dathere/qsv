@@ -1849,7 +1849,7 @@ fn excel_fill_merged_with_sheet_table_and_xlsm() {
     assert_eq!(got, filled, "--table");
 
     // .xlsm is read like .xlsx
-    let xlsm = file.replace(".xlsx", ".xlsm");
+    let xlsm = std::path::Path::new(&file).with_extension("xlsm");
     std::fs::copy(&file, &xlsm).unwrap();
     let mut cmd = wrk.command("excel");
     cmd.arg("--fill-merged").arg(&xlsm);

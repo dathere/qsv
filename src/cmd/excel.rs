@@ -578,10 +578,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     }
     let sheet_count = sheet_names.len();
 
-    let mut wtr = Config::new(args.flag_output.as_ref())
-        .flexible(args.flag_flexible)
-        .delimiter(args.flag_delimiter)
-        .writer()?;
+    // the output is only opened once there's something to write, so an error before then
+    // (a missing table, an empty or invalid range, ...) leaves an existing --output file intact
+    let (output, flexible, delimiter) = (
+        args.flag_output.clone(),
+        args.flag_flexible,
+        args.flag_delimiter,
+    );
+    let new_writer = move || {
+        Config::new(output.as_ref())
+            .flexible(flexible)
+            .delimiter(delimiter)
+            .writer()
+    };
 
     // set Metadata Mode
     let first_letter = args.flag_metadata.chars().next().unwrap_or_default();
@@ -764,6 +773,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 ]);
                 metadata_record = csv::StringRecord::from(metadata_fields);
 
+                let mut wtr = new_writer()?;
                 wtr.write_record(&metadata_record)?;
 
                 for sheetmetadata in excelmetadata_struct.sheet {
@@ -796,6 +806,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 metadata_fields.extend_from_slice(&["index", "sheet_name", "type", "visible"]);
                 metadata_record = csv::StringRecord::from(metadata_fields);
 
+                let mut wtr = new_writer()?;
                 wtr.write_record(&metadata_record)?;
 
                 for sheetmetadata in excelmetadata_struct.sheet {
@@ -1113,7 +1124,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     let sheet_formulas = if error_format == ErrorFormat::Code {
         Range::empty()
     } else {
-        let mut formulas = sheets.worksheet_formula(&sheet)?;
+        // in table mode `sheet` is unset; the table's formulas are on its own worksheet
+        let formula_sheet = if export_mode == ExportMode::Table {
+            &table_sheet
+        } else {
+            &sheet
+        };
+        let mut formulas = sheets.worksheet_formula(formula_sheet)?;
         // a filled error cell reports its region's formula, as it reports its region's value
         if let (Some(start), Some(end)) = (range.start(), range.end()) {
             fill_merged_cells(&mut formulas, &merged_regions, (start, end))?;
@@ -1156,6 +1173,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         record.clone_from(&trimmed_record);
     }
     info!("header: {record:?}");
+    let mut wtr = new_writer()?;
     wtr.write_record(&record)?;
 
     let no_date_format: bool;

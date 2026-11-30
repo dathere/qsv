@@ -6401,6 +6401,7 @@ fn viz_map_style_carto() {
     quakes(&wrk);
 
     let mut cmd = wrk.command("viz");
+    cmd.env_remove("QSV_VIZ_CARTO_KEY");
     cmd.args([
         "map",
         "quakes.csv",
@@ -6415,7 +6416,115 @@ fn viz_map_style_carto() {
     assert!(out.status.success());
 
     let html = String::from_utf8_lossy(&out.stdout);
-    assert!(html.contains("carto-positron"));
+    assert!(html.contains(r#""style":"carto-positron""#));
+}
+
+const CARTO_TEST_KEY: &str = "qsv-fixture+/&=";
+
+fn carto_test_style(name: &str) -> String {
+    format!(
+        "https://basemaps.cartocdn.com/gl/{name}-gl-style/style.json?key=qsv-fixture%2B%2F%26%3D"
+    )
+}
+
+fn carto_test_html(wrk: &Workdir, args: &[&str], key: Option<&str>) -> String {
+    let mut cmd = wrk.command("viz");
+    cmd.args(args)
+        .env("QSV_VIZ_CDN", "1")
+        .env("QSV_VIZ_NO_COMPRESS", "1")
+        .env_remove("QSV_VIZ_CARTO_KEY");
+    if let Some(key) = key {
+        cmd.env("QSV_VIZ_CARTO_KEY", key);
+    }
+    let (html, stderr) = wrk.stdout_and_stderr_on_success(&mut cmd);
+    assert!(!stderr.contains("qsv-fixture"), "{args:?} printed the key");
+    html
+}
+
+#[test]
+fn viz_map_carto_key_resolves_the_selected_style() {
+    let wrk = Workdir::new("viz_map_carto_key_resolves_the_selected_style");
+    quakes(&wrk);
+    for (name, endpoint) in [
+        ("carto-positron", "positron"),
+        ("carto-positron-nolabels", "positron-nolabels"),
+        ("carto-darkmatter", "dark-matter"),
+        ("carto-dark-matter-nolabels", "dark-matter-nolabels"),
+        ("carto-voyager", "voyager"),
+        ("carto-voyager-nolabels", "voyager-nolabels"),
+        ("basic", "voyager"),
+        ("streets", "voyager"),
+        ("outdoors", "voyager"),
+        ("light", "positron"),
+        ("dark", "dark-matter"),
+    ] {
+        let args = [
+            "map",
+            "quakes.csv",
+            "--lat",
+            "lat",
+            "--lon",
+            "lon",
+            "--style",
+            name,
+        ];
+        let html = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+        let url = carto_test_style(endpoint);
+        assert!(html.contains(&format!(r#""style":"{url}""#)), "{name}");
+        assert!(
+            !html.contains(CARTO_TEST_KEY),
+            "{name} exposed an unencoded query value"
+        );
+    }
+    let args = [
+        "map",
+        "quakes.csv",
+        "--lat",
+        "lat",
+        "--lon",
+        "lon",
+        "--style",
+        "light",
+    ];
+    for key in [None, Some("")] {
+        let html = carto_test_html(&wrk, &args, key);
+        assert!(html.contains(r#""style":"light""#));
+        assert!(!html.contains("style.json?key="));
+    }
+}
+
+#[test]
+fn viz_carto_key_absent_from_other_styles_and_charts() {
+    let wrk = Workdir::new("viz_carto_key_absent_from_other_styles_and_charts");
+    quakes(&wrk);
+    fruits(&wrk);
+    for name in [
+        None,
+        Some("osm"),
+        Some("white-bg"),
+        Some("satellite"),
+        Some("satellite-streets"),
+    ] {
+        let mut args = vec!["map", "quakes.csv", "--lat", "lat", "--lon", "lon"];
+        if let Some(name) = name {
+            args.extend(["--style", name]);
+        }
+        let html = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+        let style = match name {
+            Some("osm") | None => "open-street-map",
+            Some(style) => style,
+        };
+        assert!(html.contains(&format!(r#""style":"{style}""#)), "{args:?}");
+        assert!(!html.contains("qsv-fixture"), "{args:?}");
+    }
+    for args in [
+        &["bar", "fruits.csv", "--x", "Fruit", "--y", "Price"][..],
+        &["smart", "fruits.csv"],
+        &["smart", "quakes.csv"], // global extent uses an offline scattergeo map
+    ] {
+        let html = carto_test_html(&wrk, args, Some(CARTO_TEST_KEY));
+        assert!(!html.contains("qsv-fixture"), "{args:?}");
+    }
 }
 
 #[test]
@@ -10381,7 +10490,8 @@ fn viz_smart_map_outlier_markers() {
 
     let out_html = wrk.path("geo.html").to_string_lossy().to_string();
     let mut cmd = wrk.command("viz");
-    cmd.args(["smart", "geo.csv", "-o", &out_html]);
+    cmd.env_remove("QSV_VIZ_CARTO_KEY")
+        .args(["smart", "geo.csv", "-o", &out_html]);
     wrk.assert_success(&mut cmd);
 
     let html = wrk.read_to_string("geo.html").unwrap();
@@ -10393,7 +10503,7 @@ fn viz_smart_map_outlier_markers() {
         html.contains("geographic outliers"),
         "outliers should be drawn as a distinct marker trace; html: {html}"
     );
-    // smart map panels use Carto tiles (no Referer policy); OSM blocks local-file requests.
+    // Without a configured key, the light-theme smart map uses the bundled CARTO style.
     // Assert the serialized Plotly layout key ("style":"carto-positron"), not just the bare
     // string which also appears in the theme-toggle palette (mapStyle: "carto-positron").
     assert!(
@@ -12976,13 +13086,7 @@ fn viz_smart_choropleth_map_fill_above_basemap_roads() {
     );
 }
 
-// A metro-scale `viz smart` choropleth opens on the LABELED carto basemap (place names aid
-// orientation in the inter-polygon gaps) and carries a "Basemap labels" toggle that relayouts the
-// `map` subplot's style between the labeled and label-free carto variants. Default light theme, so
-// the baked args reference the carto-positron pair.
-#[test]
-fn viz_smart_choropleth_map_basemap_labels_toggle() {
-    let wrk = Workdir::new("viz_smart_choropleth_map_basemap_labels_toggle");
+fn metro_map_regions(wrk: &Workdir) {
     // a tight metro extent (< SMART_CHOROPLETH_MIN_SPAN_DEG in both dims) -> tile ChoroplethMap
     wrk.create_from_string(
         "pts.csv",
@@ -12992,6 +13096,101 @@ fn viz_smart_choropleth_map_basemap_labels_toggle() {
         "regions.geojson",
         r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"id":"A"},"geometry":{"type":"Polygon","coordinates":[[[-74.05,40.40],[-74.05,40.50],[-73.95,40.50],[-73.95,40.40],[-74.05,40.40]]]}},{"type":"Feature","properties":{"id":"B"},"geometry":{"type":"Polygon","coordinates":[[[-73.95,40.40],[-73.95,40.50],[-73.85,40.50],[-73.85,40.40],[-73.95,40.40]]]}}]}"#,
     );
+}
+
+fn smart_map_layout(html: &str, trace_kind: &str) -> serde_json::Value {
+    // A schematic can contain both a point map and a choropleth. Read the layout paired with
+    // this trace so a correctly configured neighboring panel cannot satisfy the assertion.
+    html.split("Plotly.newPlot(")
+        .skip(1)
+        .find_map(|chunk| {
+            let (_, json) = chunk.split_once(", ")?;
+            let mut fig = serde_json::Deserializer::from_str(json)
+                .into_iter::<serde_json::Value>()
+                .next()?
+                .ok()?;
+            let matched = fig["data"]
+                .as_array()?
+                .iter()
+                .any(|t| t["type"] == trace_kind);
+            matched.then(|| fig["layout"].take())
+        })
+        .unwrap_or_else(|| panic!("missing {trace_kind} figure"))
+}
+
+fn assert_carto_label_styles(layout: &serde_json::Value, labeled: &str, label_free: &str) {
+    assert_eq!(layout["map"]["style"], labeled);
+    let labels = layout["updatemenus"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|menu| menu["buttons"].as_array().unwrap())
+        .find(|button| button["label"] == "Basemap labels")
+        .unwrap();
+    assert_eq!(labels["args"][0]["map.style"], labeled);
+    assert_eq!(labels["args2"][0]["map.style"], label_free);
+}
+
+// A metro-scale smart choropleth starts with labels. Switching them off and on must use the
+// corresponding styles from the same provider and theme, including when a key is configured.
+#[test]
+fn viz_smart_choropleth_map_basemap_labels_toggle() {
+    let wrk = Workdir::new("viz_smart_choropleth_map_basemap_labels_toggle");
+    metro_map_regions(&wrk);
+    for (theme, key, labeled, label_free) in [
+        (
+            None,
+            None,
+            "carto-positron".to_owned(),
+            "carto-positron-nolabels".to_owned(),
+        ),
+        (
+            None,
+            Some(CARTO_TEST_KEY),
+            carto_test_style("positron"),
+            carto_test_style("positron-nolabels"),
+        ),
+        (
+            Some("plotly_dark"),
+            Some(CARTO_TEST_KEY),
+            carto_test_style("dark-matter"),
+            carto_test_style("dark-matter-nolabels"),
+        ),
+    ] {
+        let mut args = vec![
+            "smart",
+            "pts.csv",
+            "--geojson",
+            "regions.geojson",
+            "--feature-id-key",
+            "properties.id",
+        ];
+        if let Some(theme) = theme {
+            args.extend(["--theme", theme]);
+        }
+        let html = carto_test_html(&wrk, &args, key);
+        let layout = smart_map_layout(&html, "choroplethmap");
+        assert_carto_label_styles(&layout, &labeled, &label_free);
+    }
+}
+
+#[test]
+fn viz_smart_large_choropleth_carto_key() {
+    let wrk = Workdir::new("viz_smart_large_choropleth_carto_key");
+    metro_map_regions(&wrk);
+    // Boundary files can carry survey metadata large enough to send the figure through gzip.
+    let mut regions: serde_json::Value =
+        serde_json::from_str(&wrk.read_to_string("regions.geojson").unwrap()).unwrap();
+    let survey: String = (0..1024)
+        .map(|i| {
+            format!(
+                "Boundary survey segment {i}: follow the archived municipal parcel line to the \
+                 next marker.\n"
+            )
+        })
+        .collect();
+    regions["features"][0]["properties"]["survey_log"] = survey.into();
+    wrk.create_from_string("regions.geojson", &regions.to_string());
 
     let mut cmd = wrk.command("viz");
     cmd.args([
@@ -13001,28 +13200,84 @@ fn viz_smart_choropleth_map_basemap_labels_toggle() {
         "regions.geojson",
         "--feature-id-key",
         "properties.id",
-    ]);
-    let out = wrk.output(&mut cmd);
-    assert!(out.status.success());
-    let html = String::from_utf8_lossy(&out.stdout);
-    // the choropleth defaults to the LABELED basemap (carto-positron, not -nolabels)
-    assert!(
-        html.contains(r#""style":"carto-positron""#),
-        "choropleth basemap should default to labeled carto-positron: {html}"
+    ])
+    .env("QSV_VIZ_CDN", "1")
+    .env_remove("QSV_VIZ_NO_COMPRESS")
+    .env_remove("QSV_VIZ_CARTO_KEY");
+    let keyless: String = wrk.stdout_on_success(&mut cmd);
+    let layout = smart_map_layout(&keyless, "choroplethmap");
+    assert_carto_label_styles(&layout, "carto-positron", "carto-positron-nolabels");
+
+    cmd.env("QSV_VIZ_CARTO_KEY", CARTO_TEST_KEY);
+    let keyed: String = wrk.stdout_on_success(&mut cmd);
+    let panels =
+        regex::Regex::new(r#"id="(qsv-viz-panel-\d+-fig)" type="application/gzip-b64">"#).unwrap();
+    let figure = panels
+        .captures_iter(&keyed)
+        .map(|tag| {
+            serde_json::from_str::<serde_json::Value>(&inflate_gz_payload(&keyed, &tag[1])).unwrap()
+        })
+        .find(|f| {
+            f["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|trace| trace["type"] == "choroplethmap")
+        })
+        .expect("compressed choropleth figure");
+    assert_carto_label_styles(
+        &figure["layout"],
+        &carto_test_style("positron"),
+        &carto_test_style("positron-nolabels"),
     );
-    // the "Basemap labels" toggle: args restore labels (labeled style), args2 hide them (-nolabels)
-    assert!(
-        html.contains(r#""label":"Basemap labels""#),
-        "expected a Basemap labels toggle on the choropleth panel: {html}"
-    );
-    assert!(
-        html.contains(r#""args":[{"map.style":"carto-positron"}]"#),
-        "Basemap labels args must relayout map.style to the labeled variant: {html}"
-    );
-    assert!(
-        html.contains(r#""args2":[{"map.style":"carto-positron-nolabels"}]"#),
-        "Basemap labels args2 must relayout map.style to the label-free variant: {html}"
-    );
+}
+
+#[test]
+fn viz_choropleth_carto_key_only_on_selected_tile_maps() {
+    let wrk = Workdir::new("viz_choropleth_carto_key_only_on_selected_tile_maps");
+    metro_map_regions(&wrk);
+    let mut args = vec![
+        "choropleth",
+        "pts.csv",
+        "--lat",
+        "lat",
+        "--lon",
+        "lon",
+        "--geojson",
+        "regions.geojson",
+        "--feature-id-key",
+        "properties.id",
+    ];
+    let projection = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+    assert!(projection.contains(r#""type":"choropleth""#));
+    assert!(!projection.contains("qsv-fixture"));
+
+    args.push("--map");
+    let default = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+    assert!(default.contains(r#""style":"open-street-map""#));
+    assert!(!default.contains("qsv-fixture"));
+
+    args.extend(["--style", "carto-voyager-nolabels"]);
+    let keyless = carto_test_html(&wrk, &args, None);
+    assert!(keyless.contains(r#""style":"carto-voyager-nolabels""#));
+    let keyed = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+    let url = carto_test_style("voyager-nolabels");
+    assert!(keyed.contains(&format!(r#""style":"{url}""#)));
+}
+
+#[test]
+fn viz_smart_carto_key_follows_point_and_density_styles() {
+    let wrk = Workdir::new("viz_smart_carto_key_follows_point_and_density_styles");
+    dense_local_geo(&wrk, "local.csv", 200);
+    for (threshold, trace, style) in [
+        ("0", "scattermap", "positron"),
+        ("2", "densitymap", "positron-nolabels"),
+    ] {
+        let args = ["smart", "local.csv", "--heatmap-density", threshold];
+        let html = carto_test_html(&wrk, &args, Some(CARTO_TEST_KEY));
+        let layout = smart_map_layout(&html, trace);
+        assert_eq!(layout["map"]["style"], carto_test_style(style));
+    }
 }
 
 // PIP choropleth hover shows the human-readable region name (auto-detected from properties.name),

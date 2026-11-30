@@ -364,13 +364,24 @@ map options:
     --density              Render a density heatmap (DensityMap) instead of points.
                            Weighted by the --color or --size column when given, else by
                            a uniform weight. Cannot be combined with --series.
-    --style <name>         MapLibre basemap style (all render without an access token):
-                           open-street-map (the default), carto-positron,
-                           carto-darkmatter, carto-voyager, white-bg, basic, streets,
-                           outdoors, light, dark, satellite, satellite-streets. The three
-                           carto styles also have label-free "-nolabels" variants (e.g.
-                           carto-positron-nolabels) that keep basemap place names from
-                           competing with a dense data overlay.
+    --style <name>         MapLibre basemap style. open-street-map (alias osm, the default)
+                           and white-bg need no key. white-bg draws no basemap tiles.
+                           The CARTO styles are carto-positron, carto-darkmatter and
+                           carto-voyager, each with a label-free -nolabels variant.
+                           Both `viz map` and `viz choropleth --map` accept light (Positron),
+                           dark (Dark Matter) and basic (Voyager). `viz map` also accepts
+                           streets and outdoors as aliases for Voyager.
+                           Set QSV_VIZ_CARTO_KEY to use your deployment's public CARTO
+                           Basemaps key for CARTO styles, their aliases and smart tile maps.
+                           The key is visible in the HTML. Restrict it to your website
+                           when the page can identify its host. In a sandboxed iframe
+                           without allow-same-origin (e.g. CKAN's Webpage view), Firefox
+                           and Chrome send no Referer and a null Origin. CARTO refuses a
+                           website-restricted key (403) and the map renders blank. There,
+                           leave the key unset to use CARTO's current keyless vector styles,
+                           or use an unrestricted Basemaps key that viewers can reuse.
+                           satellite and satellite-streets use Esri World Imagery under
+                           Esri's terms.
                            [default: open-street-map]
 
 geo options:
@@ -395,9 +406,10 @@ choropleth options:
                            cividis, greys, greens, blues, reds, ylgnbu, ylorrd, bluered,
                            rdbu, portland, electric, jet, hot, blackbody, earth, picnic,
                            rainbow. [default: viridis]
-    --map                  Render on a token-free MapLibre tile basemap (a ChoroplethMap)
+    --map                  Render on a MapLibre tile basemap (a ChoroplethMap)
                            instead of the default projection basemap. Requires --geojson;
-                           feature-id-key defaults to id. Reuses --style for the basemap.
+                           feature-id-key defaults to id. The default tile style is
+                           open-street-map and needs no key (see --style).
     --geojson <src>        Custom region polygons: a local file path, an http(s) URL to a
                            GeoJSON FeatureCollection, or a shortcut name from the
                            QSV_GEOJSON_SHORTCUTS env var (whose id sets --feature-id-key
@@ -3766,9 +3778,7 @@ const MAP_DENSITY_RADIUS_PX: u8 = 20;
 /// area into one flat blob, hiding the internal hotspots a smaller radius reveals.
 const MAP_SMART_DENSITY_RADIUS_PX: u8 = 8;
 
-/// Resolve a `--style` name to its plotly MapLibre `MapStyle`. Every MapLibre bundled style
-/// renders without an access token (unlike the old Mapbox basemaps, no token is ever needed).
-/// (The Stamen basemaps have no MapLibre equivalent and were dropped.)
+/// Resolve a `--style` name to its bundled Plotly MapLibre style.
 fn parse_map_style(name: &str) -> CliResult<MapStyle> {
     let resolved = match name.to_ascii_lowercase().as_str() {
         "open-street-map" | "osm" => MapStyle::OpenStreetMap,
@@ -3790,14 +3800,54 @@ fn parse_map_style(name: &str) -> CliResult<MapStyle> {
         "satellite-streets" => MapStyle::SatelliteStreets,
         other => {
             return fail_incorrectusage_clierror!(
-                "Unknown --style '{other}'. Supported MapLibre styles (all token-free): \
-                 open-street-map, carto-positron, carto-darkmatter, carto-voyager (each also as a \
-                 label-free '-nolabels' variant, e.g. carto-positron-nolabels), white-bg, basic, \
-                 streets, outdoors, light, dark, satellite, satellite-streets."
+                "Unknown --style '{other}'. Supported MapLibre styles: open-street-map, \
+                 carto-positron, carto-darkmatter, carto-voyager (each also as a label-free \
+                 '-nolabels' variant, e.g. carto-positron-nolabels), white-bg, basic, streets, \
+                 outdoors, light, dark, satellite, satellite-streets."
             );
         },
     };
     Ok(resolved)
+}
+
+fn carto_basemap_key() -> Option<String> {
+    std::env::var("QSV_VIZ_CARTO_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+}
+
+/// Plotly's bundled names and qsv aliases that resolve to CARTO-hosted vector styles.
+fn carto_style_slug(style: &str) -> Option<&'static str> {
+    Some(match style {
+        "carto-positron" | "light" => "positron",
+        "carto-positron-nolabels" => "positron-nolabels",
+        "carto-darkmatter" | "carto-dark-matter" | "dark" => "dark-matter",
+        "carto-darkmatter-nolabels" | "carto-dark-matter-nolabels" => "dark-matter-nolabels",
+        "carto-voyager" | "basic" | "streets" | "outdoors" => "voyager",
+        "carto-voyager-nolabels" => "voyager-nolabels",
+        _ => return None,
+    })
+}
+
+/// CARTO propagates the style query to the asset URLs it returns.
+fn keyed_carto_style(style: &str, key: &str) -> Option<String> {
+    let slug = carto_style_slug(style)?;
+    let encoded: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+    Some(format!(
+        "https://basemaps.cartocdn.com/gl/{slug}-gl-style/style.json?key={encoded}"
+    ))
+}
+
+/// The pinned plotly crate accepts named styles only. Set the URL on the serialized layout.
+fn apply_carto_key(layout: &mut serde_json::Value, key: &str) -> bool {
+    let Some(style) = layout.pointer_mut("/map/style") else {
+        return false;
+    };
+    let Some(url) = style.as_str().and_then(|s| keyed_carto_style(s, key)) else {
+        return false;
+    };
+    *style = serde_json::Value::String(url);
+    true
 }
 
 /// Value at quantile `q` (0.0..=1.0) of an already-sorted slice, via nearest-rank. Empty → 0.0.
@@ -4452,7 +4502,7 @@ fn build_map_plot(args: &Args, out_format: OutFormat) -> CliResult<Plot> {
         plot.add_trace(scatter_map_with_marker(lats, lons, marker, hover));
     }
 
-    // MapLibre `map` subplot: all bundled styles render token-free, so no access token is embedded.
+    // Keep the bundled style here. The output path resolves an opted-in CARTO key.
     let mut layout_map = LayoutMap::new()
         .style(style)
         .center(center)
@@ -4947,7 +4997,7 @@ fn parse_color_scale(name: &str) -> CliResult<ColorScalePalette> {
     }
 }
 
-/// Map a `--style` name to a token-free MapLibre [`MapStyle`] for `viz choropleth --map`.
+/// Map a `--style` name to a bundled MapLibre [`MapStyle`] for `viz choropleth --map`.
 fn parse_choropleth_map_style(name: &str) -> CliResult<MapStyle> {
     match name.to_ascii_lowercase().as_str() {
         "carto-positron" => Ok(MapStyle::CartoPositron),
@@ -14454,11 +14504,8 @@ fn third_party_comment(datatables: bool, driverjs: bool, basemap: bool) -> Strin
 
 /// The human-visible credits line, rendered as a page footer in the normal document flow.
 ///
-/// Deliberately does NOT credit the basemap tiles: MapLibre draws its own always-visible
-/// attribution control ("(c) CARTO, (c) OpenStreetMap contributors") in the corner of every tile
-/// panel, so the ODbL/CARTO obligation is already discharged *inside the map*, where it belongs.
-/// Repeating it down in the footer was pure duplication. The machine-readable
-/// `third_party_comment` still names the tile sources unconditionally.
+/// MapLibre draws the tile providers' linked credits inside each map. The CARTO control
+/// stays expanded via `CARTO_ATTRIBUTION_STYLE`.
 fn third_party_footer(datatables: bool, driverjs: bool) -> String {
     // Only the label words are translatable; the anchors stay in Rust so no markup (and no
     // escaping question) enters the locale files. "(MIT)" is a licence identifier, not prose.
@@ -14485,7 +14532,15 @@ fn third_party_footer(datatables: bool, driverjs: bool) -> String {
     )
 }
 
-/// Styling for `third_party_footer`.
+// Plotly 3.7.0 uses MapLibre's compact attribution control. A pan hides its links, but
+// CARTO requires both credits to remain visible on the map (https://carto.com/attribution/).
+// Keep the native credits expanded only on maps that actually credit CARTO.
+const CARTO_ATTRIBUTION_STYLE: &str = r#"
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact { padding: 2px 8px; }
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner { display: block; }
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { display: none; }"#;
+
+/// Styling for `third_party_footer` and native on-map credits.
 ///
 /// Every color is `var(--qsv-*, <fallback>)`. Inside a `viz smart` Data Schematic those variables
 /// are defined by `STYLE_TEMPLATE` and re-bound under `body.qsv-dark`, so the footer re-themes with
@@ -14504,13 +14559,14 @@ fn third_party_footer(datatables: bool, driverjs: bool) -> String {
 /// a fixed `#qsv-logo` / `#qsv-theme-toggle` stack pinned to the bottom-right; both now sit in
 /// this same footer row (see `.qsv-page-foot`), so that reserved band was dead space on every
 /// page — and on the single-chart page, which never had the fixed stack, it always was.
-fn third_party_footer_style() -> String {
+fn third_party_footer_style(carto: bool) -> String {
+    let map_style = if carto { CARTO_ATTRIBUTION_STYLE } else { "" };
     format!(
         "  #qsv-credits {{ font-size: 11px; line-height: 1.6; text-align: center; padding: 10px \
          16px 12px; color: var(--qsv-geo-meta, #5b6673); }}\n  #qsv-credits a, #qsv-credits \
          a:visited {{ color: var(--qsv-link, {LINK_ON_LIGHT}); text-decoration: none; }}\n  \
          #qsv-credits a:hover, #qsv-credits a:focus-visible {{ color: var(--qsv-link-hover, \
-         {LINK_ON_LIGHT_HOVER}); text-decoration: underline; }}"
+         {LINK_ON_LIGHT_HOVER}); text-decoration: underline; }}{map_style}"
     )
 }
 
@@ -14519,7 +14575,7 @@ fn third_party_footer_style() -> String {
 ///
 /// Idempotent: a document that already carries the footer is returned untouched, so re-running
 /// this over generated output can never double up the notice.
-fn inject_third_party_notice(doc: &str, datatables: bool, basemap: bool) -> String {
+fn inject_third_party_notice(doc: &str, basemap: bool, carto: bool) -> String {
     if doc.contains(r#"<footer id="qsv-credits">"#) {
         return doc.to_string();
     }
@@ -14528,14 +14584,14 @@ fn inject_third_party_notice(doc: &str, datatables: bool, basemap: bool) -> Stri
         let at = pos + "<!doctype html>".len();
         out.insert_str(
             at,
-            &format!("\n{}", third_party_comment(datatables, false, basemap)),
+            &format!("\n{}", third_party_comment(false, false, basemap)),
         );
     }
     if let Some(pos) = out.rfind("</body>") {
         let block = format!(
             "<style>\n{}\n</style>\n{}\n",
-            third_party_footer_style(),
-            third_party_footer(datatables, false)
+            third_party_footer_style(carto),
+            third_party_footer(false, false)
         );
         out.insert_str(pos, &block);
     }
@@ -14595,6 +14651,14 @@ const SCRIPT_TEMPLATE: &str = r#"<script>
     } catch (e) {}
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
+  function themedMapStyle(style, palette) {
+    // A keyed CARTO style is a full URL. Change just its theme, preserving the label
+    // variant and the encoded key. The usual Plotly names remain the keyless path.
+    if (typeof style === "string" && style.startsWith("https://basemaps.cartocdn.com/gl/")) {
+      return style.replace(/\/gl\/(?:positron|dark-matter)-/, palette === DARK ? "/gl/dark-matter-" : "/gl/positron-");
+    }
+    return typeof style === "string" && /-nolabels$/.test(style) ? palette.mapStyleNoLabels : palette.mapStyle;
+  }
   function buildUpdate(gd, p) {
     var u = { "paper_bgcolor": p.paper, "font.color": p.font };
     var lay = gd.layout || {};
@@ -14615,9 +14679,7 @@ const SCRIPT_TEMPLATE: &str = r#"<script>
       } else if (/^map\d*$/.test(k)) {
         // preserve a panel's labeled-vs-nolabels choice: density/choropleth overlays use the
         // label-free basemap, point maps keep labels. Swap only the theme, not the labeling.
-        var curStyle = lay[k] && lay[k].style;
-        var noLabels = typeof curStyle === "string" && /-nolabels$/.test(curStyle);
-        u[k + ".style"] = noLabels ? p.mapStyleNoLabels : p.mapStyle;
+        u[k + ".style"] = themedMapStyle(lay[k] && lay[k].style, p);
       } else if (/^polar\d*$/.test(k) || /^scene\d*$/.test(k)) {
         u[k + ".bgcolor"] = p.bg;
       }
@@ -14656,15 +14718,14 @@ const SCRIPT_TEMPLATE: &str = r#"<script>
           // modebar button via the div's existing config.
           Object.keys(u).forEach(function (k) { setPath(gd.layout, k, u[k]); });
           // Re-theme any "Basemap labels" toggle: its baked `map.style` args point at the
-          // render-time theme's basemap, so rewrite each to the target theme's variant, preserving
-          // the arg's own `-nolabels` suffix (labeled arg -> mapStyle, no-labels arg ->
-          // mapStyleNoLabels). Guarded on the `map.style` key so non-map menus are untouched.
+          // render-time theme's basemap, so rewrite each to the target theme while preserving
+          // its label setting and any CARTO key. Non-map menus have no `map.style` argument.
           (gd.layout.updatemenus || []).forEach(function (menu) {
             (menu.buttons || []).forEach(function (b) {
               ["args", "args2"].forEach(function (ak) {
                 var a = b[ak];
                 if (a && a[0] && typeof a[0]["map.style"] === "string") {
-                  a[0]["map.style"] = /-nolabels$/.test(a[0]["map.style"]) ? p.mapStyleNoLabels : p.mapStyle;
+                  a[0]["map.style"] = themedMapStyle(a[0]["map.style"], p);
                 }
               });
             });
@@ -16946,7 +17007,7 @@ fn smart_html_page(
         !tour_chrome.is_empty(),
         has_basemap,
     );
-    let tp_style = third_party_footer_style();
+    let tp_style = third_party_footer_style(has_basemap);
     let tp_footer = third_party_footer(!data_chrome.is_empty(), !tour_chrome.is_empty());
     let title = html_escape(title_text);
     let ToggleChrome {
@@ -19103,19 +19164,54 @@ fn output_plot(
     height: usize,
     scale: f64,
 ) -> CliResult<()> {
+    let tiled = args.cmd_map || (args.cmd_choropleth && args.flag_map);
+    if tiled && let Some(key) = carto_basemap_key() {
+        // Check the small layout first. A configured key must not make OSM or satellite
+        // maps copy their point arrays or GeoJSON just to discover they use another provider.
+        let mut layout = serde_json::to_value(plot.layout())?;
+        if apply_carto_key(&mut layout, &key) {
+            let mut figure = serde_json::to_value(plot)?;
+            figure["layout"] = layout;
+            if matches!(fmt, OutFormat::Html) {
+                return output_html(plot, args, Some(&figure));
+            }
+            return output_image_json(&figure, args, fmt, width, height, scale);
+        }
+    }
     if matches!(fmt, OutFormat::Html) {
-        output_html(plot, args)
+        output_html(plot, args, None)
     } else {
         output_image(plot, args, fmt, width, height, scale)
     }
 }
 
-fn output_html(plot: &Plot, args: &Args) -> CliResult<()> {
+/// Mirror Plotly's standalone template for a figure with a custom CARTO style URL.
+/// The gallery reads the figure at the same `graph_div` call as `Plot::to_html`.
+fn standalone_figure_html(figure: &serde_json::Value, block: &str) -> String {
+    let json = escape_figure_json(&figure.to_string());
+    format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+{block}
+</head><body><div>
+    <div id="plotly-html-element" class="plotly-graph-div" style="height:100%; width:100%;"></div>
+    <script type="module">
+        const graph_div = document.getElementById("plotly-html-element");
+        await Plotly.newPlot(graph_div, {json});
+    </script>
+</div></body></html>"#
+    )
+}
+
+fn output_html(
+    plot: &Plot,
+    args: &Args,
+    carto_figure: Option<&serde_json::Value>,
+) -> CliResult<()> {
     // `Plot::write_html`/`Plot::show` would bypass any post-processing (write straight to disk /
     // open plotly's own temp file), so render to a string, splice in the fullscreen modebar
     // button, and reuse `output_inline_html` for the `--output` / stdout / `--open`-temp-file
     // handling — the same path the `viz smart` dashboards already use.
-    let mut html = plot.to_html();
     // Swap plotly's own `<head>` scripts for our block, so single charts get exactly what the
     // `viz smart` dashboards get. The needle is the FULL `offline_js_sources` string (both script
     // tags, verbatim what `Plot::to_html` interpolates), which drops the ~2.1 MB MathJax
@@ -19123,19 +19219,27 @@ fn output_html(plot: &Plot, args: &Args) -> CliResult<()> {
     // plotly guards its sole MathJax use behind a `typeof MathJax != "undefined"` probe. A LaTeX
     // `--title` therefore no longer typesets — which has always been true of smart dashboards.
     // If the fork ever retemplates and the needle misses, leave the (correct, heavier) page be.
-    let needle = Plot::offline_js_sources();
     let block = plotly_js_block();
-    if block != needle && html.contains(&needle) {
-        html = html.replacen(&needle, &block, 1);
-    }
+    let html = if let Some(figure) = carto_figure {
+        standalone_figure_html(figure, &block)
+    } else {
+        let mut html = plot.to_html();
+        let needle = Plot::offline_js_sources();
+        if block != needle && html.contains(&needle) {
+            html = html.replacen(&needle, &block, 1);
+        }
+        html
+    };
     let html = inject_fullscreen_chrome(&html);
     // Single charts never carry the DataTables drawer (a `viz smart` feature); they fetch basemap
     // tiles only for `viz map` and for `viz choropleth --map` (the MapLibre choropleth variant).
-    let html = inject_third_party_notice(
-        &html,
-        false,
-        args.cmd_map || (args.cmd_choropleth && args.flag_map),
-    );
+    let tiled = args.cmd_map || (args.cmd_choropleth && args.flag_map);
+    let carto = tiled
+        && args
+            .flag_style
+            .as_deref()
+            .is_some_and(|name| carto_style_slug(&name.to_ascii_lowercase()).is_some());
+    let html = inject_third_party_notice(&html, tiled, carto);
     output_inline_html(&html, args)
 }
 
@@ -34530,12 +34634,21 @@ fn cluster_toggle_menu() -> UpdateMenu {
 /// they would point at the wrong theme's basemap. The theme-toggle JS keeps them honest: on every
 /// `apply()` it rewrites any `map.style` updatemenu arg to the target theme's variant, preserving
 /// the `-nolabels` suffix (see `SCRIPT_TEMPLATE`).
-fn basemap_labels_toggle_menu(labeled_style: MapStyle, nolabels_style: MapStyle) -> UpdateMenu {
+fn basemap_labels_toggle_menu(dark: bool) -> UpdateMenu {
+    let key = carto_basemap_key();
+    let style_args = |no_labels| {
+        let style = serde_json::json!(smart_map_basemap(dark, no_labels));
+        let url = key
+            .as_deref()
+            .and_then(|key| keyed_carto_style(style.as_str()?, key));
+        let style = url.map_or(style, serde_json::Value::String);
+        serde_json::json!([{ "map.style": style }])
+    };
     let toggle = Button::new()
         .label(&t!("viz.menu.basemap_labels"))
         .method(ButtonMethod::Relayout)
-        .args(serde_json::json!([{ "map.style": labeled_style }]))
-        .args2(serde_json::json!([{ "map.style": nolabels_style }]));
+        .args(style_args(false))
+        .args2(style_args(true));
     UpdateMenu::new()
         .ty(UpdateMenuType::Buttons)
         .buttons(vec![toggle])
@@ -41571,9 +41684,7 @@ fn inline_panel_plot_map(panel: &Panel, color: &'static str, theme: Option<Built
                 .show_legend(false),
         );
     }
-    // Carto tiles work from local files (no Referer header required). OSM enforces a Referer
-    // policy and returns 403 when the HTML is opened directly from disk. A density heatmap is a
-    // data overlay, so it gets the label-free basemap; a point map keeps labels for context.
+    // A density heatmap gets the label-free CARTO basemap; a point map keeps labels for context.
     let mut layout_map = LayoutMap::new()
         .style(smart_map_basemap(is_dark_theme(theme), *density))
         .center(center)
@@ -41762,8 +41873,7 @@ fn inline_panel_plot_geo(panel: &Panel, theme: Option<BuiltinTheme>) -> Plot {
 // metro-scale `--geojson` choropleth: a MapLibre tile basemap (`map` subplot) supplies the fine
 // street/coastline detail the projection basemap lacks at city scale. Center/zoom are
 // precomputed from the matched-region bbox, so render frames the metro area without re-scanning
-// geometry. Token-free carto tiles (load from local files; no Referer header) chosen by theme,
-// matching the point `Map` panel.
+// geometry. The theme selects the CARTO style, as it does for the point `Map` panel.
 //
 // NOTE: plotly's `fitbounds` is a `layout.geo`-only property (the projection Choropleth below
 // uses it) — the MapLibre `map` subplot has no fitbounds/auto-fit equivalent, so we frame it
@@ -41818,23 +41928,19 @@ fn inline_panel_plot_choropleth_map(panel: &Panel, theme: Option<BuiltinTheme>) 
     // uncovered land around the metro), where they aid orientation. Passing `false` (not a
     // label-suppressing overlay); the theme-toggle JS keys off the `-nolabels` suffix, so a
     // labeled style here stays labeled across a light/dark switch.
+    let dark = is_dark_theme(theme);
     let layout_map = LayoutMap::new()
-        .style(smart_map_basemap(is_dark_theme(theme), false))
+        .style(smart_map_basemap(dark, false))
         .center(Center::new(*center_lat, *center_lon))
         .zoom(*zoom);
     // opt-in "Basemap labels" toggle: hides/shows the carto basemap's place names (default on).
     // The two style strings are baked for the render-time theme; the theme-toggle JS rewrites
     // them to the active theme on each flip (preserving the `-nolabels` suffix).
-    let labeled_style = smart_map_basemap(is_dark_theme(theme), false);
-    let nolabels_style = smart_map_basemap(is_dark_theme(theme), true);
     let mut layout = Layout::new()
         .show_legend(false)
         .height(row_height)
         .margin(Margin::new().top(48).bottom(20).left(20).right(20).pad(4))
-        .update_menus(vec![basemap_labels_toggle_menu(
-            labeled_style,
-            nolabels_style,
-        )])
+        .update_menus(vec![basemap_labels_toggle_menu(dark)])
         .map(layout_map);
     if !themed {
         layout = layout
@@ -42865,10 +42971,13 @@ fn bdata_encode_geo_traces(figure: &mut serde_json::Value) {
 /// is what keeps a pathological `</script>` inside embedded data from terminating the script
 /// block (a `\u`-escaped `<` can never appear in base64 or structural JSON). Falls back
 /// to the crate's own renderer if the figure doesn't serialize.
-fn map_panel_inline_html(plot: &Plot, div_id: &str) -> String {
+fn map_panel_inline_html(plot: &Plot, div_id: &str, carto_key: Option<&str>) -> String {
     let Ok(mut figure) = serde_json::to_value(plot) else {
         return plot.to_inline_html(Some(div_id));
     };
+    if let Some(key) = carto_key {
+        apply_carto_key(&mut figure["layout"], key);
+    }
     let compress = viz_compress();
     // QSV_VIZ_NO_COMPRESS means "fully readable output": skip the typed-array re-encoding too,
     // so every coordinate/size stays a greppable decimal in the emitted JSON.
@@ -42899,15 +43008,18 @@ fn map_panel_inline_html(plot: &Plot, div_id: &str) -> String {
 /// crate's `to_inline_html`: `<`/`>`/`&` are escaped to `\u003c`-style sequences, which keeps a
 /// pathological `</script>` inside embedded data from terminating the script block.
 fn figure_inline_html(json_plain: &str, div_id: &str) -> String {
-    let json = json_plain
-        .replace('&', "\\u0026")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e");
+    let json = escape_figure_json(json_plain);
     format!(
         "<div id=\"{div_id}\" class=\"plotly-graph-div\" style=\"height:100%; \
          width:100%;\"></div>\n<script type=\"text/javascript\">\n    \
          Plotly.newPlot(\"{div_id}\", {json});\n</script>"
     )
+}
+
+fn escape_figure_json(json: &str) -> String {
+    json.replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
 }
 
 // each param is one render input or optional chrome slot (see `smart_html_page`)
@@ -42935,6 +43047,7 @@ fn render_smart_inline(
 ) -> String {
     let cols = args.flag_grid_cols.clamp(1, panels.len().max(1));
     let theme = args.theme();
+    let carto_key = carto_basemap_key();
 
     // raw strings (actual newlines, real quotes) throughout so rustfmt's `format_strings` can't
     // split a `\n`/`\"` escape across a line wrap and corrupt the markup (see `smart_html_page`).
@@ -42975,10 +43088,12 @@ fn render_smart_inline(
 "#
         ));
         // map/geo panels route through the JSON pipeline so their per-point coordinate arrays
-        // embed as float32 base64 typed arrays (~3x smaller); other panels keep the crate's
-        // renderer. Static-export paths serialize the typed `Plot` and are untouched by this.
-        if matches!(panel.kind, PanelKind::Map { .. } | PanelKind::Geo { .. }) {
-            cells.push_str(&map_panel_inline_html(&plot, &div_id));
+        // embed as float32 base64 typed arrays (~3x smaller). Keyed tile choropleths also use
+        // that pipeline for their layout and label-toggle style URLs.
+        if matches!(panel.kind, PanelKind::Map { .. } | PanelKind::Geo { .. })
+            || (carto_key.is_some() && matches!(panel.kind, PanelKind::ChoroplethMap { .. }))
+        {
+            cells.push_str(&map_panel_inline_html(&plot, &div_id, carto_key.as_deref()));
         } else if let PanelKind::CyclicProfile { rings } = &panel.kind {
             cells.push_str(&cyclic_panel_inline_html(&plot, &div_id, rings.len()));
         } else {
@@ -45204,6 +45319,26 @@ fn geo_ref(pos: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_figure_html_matches_plotly_template() {
+        fn document_lines(html: &str) -> Vec<String> {
+            html.replace("><", ">\n<")
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }
+
+        // Use short script tags in both pages; rendering this keyless figure needs no network.
+        let mut plot = Plot::new();
+        plot.use_cdn_js();
+        plot.add_trace(ScatterMap::new(vec![5.6], vec![-0.2]).name("Accra"));
+        let figure = serde_json::to_value(&plot).unwrap();
+        let html = standalone_figure_html(&figure, &Plot::online_cdn_js());
+        assert_eq!(document_lines(&html), document_lines(&plot.to_html()));
+    }
 
     /// Issue #4645: both region-filter maps must serialize in key order, not HashMap order, or a
     /// regenerated choropleth page is not byte-stable. 64 keys make an accidental pass under hash
@@ -48045,7 +48180,7 @@ mod tests {
                 .text_array(texts)
                 .hover_template(MAP_HOVER_TEMPLATE),
         );
-        let html = map_panel_inline_html(&plot, "qsv-viz-panel-test");
+        let html = map_panel_inline_html(&plot, "qsv-viz-panel-test", None);
         assert!(
             html.contains(r#""dtype":"float32""#) && html.contains(r#""bdata":""#),
             "lat/lon must embed as base64 typed arrays; html: {html}"
@@ -56302,7 +56437,7 @@ mod tests {
 
     #[test]
     fn parse_map_style_resolves_supported_styles() {
-        // every supported MapLibre style resolves (all token-free); MapStyle has no PartialEq,
+        // every supported MapLibre style resolves; MapStyle has no PartialEq,
         // so compare its kebab-case serde value.
         for (name, expected) in [
             ("open-street-map", "open-street-map"),

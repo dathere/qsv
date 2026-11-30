@@ -666,12 +666,13 @@ THIRD_PARTY_STYLE = (
     "  #qsv-credits { font-size: 11px; line-height: 1.6; text-align: center; padding: 10px 16px 12px; color: var(--qsv-geo-meta, #5b6673); }\n"
     "  #qsv-credits a, #qsv-credits a:visited { color: var(--qsv-link, #0a5fb4); text-decoration: none; }\n"
     "  #qsv-credits a:hover, #qsv-credits a:focus-visible { color: var(--qsv-link-hover, #084b8f); text-decoration: underline; }\n"
+    "  [data-carto] .maplibregl-ctrl-attrib.maplibregl-compact { padding: 2px 8px; }\n"
+    "  [data-carto] .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner { display: block; }\n"
+    "  [data-carto] .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { display: none; }\n"
     "</style>"
 )
-# No basemap clause, matching `third_party_footer` in src/cmd/viz.rs: every MapLibre panel draws
-# its own always-visible "(c) CARTO, (c) OpenStreetMap contributors" control in-map, so the tile
-# attribution is already discharged where the tiles are. THIRD_PARTY_COMMENT above still names
-# them unconditionally.
+# MapLibre draws linked credits inside the map. Keep the native control expanded on CARTO plots,
+# as qsv does in its own chart pages (CARTO_ATTRIBUTION_STYLE in src/cmd/viz.rs).
 THIRD_PARTY_FOOTER = (
     '<footer id="qsv-credits">'
     'Charts: <a href="https://plotly.com/javascript/" target="_blank" rel="noopener">plotly.js</a> (MIT)'
@@ -982,7 +983,7 @@ FIGURES = [
              "renewable_electricity_pct", "--agg", "mean", "--location-mode", "geojson-id",
              "--geojson", "auto"]),
     ("choropleth (MapLibre + GeoJSON)", "<code>--map</code> draws the filled regions on an "
-     "interactive MapLibre <b>tile</b> basemap (token-free carto-positron) instead of a projection. "
+     "interactive MapLibre <b>tile</b> basemap (CARTO Positron) instead of a projection. "
      "The regions come from a custom GeoJSON (<code>--geojson</code> local file or URL) matched to "
      "the data by <code>--feature-id-key</code> — here the <b>11 Northeast states</b> with real "
      "Census TIGER boundaries, colored by <b>population density</b>. The id lives in the feature's "
@@ -1083,7 +1084,7 @@ FIGURES = [
      "auto-chosen by matching each geo-dimension column's values against the boundary ids — here "
      "<b>118 zips</b> match, from 1 license (rural fringe) to <b>2,866</b> in zip 15237 (suburban "
      "North Hills). Because the matched regions span a metro-scale extent, the fill lands on an "
-     "interactive <b>MapLibre tile basemap</b> (token-free carto tiles) rather than the coarse "
+     "interactive <b>MapLibre tile basemap</b> (CARTO tiles) rather than the coarse "
      "projection basemap used for country/continental choropleths. A curated "
      "<code>--dictionary</code> (<code>allegheny_dogs_dict.schema.json</code>) tags "
      "<code>OwnerZip</code> as <code>geo.zip_code</code> — the signal that turns a numeric zip "
@@ -1298,7 +1299,7 @@ SCREENSHOTS = [
             "0.36&nbsp;km cap, and 10 of the 7,464 located points fall too far to snap), and because "
             "the matched regions "
             "span a city-scale extent, <code>viz smart</code> draws the filled "
-            "regions on an interactive <b>MapLibre tile basemap</b> (token-free carto tiles, fine "
+            "regions on an interactive <b>MapLibre tile basemap</b> (CARTO tiles, fine "
             "street/coastline detail) instead of the coarse projection basemap it uses for "
             "country/continental choropleths. The leading <b>point map</b> flags bad-geocode "
             "<b>outliers</b> (here, <i>9 in Pennsylvania</i>): a nice illustration of the hover's value — "
@@ -1779,8 +1780,8 @@ COMPRESSED_MARKERS = (
 )
 
 
-def assert_plaintext(html, source):
-    """Fail loudly if viz output is not fully plain text.
+def check_gallery_html(html, source):
+    """Require plain-text figures without a deployment's CARTO key.
 
     `extract_inline_panels` scrapes plaintext `Plotly.newPlot(...)` calls; a gzipped panel is
     emitted as `qsvNewPlotGz(...)` + a base64 blob instead, so it would be skipped *silently* —
@@ -1797,6 +1798,10 @@ def assert_plaintext(html, source):
             "the environment or a .env file disables it). Pre-generated iframes must have been "
             "produced the same way."
         )
+    # A qsv .env file can override the process environment. A reused dashboard may also
+    # have been generated with a key before reaching this script.
+    if re.search(r"https://basemaps\.cartocdn\.com/gl/[\w-]+/style\.json\?key=", html):
+        raise ValueError(f"{source} contains a CARTO key. Regenerate it without QSV_VIZ_CARTO_KEY.")
 
 
 def run_html(qsv, args):
@@ -1822,12 +1827,13 @@ def run_html(qsv, args):
     try:
         subprocess.run([qsv, "viz", *args, "-o", out], cwd=VIZ_DIR,
                        check=True, capture_output=True, text=True,
-                       env={**os.environ, "QSV_VIZ_CDN": "1", "QSV_VIZ_NO_COMPRESS": "1"})
+                       env={**os.environ, "QSV_VIZ_CDN": "1", "QSV_VIZ_NO_COMPRESS": "1",
+                            "QSV_VIZ_CARTO_KEY": ""})
         with open(out, encoding="utf-8") as fh:
             html = fh.read()
     finally:
         os.unlink(out)
-    assert_plaintext(html, f"`qsv viz {' '.join(args)}` output")
+    check_gallery_html(html, f"`qsv viz {' '.join(args)}` output")
     global PARCATS_SCRIPT
     if not PARCATS_SCRIPT:
         PARCATS_SCRIPT = extract_parcats_script(html)
@@ -1840,6 +1846,16 @@ def run_fig(qsv, args):
     if panels is not None:
         return {"panels": panels}          # inline multi-panel Data Schematic
     return {"fig": extract_fig_json(html)}  # single grid-form figure
+
+
+def carto_attr(figure):
+    """Scope the gallery's on-map attribution to plots whose bundled style uses CARTO tiles."""
+    style = figure.get("layout", {}).get("map", {}).get("style")
+    if isinstance(style, str) and (
+        style.startswith("carto-") or style in ("basic", "streets", "outdoors", "light", "dark")
+    ):
+        return " data-carto"
+    return ""
 
 
 def inject_resize_reporter(html):
@@ -2479,9 +2495,7 @@ def main():
                 pre_path = os.path.join(VIZ_DIR, iframe_name)
                 with open(pre_path, encoding="utf-8") as fh:
                     existing = fh.read()
-                # reused verbatim, so it never passed through run_html's check — validate it here,
-                # else a Data Schematic refreshed without QSV_VIZ_NO_COMPRESS gets silently re-committed
-                assert_plaintext(existing, f"pre-generated {iframe_name}")
+                check_gallery_html(existing, f"pre-generated {iframe_name}")
                 refreshed = inject_resize_reporter(existing)
                 if refreshed != existing:
                     with open(pre_path, "w", encoding="utf-8") as fh:
@@ -2518,7 +2532,7 @@ def main():
             # over the div's, so a 540px map in a fixed 340px cell overflows into the row below
             # (taking its MapLibre attribution with it).
             cells = "".join(
-                f'<div id="{gid}-p{k}" style="height:{panel_height(panel)}px"></div>'
+                f'<div id="{gid}-p{k}" style="height:{panel_height(panel)}px"{carto_attr(panel)}></div>'
                 for k, panel in enumerate(panels))
             fig_divs.append(
                 f'<figure class="cell full" id="{anchor}">{figcaption_html(title, desc, args)}'
@@ -2538,7 +2552,7 @@ def main():
             cls = "cell full" if full else "cell"
             fig_divs.append(
                 f'<figure class="{cls}" id="{anchor}">{figcaption_html(title, desc, args)}'
-                f'<div id="{gid}" class="plot"></div></figure>'
+                f'<div id="{gid}" class="plot"{carto_attr(result["fig"])}></div></figure>'
             )
             # animation frames live on the figure object but the positional newPlot(div,data,layout,
             # config) form drops them, so re-add via Plotly.addFrames once newPlot resolves (mirrors

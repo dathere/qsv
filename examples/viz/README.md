@@ -303,7 +303,7 @@ qsv viz smart seismic_events.csv --smarter --theme plotly_dark --grid-cols 3 \
 # the same point-in-polygon choropleth, but on a CITY-scale dataset: 10k NYC 311 requests binned
 # into 188 neighborhood polygons. Because the matched regions span a metro extent (under ~8° in
 # both lat and lon), viz smart draws the filled regions on an interactive MapLibre TILE basemap
-# (token-free carto tiles, fine street/coastline detail) instead of the coarse projection basemap
+# (CARTO tiles, fine street/coastline detail) instead of the coarse projection basemap
 # it uses for country/continental choropleths — see the metro-choropleth gallery figure. (The
 # --feature-id-key defaults to the GeoJSON's top-level `id`, so it's omitted here.) The committed
 # --dictionary supplies the field labels and identifier tags, so this run is fully deterministic

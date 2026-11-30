@@ -1032,7 +1032,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     for header in headers {
         record.push_field(&header);
     }
-    rows_iter.next(); // we processed the header row
+    // a table's headers come from its metadata and calamine's table data starts below them,
+    // so its first row is data; a sheet or range starts with its header row
+    let has_header_row = export_mode != ExportMode::Table;
+    if has_header_row {
+        rows_iter.next();
+    }
 
     let trim = args.flag_trim;
 
@@ -1062,9 +1067,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let mut rows: Vec<(u32, &[Data])> = Vec::with_capacity(row_count);
 
-    // we add 1 as we already processed the header row
-    // queue rest of the rows for processing as data rows
-    for (row_idx, row) in (range_start.0 + 1..).zip(rows_iter) {
+    // queue the data rows, numbered by their row in the sheet
+    for (row_idx, row) in (range_start.0 + u32::from(has_header_row)..).zip(rows_iter) {
         rows.push((row_idx, row));
     }
 
@@ -1172,7 +1176,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                                 write!(error_buffer, "{e}").unwrap();
                             } else {
                                 cell_formula = sheet_formulas
-                                    .get_value((*row_idx, col_idx as u32))
+                                    .get_value((*row_idx, range_start.1 + col_idx as u32))
                                     .unwrap_or(&formula_get_value_error);
                                 if error_format == ErrorFormat::Formula {
                                     write!(error_buffer, "#={cell_formula}").unwrap();
@@ -1231,7 +1235,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             "{}",
             format!(
                 "{} {}-column rows exported from {msg}",
-                HumanCount(row_count.saturating_sub(1) as u64),
+                HumanCount(row_count.saturating_sub(usize::from(has_header_row)) as u64),
                 HumanCount(col_count as u64),
             )
         );

@@ -552,7 +552,14 @@ fn mixed_index_expr(
         None => first_is_date && looks_like_datetime(&value),
     };
     if !other_is_kind {
-        return Ok(None);
+        // The strict parse would fail on this value too, but Polars names the failed values of
+        // whichever parallel chunk errors first, which can be a datetime that would parse fine
+        // here. Name the first value that doesn't match instead.
+        return Err(crate::clitypes::CliError::Other(format!(
+            "Some values do not match their date format: \"{value}\" doesn't match the format of \
+             the first value, \"{first}\". Day-first dates need QSV_PREFER_DMY, or set the index \
+             format with --date-format."
+        )));
     }
     // parse the rest on its own, so a format inferred by Polars comes from one of its values
     let others = text_date_expr_of(

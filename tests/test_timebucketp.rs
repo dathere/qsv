@@ -872,7 +872,8 @@ fn timebucketp_mixed_index_with_a_bad_value_is_an_error() {
     );
 }
 
-// the first value that is not a date is not a datetime either, so the strict parse's error stands
+// the first value that is not a date is not a datetime either, so the mixed retry declines and
+// names it
 #[test]
 fn timebucketp_bad_value_before_a_datetime_is_an_error() {
     let wrk = Workdir::new("timebucketp_bad_value_before_a_datetime_is_an_error");
@@ -887,8 +888,12 @@ fn timebucketp_bad_value_before_a_datetime_is_an_error() {
     );
     let mut cmd = tb(&wrk, &["-i", "ts", "--every", "1d", "m.csv"]);
     let stderr = wrk.stderr_on_error(&mut cmd);
+    // the error names the first value that doesn't match, never the datetime after it, which
+    // would parse as midnight-padded if "hello" weren't there (Polars alone named whichever
+    // parallel chunk failed first)
     assert!(
-        stderr.contains("hello") && stderr.contains("do not match their date format"),
+        stderr.contains("\"hello\" doesn't match the format of the first value")
+            && !stderr.contains("2020-01-01T10:30:00"),
         "stderr: {stderr}"
     );
 }

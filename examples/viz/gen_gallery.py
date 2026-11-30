@@ -1872,6 +1872,12 @@ def grid_cols(args):
     return 2
 
 
+def panel_height(panel, default=340):
+    """A Data Schematic panel's layout.height in px, or `default` when it sets none."""
+    height = (panel.get("layout") or {}).get("height")
+    return int(height) if isinstance(height, (int, float)) and height > 0 else default
+
+
 def cleanup_sidecars():
     # `viz smart` writes a stats cache next to the CSV; `--smarter` (via its internal
     # `moarstats --advanced`) also auto-creates an `.idx` index; `--bivariate` additionally
@@ -2508,8 +2514,12 @@ def main():
             panels = result["panels"]
             figs.append(panels)
             cols = grid_cols(args)
+            # size each cell to its panel's own layout.height: Plotly honors an explicit height
+            # over the div's, so a 540px map in a fixed 340px cell overflows into the row below
+            # (taking its MapLibre attribution with it).
             cells = "".join(
-                f'<div id="{gid}-p{k}" style="height:340px"></div>' for k in range(len(panels)))
+                f'<div id="{gid}-p{k}" style="height:{panel_height(panel)}px"></div>'
+                for k, panel in enumerate(panels))
             fig_divs.append(
                 f'<figure class="cell full" id="{anchor}">{figcaption_html(title, desc, args)}'
                 f'<div style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));'

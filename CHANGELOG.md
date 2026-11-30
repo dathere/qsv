@@ -4,7 +4,66 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [30.0.0] - <TBD>
+
+### Highlights
+
+~<TBD> commits since 29.0.0. `synthesize` gets most of them: it now holds back rare source values by default, can generate rows conditioned on a target column, and splits, saves and shards its work across files, runs and machines. There's also a new time-series command, `timebucketp`, and `luau` is up to 5.3x faster.
+
+- **`synthesize` is privacy-aware and scales out.**
+  - **`--min-count <k>` (default 5) keeps rare values out of the output** ([#5066](https://github.com/dathere/qsv/pull/5066), [#5067](https://github.com/dathere/qsv/pull/5067)). A real value or `joint` tuple seen fewer than k times in the source is not sampled, and numeric and date ranges end at the k-th smallest and largest values, so a lone outlier such as a top salary no longer reappears. `--report <file>` says how many synthetic rows exactly match a source row and what was held back ([#5068](https://github.com/dathere/qsv/pull/5068)).
+  - **`--target <col>`** generates the other columns conditionally on a label's class, for training classifiers ([#5084](https://github.com/dathere/qsv/pull/5084)).
+  - **`--discover-relationships <file>`** finds `joint`, `correlated` and `ordered` column groups in the source and writes them out for review ([#5085](https://github.com/dathere/qsv/pull/5085)). `correlated` groups can now include categorical columns ([#5093](https://github.com/dathere/qsv/pull/5093)).
+  - **Generate once, anywhere:**
+    - `--save-model`/`--model` fit a model once and generate from it without the source ([#5074](https://github.com/dathere/qsv/pull/5074)).
+    - `--shard <k/N>` splits one seeded dataset across machines ([#5073](https://github.com/dathere/qsv/pull/5073)).
+    - `--rows-per-file` splits the output into files ([#5077](https://github.com/dathere/qsv/pull/5077)).
+    - `--format jsonl|parquet` writes typed output ([#5075](https://github.com/dathere/qsv/pull/5075)).
+  - **Rows are generated in parallel**, 3.3x faster on 16 cores, and a seed gives the same rows at any `--jobs` ([#5069](https://github.com/dathere/qsv/pull/5069)). `--quantiles <n>` keeps long-tailed columns closer to the source ([#5078](https://github.com/dathere/qsv/pull/5078)), and floats keep their source's decimal places ([#5080](https://github.com/dathere/qsv/pull/5080)).
+- **New command: `timebucketp`** buckets time-series data into time windows over a date, datetime or integer column. Windows can be fixed or overlapping (`--every 15m --period 1h`), grouped `--by` a column, and aggregated with several functions at once. `--rolling` gives look-back windows instead, and `--fill-gaps` fills empty windows. It's powered by Polars ([#5112](https://github.com/dathere/qsv/pull/5112)).
+- **`luau` is up to 5.3x faster.** A row's values become Lua strings only when a script reads them, so `luau filter "Borough == 'BROOKLYN'"` on 1M rows × 41 columns takes 0.84 s instead of 4.5 s ([#5133](https://github.com/dathere/qsv/pull/5133), [#5134](https://github.com/dathere/qsv/pull/5134), [#5135](https://github.com/dathere/qsv/pull/5135)).
+- **`sqlp` can change tables, not just query them**, with the newer Polars. `INSERT INTO ... VALUES`, `UPDATE ... SET` and `COPY <table> FROM '<file>'` change a registered table for the statements after them in a `.sql` script (never the input file). It also adds `PIVOT`/`UNPIVOT`, `CREATE MACRO` and `COPY (<query>) TO '<file>'`; `QSV_SQL_DISABLE_FILE_WRITES` turns the last one off ([#5081](https://github.com/dathere/qsv/pull/5081), [#5111](https://github.com/dathere/qsv/pull/5111)).
+- **`excel`:**
+  - `--fill-merged` repeats a merged region's value in every cell it covers ([#5141](https://github.com/dathere/qsv/pull/5141)).
+  - `--table` no longer drops the table's first data row ([#5140](https://github.com/dathere/qsv/pull/5140)).
+  - calamine 0.39 exports XLSB error cells and opens more workbooks ([#5140](https://github.com/dathere/qsv/pull/5140)).
+- **`validate` and `stats` read data quoted with another character** (`--quote "'"`), escaped with a backslash (`--escape`) or not quoted at all (`--no-quoting`) ([#5104](https://github.com/dathere/qsv/pull/5104)).
+- **Security.**
+  - The MCP server patch releases 29.0.1 and 29.0.2 fixed two advisories: [GHSA-vm54-v922-fpq5](https://github.com/dathere/qsv/security/advisories/GHSA-vm54-v922-fpq5) (DuckDB CLI invocation and plugin-mode sandbox) and [GHSA-5763-32xg-7rh3](https://github.com/dathere/qsv/security/advisories/GHSA-5763-32xg-7rh3) (credential and shell-startup paths). The 30.0.0 MCP server and plugin carry both fixes; see the [MCP Server changelog](https://github.com/dathere/qsv/blob/master/.claude/skills/CHANGELOG.md).
+  - Vulnerabilities can now be reported privately through GitHub's private vulnerability reporting (see [SECURITY.md](https://github.com/dathere/qsv/blob/master/SECURITY.md)).
+  - [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620) (`curve25519-dalek`'s AVX-512 backend, via `self_update`'s signature check) doesn't affect the stable-built release binaries. The `qsv-nightly` x86_64 builds now force the unaffected serial backend.
+
+This is a major release because some `excel --table`, `joinp`, `sqlp`, `synthesize`, `luau`, `validate`, `sniff` and `stats` results change, and `sqlp`/`joinp` now refuse `.jsonl` inputs. See [Breaking Changes](#v30-breaking-changes). The MSRV stays Rust 1.100.
+
+### 🙏 Contributors
+
+Thanks to everyone who made 30.0.0 possible:
+
+- [@mhkeller](https://github.com/mhkeller) for asking for a quote-character option in `stats` and `validate` ([#4610](https://github.com/dathere/qsv/issues/4610)), which became `--quote`, `--escape` and `--no-quoting`.
+- [@sronix](https://github.com/sronix) for reporting that `writestat` wrote very small numbers to `.xpt` as missing and to `.por` as 0 ([#5094](https://github.com/dathere/qsv/issues/5094)).
+- [@jrothbaum](https://github.com/jrothbaum) for releasing [polars_readstat](https://github.com/jrothbaum/polars_readstat) 0.27.1 with exact SPSS portable (`.por`) numbers after our report ([jrothbaum/polars_readstat#72](https://github.com/jrothbaum/polars_readstat/pull/72)), so qsv no longer carries its own fix.
+
+---
+<a id="v30-changes" name="v30-changes"></a>
+
+<a id="v30-breaking-changes" name="v30-breaking-changes"></a>
+### Breaking Changes
+- **`excel --table` exports one more row**: the table's first data row is no longer dropped, so the row count in the summary also goes up by one ([#5140](https://github.com/dathere/qsv/pull/5140)).
+- **`joinp`: empty text keys no longer match without `--nulls`** ([#5116](https://github.com/dathere/qsv/pull/5116)). `--nulls` did the opposite of its help for text keys; an inner join on a text key now pairs rows whose keys are both empty only with `--nulls`.
+- **`sqlp` and `joinp` refuse `.jsonl`/`.ndjson` inputs** with a usage error instead of reading them as CSV ([#5128](https://github.com/dathere/qsv/pull/5128)). In `sqlp` use `read_ndjson()`; for `joinp`, convert with `qsv jsonl` first.
+- **`sqlp`: some results change with the Polars bumps.** See the Polars entries under Changed for the full list:
+  - A cast of a string to `DATE` or `TIMESTAMP` reads only year-first dates; `CAST('3/5/2024' AS DATE)` now fails ([pola-rs/polars#31082](https://github.com/pola-rs/polars/pull/31082)). Use `STRPTIME` with a format.
+  - `UNNEST` of an empty or NULL list returns no rows, `STRPOS`/`POSITION` count characters rather than bytes, and an aggregate in `WHERE` fails instead of returning every row.
+  - `DELETE` changes the table for the statements after it, a NULL length makes `LEFT` and `SUBSTRING` NULL, `DESCRIBE` reports SQL type names (`VARCHAR`, `BIGINT`), and a repeated unaliased expression is named with a `:1` suffix.
+  - `read_ndjson()` with an inferred schema fails on a key first seen after the inference window, instead of dropping it ([pola-rs/polars#31139](https://github.com/pola-rs/polars/pull/31139)).
+- **`synthesize` output changes.** See Added and Changed for the details:
+  - `--min-count` defaults to 5, so values and `joint` tuples seen 1–4 times are no longer sampled, and numeric/date output no longer reaches the source's extremes. Pass `--min-count 1` for the previous output ([#5066](https://github.com/dathere/qsv/pull/5066), [#5067](https://github.com/dathere/qsv/pull/5067)).
+  - A given `--seed` produces different rows than in 29.0.0 ([#5069](https://github.com/dathere/qsv/pull/5069)), and Float values are rounded to the source's decimal places ([#5080](https://github.com/dathere/qsv/pull/5080)). Saved models use format version 3; models saved before #5080 must be fitted again.
+  - Enumerated columns with blank cells now emit their real values, and `ordered` groups over dates in other formats now apply ([#5066](https://github.com/dathere/qsv/pull/5066), [#5085](https://github.com/dathere/qsv/pull/5085)).
+- **`luau`: the global `integer` library is gone** with Luau 0.748 ([#5101](https://github.com/dathere/qsv/pull/5101)); use plain numbers, which are exact up to 2^53. Column values are now bound lazily ([#5135](https://github.com/dathere/qsv/pull/5135)). Scripts that enumerate `col` or use `_G`/`getfenv` still get eager binding, and `QSV_LUAU_EAGER_BINDING=true` forces it.
+- **`validate schema`: a Draft 4 schema with an empty `enum`, or with equal members such as `[0, 0.0]`, fails the meta-schema check**, and some error messages changed (jsonschema 0.63.1, [#5100](https://github.com/dathere/qsv/pull/5100)).
+- **`sniff` results can change on messy files** (csv-nose 2.0.1, [#5139](https://github.com/dathere/qsv/pull/5139)). `fields`, `types` and `num_fields` always have the same length, and header and preamble detection changed for ragged tables and blank top rows.
+- **`stats`: `NaN` cells are skipped by a Float column's `min`, `max`, `range`, `sort_order` and `sortiness`** ([#5137](https://github.com/dathere/qsv/pull/5137)). A leading `NaN` no longer pins `min` and `max` at `NaN`.
 
 ### Added
 - **`excel --fill-merged`** copies the value of each merged region's top-left cell into the region's other cells, which are otherwise exported empty, so a category label merged down several rows or a heading merged across columns repeats on every row or column it covers. It works for XLS, XLSX, XLSM and XLSB files (calamine 0.39 added XLSB merged cells) and with `--sheet`, `--range` and `--table`. Only the part of a region inside the exported cells is filled, and a region whose top-left cell is outside them stays empty. A header cell merged across columns repeats its name in each of them, so pipe the output to `qsv safenames` if you need unique names. With `--error-format formula` or `both`, a filled error cell also reports its region's formula. ODS files are rejected for exports (not for `--metadata`), as calamine can't read their merged regions. Merged regions that overlap within the exported cells, which Excel never writes, are an error, rather than a result that depends on the regions' order. ([#5141](https://github.com/dathere/qsv/pull/5141))
@@ -90,6 +149,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `synthesize`: rows are now generated in parallel, in fixed blocks of 8,192 rows. Each block draws from its own random stream, worked out from `--seed` and the block's position, so a seeded run gives the same output at any `--jobs` setting. `--jobs` now also sets the threads used to generate rows, not only those of the internal `stats` and `frequency` runs. On a 16-core machine, 1M rows from a 10k-row source took 142 ms instead of 475 ms, and `--jobs 1` is as fast as before. Blocks are written in order, and the output held in memory at once is capped at about 256 MiB, so memory does not grow with `-n` or with core count (1M rows of a 100-column file peaked at 302 MiB on 16 cores, against 104 MiB before). Seeded output is the same at any `--jobs` while `stats` computes exact statistics; approximate ones can differ, whether requested through `--stats-options` (e.g. `--quantile-method approx`) or switched on by `stats` itself, with a warning, when the input won't fit in memory. **Behavior change:** a given `--seed` now produces different rows than in 29.0.0. The values follow the same distributions, but they come out in a different sequence, so seeded outputs saved from 29.0.0 or earlier will not be reproduced. ([#5069](https://github.com/dathere/qsv/pull/5069))
 - `synthesize`: the help now warns that synthetic output is not anonymized. It can copy real values and value combinations from the source: fully enumerated columns, enumerated structured-faker columns without `--consistent-fakes`, `joint` relationship tuples, and outliers at the edge of numeric/date ranges. ([#5064](https://github.com/dathere/qsv/pull/5064))
 - `sqlp`: the `--try-parsedates` help now warns that Polars reads slash, dash and dot dates as day-first, so `01/05/2024` becomes `2024-05-01`, and that `CAST(col AS DATE)` did the same (since [#5125](https://github.com/dathere/qsv/pull/5125), a cast of a string reads only year-first dates). For month-first (US) dates, leave `--try-parsedates` off and use `STRPTIME(col, '%m/%d/%Y')` ([#5062](https://github.com/dathere/qsv/pull/5062)).
+- deps: `datasketches` bumped from 0.6.0 to 0.7.0 for the approximate `stats` and `frequency` estimators ([#5099](https://github.com/dathere/qsv/pull/5099)). None of its API renames touch qsv's calls, and approximate `stats --everything` and `frequency --sketch-method frequent_items` output is byte-identical to 0.6.0.
+- deps: `flexi_logger` bumped from 0.31.10 to 0.32.0 ([#5098](https://github.com/dathere/qsv/pull/5098)).
+
+### CI/Actions
+- **The Polars-pinned nightly workflow builds again** ([#5058](https://github.com/dathere/qsv/pull/5058)). Its `nightly-2026-09-01` toolchain predates the stabilization of `str::trim_prefix`/`trim_suffix`, which qsv uses since the Rust 1.100 MSRV, so it had failed every night since 2026-11-13. The `nightly` cargo feature now enables `trim_prefix_suffix`; stable builds are unaffected.
+- **The `qsv-nightly` x86_64 builds force `curve25519-dalek`'s serial backend** (`--cfg curve25519_dalek_backend="serial"`), so they never use the AVX-512 backend that [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620) affects. `cargo audit` ignores that advisory with the reasoning in `.cargo/audit.toml`, along with the unreachable cookie advisory RUSTSEC-2026-0594 and the informational chrono, chrono-tz and humantime "unmaintained" notices. Two ignore entries that no longer matched `Cargo.lock` (RUSTSEC-2026-0173, RUSTSEC-2025-0134) were removed.
+
+**Full Changelog**: https://github.com/dathere/qsv/compare/29.0.0...30.0.0
 
 ## [29.0.0] - 2026-11-15 🛡️ The "Trust the numbers" Release ✅
 

@@ -494,6 +494,7 @@ module completions {
     --date-format: string
     --delimiter(-d): string
     --error-format: string
+    --fill-merged
     --flexible
     --header-row: string
     --jobs(-j): string

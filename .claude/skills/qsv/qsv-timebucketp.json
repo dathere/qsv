@@ -1,6 +1,6 @@
 {
   "name": "qsv-timebucketp",
-  "version": "29.0.0",
+  "version": "30.0.0",
   "description": "Bucket time-series data into time windows (e.g. 15-minute, overlapping, or weekly from Monday) and aggregate them, optionally per group. Also computes rolling look-back windows (e.g. a trailing 2-hour average at each row) and can fill empty windows. Complements `sqlp`'s `DATE_TRUNC`, which only buckets by calendar unit.",
   "category": "utility",
   "command": {

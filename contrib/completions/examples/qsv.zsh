@@ -808,6 +808,7 @@ _arguments "${_arguments_options[@]}" : \
 '-s+[]: :_default' \
 '--sheet=[]: :_default' \
 '--table=[]: :_default' \
+'--fill-merged[]' \
 '--flexible[]' \
 '--keep-zero-time[]' \
 '-q[]' \

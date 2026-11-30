@@ -1,6 +1,6 @@
 {
   "name": "qsv-synthesize",
-  "version": "29.0.0",
+  "version": "30.0.0",
   "description": "Generate a synthetic CSV that is statistically faithful to a source CSV, from its `stats` and `frequency`. A Data Dictionary adds realistic fake values by Content Type, and keeps the relationships between columns it declares (`joint`, `ordered`, `correlated`). Reproducible with `--seed`. Output is not anonymized: it can contain real source values (see `--min-count`).",
   "category": "generation",
   "command": {

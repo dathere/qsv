@@ -3241,7 +3241,7 @@ _qsv() {
             return 0
             ;;
         qsv__subcmd__excel)
-            opts="-d -j -o -q -s -h --cell --date-format --delimiter --error-format --flexible --header-row --jobs --keep-zero-time --metadata --output --quiet --range --sheet --table --trim --help"
+            opts="-d -j -o -q -s -h --cell --date-format --delimiter --error-format --fill-merged --flexible --header-row --jobs --keep-zero-time --metadata --output --quiet --range --sheet --table --trim --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

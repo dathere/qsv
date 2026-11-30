@@ -514,6 +514,7 @@ complete -c qsv -n "__fish_qsv_using_subcommand excel" -s o -l output -r
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -l range -r
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -s s -l sheet -r
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -l table -r
+complete -c qsv -n "__fish_qsv_using_subcommand excel" -l fill-merged
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -l flexible
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -l keep-zero-time
 complete -c qsv -n "__fish_qsv_using_subcommand excel" -s q -l quiet

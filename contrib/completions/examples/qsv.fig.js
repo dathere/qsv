@@ -2533,6 +2533,9 @@ const completion: Fig.Spec = {
           },
         },
         {
+          name: "--fill-merged",
+        },
+        {
           name: "--flexible",
         },
         {

@@ -786,6 +786,7 @@ set edit:completion:arg-completer[qsv] = {|@words|
             cand -s 's'
             cand --sheet 'sheet'
             cand --table 'table'
+            cand --fill-merged 'fill-merged'
             cand --flexible 'flexible'
             cand --keep-zero-time 'keep-zero-time'
             cand -q 'q'

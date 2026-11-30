@@ -1,6 +1,6 @@
 # qsv Stats Definitions
 
-> **Applies to qsv 29.0.0.** This file is **hand-maintained** — it is not generated from the
+> **Applies to qsv 30.0.0.** This file is **hand-maintained** — it is not generated from the
 > source, so it can drift silently when a statistic's behavior or output changes. If you are
 > reading it against a newer qsv, treat the column *set* as authoritative only up to the
 > version above, and check `qsv stats --help` for anything that looks off.
@@ -396,7 +396,7 @@ The `stats` command is central to qsv and underpins other "smart" commands (`des
 - Statistics are cached in `<FILESTEM>.stats.csv` and optionally `<FILESTEM>.stats.csv.data.jsonl` (with `--stats-jsonl`)
 - The arguments and file-level metadata used to generate cached stats are saved in `<FILESTEM>.stats.csv.json`
 - If stats have already been computed with similar arguments and the file hasn't changed, stats are loaded from cache instead of recomputing
-- Settings are compared as resolved, not just as flags: the delimiter the file was read with (`--delimiter`, `QSV_SNIFF_DELIMITER` or `QSV_DEFAULT_DELIMITER`), whether it has headers (`--no-headers` or `QSV_NO_HEADERS`), and `QSV_STATS_SEPARATOR`. A change in any of them recomputes the stats. So does a qsv upgrade, which also re-sniffs the date columns for `--infer-dates`
+- Settings are compared as resolved, not just as flags: the delimiter the file was read with (`--delimiter`, `QSV_SNIFF_DELIMITER` or `QSV_DEFAULT_DELIMITER`), whether it has headers (`--no-headers` or `QSV_NO_HEADERS`), its quoting (`--quote`, `--escape`, `--no-quoting`), and `QSV_STATS_SEPARATOR`. A change in any of them recomputes the stats. So does a qsv upgrade, which also re-sniffs the date columns for `--infer-dates`
 - Use `--force` to force recomputing stats even if valid cache exists
 - Use `--cache-threshold` to control caching behavior (default: 5000ms)
 
@@ -436,7 +436,7 @@ The `moarstats` command extends an existing stats CSV file (created by the `stat
 
 **How it works:**
 - Looks for `<FILESTEM>.stats.csv` for a given CSV input
-- If the stats CSV file doesn't exist, it will first run the `stats` command with configurable options (via `--stats-options`, default: `--infer-dates --infer-boolean --cardinality --mode --mad --quartiles --percentiles --force --stats-jsonl`) to establish baseline stats
+- If the stats CSV file doesn't exist, or was computed under other parsing options than `moarstats` reads the input with (delimiter, headers, `--flexible`, a skipped preamble, or `stats`' `--quote`/`--escape`/`--no-quoting`), it will first run the `stats` command with configurable options (via `--stats-options`, default: `--infer-dates --infer-boolean --cardinality --mode --mad --quartiles --percentiles --force --stats-jsonl`) to establish baseline stats
 - If the `.stats.csv` file is found, it skips running stats and just appends the additional stats columns
 - Statistics are rounded using Bankers Rounding (Midpoint Nearest Even) to the specified number of decimal places (default: 4, configurable with `--round`)
 - Uses parallel processing when an index is available for large files
@@ -786,7 +786,7 @@ Sourced from `src/cmd/pragmastat.rs`.
 
 ### Default Mode (Stats Cache Append)
 
-Adds 7 `ps_*` columns to each row of the existing stats CSV (the same row-per-column layout `stats` and `moarstats` use). If no stats cache is present, one is generated first using `--stats-options` (default: `--infer-dates --infer-boolean --mad --quartiles --force --stats-jsonl` — note: **no `--percentiles`**, unlike `moarstats`).
+Adds 7 `ps_*` columns to each row of the existing stats CSV (the same row-per-column layout `stats` and `moarstats` use). If no stats cache is present, or it was computed under other parsing options (as for `moarstats`), one is generated first using `--stats-options` (default: `--infer-dates --infer-boolean --mad --quartiles --force --stats-jsonl` — note: **no `--percentiles`**, unlike `moarstats`).
 
 `ps_*` columns that already exist in the cache are left untouched unless `--force` is set.
 

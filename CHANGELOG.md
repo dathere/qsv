@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [30.0.0] - 2026-11-30 ⏱️ The "Time Buckets & Data Twins" Release 🧬
+## [30.0.0] - 2026-11-30 🧬 The "Data Twins & Time Buckets" Release ⏱️
 
 ### Highlights
 
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `--format jsonl|parquet` writes typed output ([#5075](https://github.com/dathere/qsv/pull/5075)).
   - **Rows are generated in parallel**, 3.3x faster on 16 cores, and a seed gives the same rows at any `--jobs` while `stats` computes exact statistics (approximate ones, requested through `--stats-options` or switched on when the input won't fit in memory, can differ) ([#5069](https://github.com/dathere/qsv/pull/5069)). `--quantiles <n>` keeps long-tailed columns closer to the source ([#5078](https://github.com/dathere/qsv/pull/5078)), and floats keep their source's decimal places ([#5080](https://github.com/dathere/qsv/pull/5080)).
 - **New command: `timebucketp`** buckets time-series data into time windows over a date, datetime or integer column. Windows can be fixed or overlapping (`--every 15m --period 1h`), grouped `--by` a column, and aggregated with several functions at once. `--rolling` gives look-back windows instead, and `--fill-gaps` fills empty windows. It's powered by Polars ([#5112](https://github.com/dathere/qsv/pull/5112)).
-- **`luau` is up to 5.3x faster.** A row's values become Lua strings only when a script reads them, so `luau filter "Borough == 'BROOKLYN'"` on 1M rows × 41 columns takes 0.84 s instead of 4.5 s ([#5133](https://github.com/dathere/qsv/pull/5133), [#5134](https://github.com/dathere/qsv/pull/5134), [#5135](https://github.com/dathere/qsv/pull/5135)).
+- **`luau` is up to 5.3x faster.** A row's values become Luau strings only when a script reads them, so `luau filter "Borough == 'BROOKLYN'"` on 1M rows × 41 columns takes 0.84 s instead of 4.5 s ([#5133](https://github.com/dathere/qsv/pull/5133), [#5134](https://github.com/dathere/qsv/pull/5134), [#5135](https://github.com/dathere/qsv/pull/5135)).
 - **`sqlp` can change tables, not just query them**, with the newer Polars. `INSERT INTO ... VALUES`, `UPDATE ... SET` and `COPY <table> FROM '<file>'` change a registered table for the statements after them in a `.sql` script (never the input file). It also adds `PIVOT`/`UNPIVOT`, `CREATE MACRO` and `COPY (<query>) TO '<file>'`; `QSV_SQL_DISABLE_FILE_WRITES` turns the last one off ([#5081](https://github.com/dathere/qsv/pull/5081), [#5111](https://github.com/dathere/qsv/pull/5111)).
 - **`excel`:**
   - `--fill-merged` repeats a merged region's value in every cell it covers ([#5141](https://github.com/dathere/qsv/pull/5141)).

@@ -39,7 +39,7 @@ This is a major release because some `excel --table`, `joinp`, `sqlp`, `synthesi
 
 Thanks to everyone who made 30.0.0 possible:
 
-- [@mhkeller](https://github.com/mhkeller) for asking for a quote-character option in `stats` and `validate` ([#4610](https://github.com/dathere/qsv/issues/4610)), which became `--quote`, `--escape` and `--no-quoting`.
+- [@ialarmedalien](https://github.com/ialarmedalien) for asking for a quote-character option in `stats` and `validate` ([#4610](https://github.com/dathere/qsv/issues/4610)), which became `--quote`, `--escape` and `--no-quoting`.
 - [@sronix](https://github.com/sronix) for reporting that `writestat` wrote very small numbers to `.xpt` as missing and to `.por` as 0 ([#5094](https://github.com/dathere/qsv/issues/5094)).
 - [@jrothbaum](https://github.com/jrothbaum) for releasing [polars_readstat](https://github.com/jrothbaum/polars_readstat) 0.27.1 with exact SPSS portable (`.por`) numbers after our report ([jrothbaum/polars_readstat#72](https://github.com/jrothbaum/polars_readstat/pull/72)), so qsv no longer carries its own fix.
 

@@ -30,6 +30,9 @@ qsv excel -s -2 input.xls
 # as the table definition includes the sheet.
 qsv excel --table "Table1" input.xlsx
 
+# Export the first sheet, copying each merged region's value into all of its cells
+qsv excel --fill-merged input.xlsx
+
 # Export a range of cells in the first sheet:
 qsv excel --range C3:T25 input.xlsx
 
@@ -143,6 +146,13 @@ Excel options:
     --flexible                 Continue even if the number of columns is different from row to row.
     --trim                     Trim all fields so that leading & trailing whitespaces are removed.
                                Also removes embedded linebreaks.
+    --fill-merged              Copy the value of each merged region's top-left cell into the
+                               region's other cells, which are otherwise exported empty.
+                               Only the part of a region inside the exported sheet, range or
+                               table is filled, and a region whose top-left cell is outside
+                               it stays empty. Supported for xls, xlsx, xlsm and xlsb files.
+                               A header cell merged across columns repeats its name in each
+                               of them; pipe the output to "qsv safenames" for unique names.
     --date-format <format>     Optional date format to use when formatting dates.
                                See https://docs.rs/chrono/latest/chrono/format/strftime/index.html
                                for the full list of supported format specifiers.
@@ -164,7 +174,8 @@ Common options:
 use std::{fmt::Write, io::Read, path::PathBuf};
 
 use calamine::{
-    Data, Error, HeaderRow, Range, Reader, SheetType, Sheets, open_workbook, open_workbook_auto,
+    CellType, Data, Dimensions, Error, HeaderRow, Range, Reader, SheetType, Sheets, open_workbook,
+    open_workbook_auto,
 };
 use file_format::FileFormat;
 use indicatif::HumanCount;
@@ -190,6 +201,7 @@ struct Args {
     flag_cell:           Option<String>,
     flag_flexible:       bool,
     flag_trim:           bool,
+    flag_fill_merged:    bool,
     flag_output:         Option<String>,
     flag_delimiter:      Option<Delimiter>,
     flag_quiet:          bool,
@@ -368,6 +380,57 @@ fn float_to_i64_safe(value: f64) -> Option<i64> {
     } else {
         None
     }
+}
+
+/// Copies each merged region's top-left value into the region's other cells, clipped to
+/// `bounds` (the exported cells' first and last positions). A region whose top-left cell has
+/// no value fills nothing. Used for the cell values and, with `--error-format formula|both`,
+/// their formulas, whose range only spans the formula cells and so grows to `bounds` here.
+fn fill_merged_cells<T: CellType>(
+    range: &mut Range<T>,
+    regions: &[Dimensions],
+    bounds: ((u32, u32), (u32, u32)),
+) -> CliResult<()> {
+    // also reached without --fill-merged (formula mode), so skip the bookkeeping
+    if regions.is_empty() {
+        return Ok(());
+    }
+    let (start, end) = bounds;
+    let cols = (end.1 - start.1) as usize + 1;
+    let rows = (end.0 - start.0) as usize + 1;
+    // the regions of a valid workbook don't overlap; mark the cells each one covers (one byte per
+    // cell) so an overlap is an error, rather than an order-dependent result where a region
+    // copies a value that another region filled in, or unbounded work on a crafted workbook
+    let mut covered = vec![false; rows.saturating_mul(cols)];
+    let empty = T::default();
+    for region in regions {
+        let (first_row, first_col) = (region.start.0.max(start.0), region.start.1.max(start.1));
+        let (last_row, last_col) = (region.end.0.min(end.0), region.end.1.min(end.1));
+        if first_row > last_row || first_col > last_col {
+            continue; // no part of the region is in the range
+        }
+        let in_bounds = region.start.0 >= start.0 && region.start.1 >= start.1;
+        let value = range
+            .get_value(region.start)
+            .filter(|value| in_bounds && **value != empty)
+            .cloned();
+        for row in first_row..=last_row {
+            for col in first_col..=last_col {
+                let idx = (row - start.0) as usize * cols + (col - start.1) as usize;
+                if std::mem::replace(&mut covered[idx], true) {
+                    return fail_clierror!(
+                        "--fill-merged: the merged regions overlap, so the workbook is malformed."
+                    );
+                }
+                if let Some(value) = &value
+                    && (row, col) != region.start
+                {
+                    range.set_value((row, col), value.clone());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Parses and validates the requested range for a specific sheet in an Excel workbook.
@@ -793,6 +856,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     // --------------------------------------------------------------------
     // we're not exporting metadata, we're exporting the spreadsheet to CSV
+    if ods_flag && args.flag_fill_merged {
+        return fail_incorrectusage_clierror!(
+            "--fill-merged is not supported for ODS files, as their merged regions can't be read."
+        );
+    }
 
     // check if a table is being requested
     let table = if let Some(ref requested_table) = args.flag_table {
@@ -899,9 +967,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let export_mode: ExportMode;
     let table_headers;
-    let range: Range<Data> = if let Some(table) = table {
+    let mut table_sheet = String::new();
+    let mut range: Range<Data> = if let Some(table) = table {
         export_mode = ExportMode::Table;
         table_headers = table.columns().to_vec();
+        table_sheet = table.sheet_name().to_string();
         table.data().to_owned()
     } else {
         table_headers = vec![];
@@ -989,6 +1059,33 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
     };
 
+    let merged_regions = if args.flag_fill_merged {
+        let merge_sheet = if export_mode == ExportMode::Table {
+            &table_sheet
+        } else {
+            &sheet
+        };
+        let regions = match &mut sheets {
+            Sheets::Xlsx(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xlsx)?,
+            Sheets::Xls(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xls)?,
+            Sheets::Xlsb(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xlsb)?,
+            // rejected up front: calamine reads no merged regions from ODS
+            Sheets::Ods(_) => Vec::new(),
+        };
+        if let (Some(start), Some(end)) = (range.start(), range.end()) {
+            fill_merged_cells(&mut range, &regions, (start, end))?;
+        }
+        regions
+    } else {
+        Vec::new()
+    };
+
     let (row_count, col_count) = range.get_size();
 
     let error_format = match args.flag_error_format.to_lowercase().as_str() {
@@ -1016,7 +1113,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     let sheet_formulas = if error_format == ErrorFormat::Code {
         Range::empty()
     } else {
-        sheets.worksheet_formula(&sheet)?
+        let mut formulas = sheets.worksheet_formula(&sheet)?;
+        // a filled error cell reports its region's formula, as it reports its region's value
+        if let (Some(start), Some(end)) = (range.start(), range.end()) {
+            fill_merged_cells(&mut formulas, &merged_regions, (start, end))?;
+        }
+        formulas
     };
 
     // amortize allocations
@@ -1246,7 +1348,85 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::float_to_i64_safe;
+    use calamine::{Data, Dimensions, Range};
+
+    use super::{fill_merged_cells, float_to_i64_safe};
+
+    fn s(v: &str) -> Data {
+        Data::String(v.to_string())
+    }
+
+    fn region(start: (u32, u32), end: (u32, u32)) -> Dimensions {
+        Dimensions { start, end }
+    }
+
+    /// the sample range's bounds, B2:D4
+    const BOUNDS: ((u32, u32), (u32, u32)) = ((1, 1), (3, 3));
+
+    /// a 3x3 range at B2:D4 holding "a" at B2, "b" at D2 and nothing else
+    fn sample_range() -> Range<Data> {
+        let mut range = Range::new((1, 1), (3, 3));
+        range.set_value((1, 1), s("a"));
+        range.set_value((1, 3), s("b"));
+        range
+    }
+
+    #[test]
+    fn fill_merged_cells_fills_and_clips() {
+        let mut range = sample_range();
+        // B2:C3 fills from "a"; D2:F9 runs past the range and is clipped to D2:D4
+        fill_merged_cells(
+            &mut range,
+            &[region((1, 1), (2, 2)), region((1, 3), (8, 5))],
+            BOUNDS,
+        )
+        .unwrap();
+        assert_eq!(range.get_size(), (3, 3));
+        assert_eq!(range.get_value((2, 2)), Some(&s("a")));
+        assert_eq!(range.get_value((1, 2)), Some(&s("a")));
+        assert_eq!(range.get_value((3, 3)), Some(&s("b")));
+        assert_eq!(range.get_value((3, 1)), Some(&Data::Empty));
+    }
+
+    #[test]
+    fn fill_merged_cells_skips_empty_or_outside_top_left() {
+        let mut range = sample_range();
+        // top-left C2 is empty; top-left A1 is outside the range
+        fill_merged_cells(
+            &mut range,
+            &[region((1, 2), (2, 2)), region((0, 0), (2, 1))],
+            BOUNDS,
+        )
+        .unwrap();
+        assert_eq!(range.get_value((2, 2)), Some(&Data::Empty));
+        assert_eq!(range.get_value((2, 1)), Some(&Data::Empty));
+    }
+
+    #[test]
+    fn fill_merged_cells_rejects_overlapping_regions() {
+        let mut range = sample_range();
+        // ten copies of the whole-range region would fill 80 cells of a 9-cell range
+        let regions = vec![region((1, 1), (3, 3)); 10];
+        assert!(fill_merged_cells(&mut range, &regions, BOUNDS).is_err());
+    }
+
+    #[test]
+    fn fill_merged_cells_rejects_a_small_overlap() {
+        // B2:C2 and C2:D2 share C2: filling C2 from "a" and then D2 from that copy would make
+        // the result depend on the regions' order
+        let mut range = sample_range();
+        let regions = [region((1, 1), (1, 2)), region((1, 2), (1, 3))];
+        assert!(fill_merged_cells(&mut range, &regions, BOUNDS).is_err());
+    }
+
+    #[test]
+    fn fill_merged_cells_grows_a_formula_range_to_the_bounds() {
+        // a formula range only spans its formula cells; filling B2:C2 must reach C2
+        let mut formulas: Range<String> = Range::new((1, 1), (1, 1));
+        formulas.set_value((1, 1), "1/0".to_string());
+        fill_merged_cells(&mut formulas, &[region((1, 1), (1, 2))], BOUNDS).unwrap();
+        assert_eq!(formulas.get_value((1, 2)).map(String::as_str), Some("1/0"));
+    }
 
     #[test]
     fn float_to_i64_safe_integer_values() {

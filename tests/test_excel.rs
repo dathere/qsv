@@ -1726,6 +1726,138 @@ fn excel_xlsb_formula_error_values() {
 }
 
 #[test]
+fn excel_fill_merged() {
+    // calamine's merge_cells fixtures: A1:B1 is merged across, A2:A4 down and B2:D4 as a block,
+    // but only A1:C2 holds values, so the export is clipped to that range
+    for ext in ["xlsx", "xls", "xlsb"] {
+        let wrk = Workdir::new(&format!("excel_fill_merged_{ext}"));
+        let file = wrk.load_test_file(&format!("excel-calamine-merge-cells.{ext}"));
+
+        let mut cmd = wrk.command("excel");
+        cmd.arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["Row Merge", "", "Not Merged"],
+                svec!["Column Merge", "Chunk Merged", ""]
+            ],
+            "{ext} without --fill-merged"
+        );
+
+        let mut cmd = wrk.command("excel");
+        cmd.arg("--fill-merged").arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["Row Merge", "Row Merge", "Not Merged"],
+                svec!["Column Merge", "Chunk Merged", "Chunk Merged"]
+            ],
+            "{ext} with --fill-merged"
+        );
+    }
+}
+
+#[test]
+fn excel_fill_merged_range_needs_the_top_left_cell() {
+    // B1 is part of A1:B1, whose value is in A1, outside the range, so it stays empty
+    let wrk = Workdir::new("excel_fill_merged_range_needs_the_top_left_cell");
+    let file = wrk.load_test_file("excel-calamine-merge-cells.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--range", "B1:C2"]).arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["", "Not Merged"],
+            svec!["Chunk Merged", "Chunk Merged"]
+        ]
+    );
+}
+
+#[test]
+fn excel_fill_merged_ods_is_unsupported() {
+    let wrk = Workdir::new("excel_fill_merged_ods_is_unsupported");
+    let file = wrk.load_test_file("excel-ods.ods");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--fill-merged").arg(file);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("not supported for ODS"), "stderr: {stderr}");
+}
+
+#[test]
+fn excel_fill_merged_error_cell_keeps_its_formula() {
+    // excel-merged-error-formula.xlsx (hand-written XML): A2 is `=1/0` with a cached #DIV/0!,
+    // merged across A2:B2; C2 is 5 and row 3 is 1,2,3
+    let wrk = Workdir::new("excel_fill_merged_error_cell_keeps_its_formula");
+    let file = wrk.load_test_file("excel-merged-error-formula.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--error-format", "both"])
+        .arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["h1", "h2", "h3"],
+            svec!["#DIV/0!: =1/0", "#DIV/0!: =1/0", "5"],
+            svec!["1", "2", "3"]
+        ]
+    );
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--fill-merged").arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[1], svec!["#DIV/0!", "#DIV/0!", "5"]);
+}
+
+#[test]
+fn excel_fill_merged_is_ignored_by_ods_metadata() {
+    // --metadata ignores the export options, so it works on ODS even with --fill-merged
+    let wrk = Workdir::new("excel_fill_merged_is_ignored_by_ods_metadata");
+    let file = wrk.load_test_file("excel-ods.ods");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--metadata", "s", "--fill-merged"]).arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[0], svec!["index", "sheet_name", "type", "visible"]);
+}
+
+#[test]
+fn excel_fill_merged_with_sheet_table_and_xlsm() {
+    // excel-merged-error-formula.xlsx also has Table1 over A1:C3, with A2:B2 merged
+    let wrk = Workdir::new("excel_fill_merged_with_sheet_table_and_xlsm");
+    let file = wrk.load_test_file("excel-merged-error-formula.xlsx");
+    let filled = vec![
+        svec!["h1", "h2", "h3"],
+        svec!["#DIV/0!", "#DIV/0!", "5"],
+        svec!["1", "2", "3"],
+    ];
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--sheet", "Sheet1"]).arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, filled, "--sheet");
+
+    // a table takes its merged regions from its own worksheet
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--table", "Table1"]).arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, filled, "--table");
+
+    // .xlsm is read like .xlsx
+    let xlsm = std::path::Path::new(&file).with_extension("xlsm");
+    std::fs::copy(&file, &xlsm).unwrap();
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--fill-merged").arg(&xlsm);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, filled, "xlsm");
+}
+
+#[test]
 fn excel_range_error_formula_uses_the_sheet_column() {
     // with --range starting at column B, an error cell's formula must come from its own cell,
     // not from the cell at the same offset from column A

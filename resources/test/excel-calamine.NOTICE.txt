@@ -1,8 +1,13 @@
-excel-calamine-table-header-totals-rows.xlsx and excel-calamine-formula-error-values.xlsb are
-unmodified copies of tests/table_header_totals_rows.xlsx and tests/formula_error_values.xlsb
-from calamine v0.39.0 (https://github.com/tafia/calamine/tree/v0.39.0/tests). They are used only
-by tests (test_excel::excel_table_header_and_totals_rows and
-test_excel::excel_xlsb_formula_error_values) and are not part of any qsv binary. calamine is
+The excel-calamine-* files are unmodified copies of files in calamine v0.39.0's test suite
+(https://github.com/tafia/calamine/tree/v0.39.0/tests):
+
+  excel-calamine-table-header-totals-rows.xlsx  <- tests/table_header_totals_rows.xlsx
+  excel-calamine-formula-error-values.xlsb      <- tests/formula_error_values.xlsb
+  excel-calamine-merge-cells.xlsx               <- tests/merge_cells.xlsx
+  excel-calamine-merge-cells.xls                <- tests/merge_cells.xls
+  excel-calamine-merge-cells.xlsb               <- tests/merge_cells.xlsb
+
+They are used only by tests in tests/test_excel.rs and are not part of any qsv binary. calamine is
 licensed under the MIT License; its copyright notice and permission notice follow.
 
 The MIT License (MIT)

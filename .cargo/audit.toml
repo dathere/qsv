@@ -73,7 +73,8 @@ ignore = [
     # 4.1.x only selects the AVX-512 backend when built with a NIGHTLY compiler and run
     # on an avx512ifma+avx512vl CPU, so stable-built releases are unaffected. The
     # qsv-nightly x86_64 prebuilts force the serial backend
-    # (`--cfg curve25519_dalek_backend="serial"` in publish-nightly.yml). Even on the
+    # (`--cfg curve25519_dalek_backend="serial"` in publish-nightly.yml and
+    # test-publish-nightly.yml). Even on the
     # buggy backend, the advisory's worst case for ed25519 is a valid signature under
     # an attacker-chosen public key being rejected; self_update only verifies against
     # qsv's embedded key. Clears when zipsign-api moves to ed25519-dalek 3

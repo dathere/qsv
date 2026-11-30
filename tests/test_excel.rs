@@ -1721,6 +1721,69 @@ fn excel_xlsb_formula_error_values() {
 }
 
 #[test]
+fn excel_fill_merged() {
+    // calamine's merge_cells fixtures: A1:B1 is merged across, A2:A4 down and B2:D4 as a block,
+    // but only A1:C2 holds values, so the export is clipped to that range
+    for ext in ["xlsx", "xls", "xlsb"] {
+        let wrk = Workdir::new(&format!("excel_fill_merged_{ext}"));
+        let file = wrk.load_test_file(&format!("excel-calamine-merge-cells.{ext}"));
+
+        let mut cmd = wrk.command("excel");
+        cmd.arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["Row Merge", "", "Not Merged"],
+                svec!["Column Merge", "Chunk Merged", ""]
+            ],
+            "{ext} without --fill-merged"
+        );
+
+        let mut cmd = wrk.command("excel");
+        cmd.arg("--fill-merged").arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["Row Merge", "Row Merge", "Not Merged"],
+                svec!["Column Merge", "Chunk Merged", "Chunk Merged"]
+            ],
+            "{ext} with --fill-merged"
+        );
+    }
+}
+
+#[test]
+fn excel_fill_merged_range_needs_the_top_left_cell() {
+    // B1 is part of A1:B1, whose value is in A1, outside the range, so it stays empty
+    let wrk = Workdir::new("excel_fill_merged_range_needs_the_top_left_cell");
+    let file = wrk.load_test_file("excel-calamine-merge-cells.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--range", "B1:C2"]).arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["", "Not Merged"],
+            svec!["Chunk Merged", "Chunk Merged"]
+        ]
+    );
+}
+
+#[test]
+fn excel_fill_merged_ods_is_unsupported() {
+    let wrk = Workdir::new("excel_fill_merged_ods_is_unsupported");
+    let file = wrk.load_test_file("excel-ods.ods");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--fill-merged").arg(file);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("not supported for ODS"), "stderr: {stderr}");
+}
+
+#[test]
 fn excel_named_range() {
     let wrk = Workdir::new("excel_named_range");
 

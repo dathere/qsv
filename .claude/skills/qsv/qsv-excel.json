@@ -36,6 +36,11 @@
         "default": "code"
       },
       {
+        "flag": "--fill-merged",
+        "type": "flag",
+        "description": "Copy the value of each merged region's top-left cell into the region's other cells, which are otherwise exported empty. Only the part of a region inside the exported sheet, range or table is filled. Supported for xls, xlsx, xlsm and xlsb files."
+      },
+      {
         "flag": "--flexible",
         "type": "flag",
         "description": "Continue even if the number of columns is different from row to row."
@@ -119,6 +124,10 @@
     {
       "description": "Export a table named \"Table1\" in an XLSX file. Note that --sheet is not required as the table definition includes the sheet.",
       "command": "qsv excel --table \"Table1\" input.xlsx"
+    },
+    {
+      "description": "Export the first sheet, copying each merged region's value into all of its cells",
+      "command": "qsv excel --fill-merged input.xlsx"
     },
     {
       "description": "Export a range of cells in the first sheet:",

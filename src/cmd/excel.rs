@@ -30,6 +30,9 @@ qsv excel -s -2 input.xls
 # as the table definition includes the sheet.
 qsv excel --table "Table1" input.xlsx
 
+# Export the first sheet, copying each merged region's value into all of its cells
+qsv excel --fill-merged input.xlsx
+
 # Export a range of cells in the first sheet:
 qsv excel --range C3:T25 input.xlsx
 
@@ -143,6 +146,10 @@ Excel options:
     --flexible                 Continue even if the number of columns is different from row to row.
     --trim                     Trim all fields so that leading & trailing whitespaces are removed.
                                Also removes embedded linebreaks.
+    --fill-merged              Copy the value of each merged region's top-left cell into the
+                               region's other cells, which are otherwise exported empty.
+                               Only the part of a region inside the exported sheet, range or
+                               table is filled. Supported for xls, xlsx, xlsm and xlsb files.
     --date-format <format>     Optional date format to use when formatting dates.
                                See https://docs.rs/chrono/latest/chrono/format/strftime/index.html
                                for the full list of supported format specifiers.
@@ -164,7 +171,8 @@ Common options:
 use std::{fmt::Write, io::Read, path::PathBuf};
 
 use calamine::{
-    Data, Error, HeaderRow, Range, Reader, SheetType, Sheets, open_workbook, open_workbook_auto,
+    Data, Dimensions, Error, HeaderRow, Range, Reader, SheetType, Sheets, open_workbook,
+    open_workbook_auto,
 };
 use file_format::FileFormat;
 use indicatif::HumanCount;
@@ -190,6 +198,7 @@ struct Args {
     flag_cell:           Option<String>,
     flag_flexible:       bool,
     flag_trim:           bool,
+    flag_fill_merged:    bool,
     flag_output:         Option<String>,
     flag_delimiter:      Option<Delimiter>,
     flag_quiet:          bool,
@@ -370,6 +379,40 @@ fn float_to_i64_safe(value: f64) -> Option<i64> {
     }
 }
 
+/// Copies each merged region's top-left value into the region's other cells, clipped to
+/// `range`. Regions whose top-left cell is outside `range`, or empty, are left alone.
+fn fill_merged_cells(range: &mut Range<Data>, regions: &[Dimensions]) -> CliResult<()> {
+    // a region's top-left cell is inside the range (checked below), so only its end needs clipping
+    let Some(end) = range.end() else {
+        return Ok(());
+    };
+    // the regions of a valid workbook don't overlap, so they can't fill more cells than the
+    // range holds; a crafted workbook with overlapping regions could otherwise multiply the work
+    let (rows, cols) = range.get_size();
+    let mut budget = rows.saturating_mul(cols);
+    for region in regions {
+        let value = match range.get_value(region.start) {
+            Some(value) if *value != Data::Empty => value.clone(),
+            _ => continue,
+        };
+        for row in region.start.0..=region.end.0.min(end.0) {
+            for col in region.start.1..=region.end.1.min(end.1) {
+                if (row, col) == region.start {
+                    continue;
+                }
+                if budget == 0 {
+                    return fail_clierror!(
+                        "--fill-merged: the merged regions overlap, so the workbook is malformed."
+                    );
+                }
+                budget -= 1;
+                range.set_value((row, col), value.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Parses and validates the requested range for a specific sheet in an Excel workbook.
 ///
 /// # Arguments
@@ -508,6 +551,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             );
         },
     };
+    if ods_flag && args.flag_fill_merged {
+        return fail_incorrectusage_clierror!(
+            "--fill-merged is not supported for ODS files, as their merged regions can't be read."
+        );
+    }
 
     let sheet_names = sheets.sheet_names();
     if sheet_names.is_empty() {
@@ -899,9 +947,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let export_mode: ExportMode;
     let table_headers;
-    let range: Range<Data> = if let Some(table) = table {
+    let mut table_sheet = String::new();
+    let mut range: Range<Data> = if let Some(table) = table {
         export_mode = ExportMode::Table;
         table_headers = table.columns().to_vec();
+        table_sheet = table.sheet_name().to_string();
         table.data().to_owned()
     } else {
         table_headers = vec![];
@@ -988,6 +1038,28 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             Range::empty()
         }
     };
+
+    if args.flag_fill_merged {
+        let merge_sheet = if export_mode == ExportMode::Table {
+            &table_sheet
+        } else {
+            &sheet
+        };
+        let regions = match &mut sheets {
+            Sheets::Xlsx(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xlsx)?,
+            Sheets::Xls(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xls)?,
+            Sheets::Xlsb(wb) => wb
+                .merge_cells_by_sheet_name(merge_sheet)
+                .map_err(Error::Xlsb)?,
+            // rejected up front: calamine reads no merged regions from ODS
+            Sheets::Ods(_) => Vec::new(),
+        };
+        fill_merged_cells(&mut range, &regions)?;
+    }
 
     let (row_count, col_count) = range.get_size();
 
@@ -1246,7 +1318,62 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::float_to_i64_safe;
+    use calamine::{Data, Dimensions, Range};
+
+    use super::{fill_merged_cells, float_to_i64_safe};
+
+    fn s(v: &str) -> Data {
+        Data::String(v.to_string())
+    }
+
+    fn region(start: (u32, u32), end: (u32, u32)) -> Dimensions {
+        Dimensions { start, end }
+    }
+
+    /// a 3x3 range at B2:D4 holding "a" at B2, "b" at D2 and nothing else
+    fn sample_range() -> Range<Data> {
+        let mut range = Range::new((1, 1), (3, 3));
+        range.set_value((1, 1), s("a"));
+        range.set_value((1, 3), s("b"));
+        range
+    }
+
+    #[test]
+    fn fill_merged_cells_fills_and_clips() {
+        let mut range = sample_range();
+        // B2:C3 fills from "a"; D2:F9 runs past the range and is clipped to D2:D4
+        fill_merged_cells(
+            &mut range,
+            &[region((1, 1), (2, 2)), region((1, 3), (8, 5))],
+        )
+        .unwrap();
+        assert_eq!(range.get_size(), (3, 3));
+        assert_eq!(range.get_value((2, 2)), Some(&s("a")));
+        assert_eq!(range.get_value((1, 2)), Some(&s("a")));
+        assert_eq!(range.get_value((3, 3)), Some(&s("b")));
+        assert_eq!(range.get_value((3, 1)), Some(&Data::Empty));
+    }
+
+    #[test]
+    fn fill_merged_cells_skips_empty_or_outside_top_left() {
+        let mut range = sample_range();
+        // top-left C2 is empty; top-left A1 is outside the range
+        fill_merged_cells(
+            &mut range,
+            &[region((1, 2), (2, 2)), region((0, 0), (2, 1))],
+        )
+        .unwrap();
+        assert_eq!(range.get_value((2, 2)), Some(&Data::Empty));
+        assert_eq!(range.get_value((2, 1)), Some(&Data::Empty));
+    }
+
+    #[test]
+    fn fill_merged_cells_rejects_overlapping_regions() {
+        let mut range = sample_range();
+        // ten copies of the whole-range region would fill 80 cells of a 9-cell range
+        let regions = vec![region((1, 1), (3, 3)); 10];
+        assert!(fill_merged_cells(&mut range, &regions).is_err());
+    }
 
     #[test]
     fn float_to_i64_safe_integer_values() {

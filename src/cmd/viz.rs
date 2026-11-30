@@ -17589,7 +17589,9 @@ const DATATABLES_CSS: &str = include_str!("assets/datatables.min.css");
 /// focused SearchBuilder `<select>`/`<input>` counts as outside the popover and Tab jumps to
 /// "Clear All" instead of the next field in the Advanced Filter. The cost of holding: 4.1.4 also
 /// widens the CSV export's formula guard to leading `+`/`-` (non-numeric), which 4.1.3 lacks.
-/// Re-check a later Buttons release's `keydown.dtb-collection` handler before moving past 4.1.3.
+/// Reported upstream as <https://github.com/DataTables/Buttons/issues/218>; check whether it is
+/// fixed, and re-check a later release's `keydown.dtb-collection` handler, before moving past
+/// 4.1.3.
 ///
 /// Two components are deliberately ABSENT and must not be added back when re-fetching:
 /// - **Responsive**, dropped when horizontal scrolling (`scrollX`) replaced it.

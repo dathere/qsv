@@ -44,7 +44,7 @@
 arg_pat="$1"
 
 # the version of this script
-bm_version=10.3.0
+bm_version=10.4.0
 
 # runs of a benchmark whose means are within this percentage of each other tie in the rank
 # column (see the delta & rank comments near the end)
@@ -1655,8 +1655,15 @@ run jsonl_batchall "$qsv_bin" jsonl benchmark_data.jsonl --batch 0
 run jsonl_j1 "$qsv_bin" jsonl -j 1 benchmark_data.jsonl
 run luau_filter "$qsv_bin" luau filter \"Location == \'\'\" "$data"
 run luau_filter_colidx "$qsv_bin" luau filter --colindex \"Location == \'\'\" "$data"
-run luau_filter_no_globals "$qsv_bin" luau filter --no-globals \"Location == \'\'\" "$data"
-run luau_filter_no_globals_colidx "$qsv_bin" luau filter --no-globals --colindex \"Location == \'\'\" "$data"
+# exactly the rows with an empty Location, in order: byte-identical to an independent
+# search of $data (both are written by qsv's CSV writer)
+# shellcheck disable=SC2016
+verify_filter_location=$(printf 'set -o pipefail; "$QSVBM_QSV" search --select Location %q %q | cmp -s - "$QSVBM_STDOUT"' '^$' "$data")
+# --no-globals leaves column names unbound, so these read Location through col. Through
+# 30.0.0 they ran as luau_filter_no_globals(_colidx) with "Location == ''", which is nil == ''
+# under --no-globals: they timed a filter that kept no rows.
+run --verify "$verify_filter_location" luau_filter_no_globals_col "$qsv_bin" luau filter --no-globals \"col[\'Location\'] == \'\'\" "$data"
+run --verify "$verify_filter_location" luau_filter_no_globals_col_colidx "$qsv_bin" luau filter --no-globals --colindex \"col[\'Location\'] == \'\'\" "$data"
 run luau_multi "$qsv_bin" luau map dow,hourday,weekno "file:dt_format.luau" "$data"
 run luau_multi_colidx "$qsv_bin" luau map dow,hourday,weekno "file:dt_format.luau" --colindex "$data"
 run luau_multi_no_globals "$qsv_bin" luau map dow,hourday,weekno --no-globals "file:dt_format.luau" "$data"
@@ -1698,10 +1705,6 @@ if [[ "$has_python" -eq 1 ]]; then
     # shellcheck disable=SC2016
     printf 'test "$("$QSVBM_QSV" count "$QSVBM_STDOUT")" = "$QSVBM_ROWCOUNT" && test "$("$QSVBM_QSV" headers --just-names "$QSVBM_STDOUT" | tail -n 1)" = %q && test "$("$QSVBM_QSV" search --select %q . "$QSVBM_STDOUT" | "$QSVBM_QSV" count)" = %s' "$1" "$1" "$nonempty_src"
   }
-  # exactly the rows with an empty Location, in order: byte-identical to an independent
-  # search of $data (both are written by qsv's CSV writer)
-  # shellcheck disable=SC2016
-  verify_filter_location=$(printf 'set -o pipefail; "$QSVBM_QSV" search --select Location %q %q | cmp -s - "$QSVBM_STDOUT"' '^$' "$data")
   run --verify "$(verify_map_column x)" py_passthrough "$qsv_py_bin py map x 1 $data"
   run --verify "$(verify_map_column descriptor_upper Descriptor)" py_upper "$qsv_py_bin py map descriptor_upper \"col['Descriptor'].upper()\" $data"
   run --verify "$(verify_map_column distance Latitude)" py_distance "$qsv_py_bin py map distance --helper distance_py.py \"qsv_uh.distance(col['Latitude'], col['Longitude'])\" $data"

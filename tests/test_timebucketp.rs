@@ -898,6 +898,29 @@ fn timebucketp_bad_value_before_a_datetime_is_an_error() {
     );
 }
 
+// the error shows the field as it is in the file, quoted and escaped, not trimmed
+#[test]
+fn timebucketp_bad_value_error_shows_the_raw_field() {
+    let wrk = Workdir::new("timebucketp_bad_value_error_shows_the_raw_field");
+    wrk.create(
+        "m.csv",
+        vec![
+            svec!["ts", "v"],
+            svec!["2020-01-01", "1"],
+            svec!["  bad\nvalue ", "2"],
+            svec!["2020-01-02", "3"],
+        ],
+    );
+    let mut cmd = tb(&wrk, &["-i", "ts", "--every", "1d", "m.csv"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains(
+            r#""  bad\nvalue " doesn't match the format of the first value, "2020-01-01""#
+        ),
+        "stderr: {stderr}"
+    );
+}
+
 #[test]
 fn timebucketp_sorted_rolling_over_mixed_index() {
     let wrk = Workdir::new("timebucketp_sorted_rolling_over_mixed_index");

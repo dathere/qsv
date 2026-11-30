@@ -501,8 +501,8 @@ fn text_date_expr_of(
 /// A text index that mixes dates and datetimes, e.g. `qsv datefmt` output, which drops midnight
 /// times. Parses it as datetimes, its dates as midnight: values in the first value's `format`
 /// as such, the rest strictly in the format of the first value that does not match it. None when
-/// every value matches `format`, or the first that does not is no date or datetime of the other
-/// kind.
+/// every value matches `format`. An error naming that first value when it is no date or datetime
+/// of the other kind, since the strict parse would fail on it anyway.
 fn mixed_index_expr(
     lf: &LazyFrame,
     name: &str,
@@ -524,14 +524,10 @@ fn mixed_index_expr(
     if unmatched.height() == 0 {
         return Ok(None);
     }
-    let Some(value) = unmatched
-        .column(name)?
-        .str()?
-        .get(0)
-        .map(|v| v.trim().to_string())
-    else {
+    let Some(raw) = unmatched.column(name)?.str()?.get(0).map(str::to_string) else {
         return Ok(None);
     };
+    let value = raw.trim().to_string();
     // a day/month first value settles the order for the rest too
     // Some(true) for day-first, Some(false) for month-first, None for year-first or inferred
     let day_first = |f: Option<&str>| match f.and_then(|f| f.get(..2)) {
@@ -556,9 +552,9 @@ fn mixed_index_expr(
         // whichever parallel chunk errors first, which can be a datetime that would parse fine
         // here. Name the first value that doesn't match instead.
         return Err(crate::clitypes::CliError::Other(format!(
-            "Some values do not match their date format: \"{value}\" doesn't match the format of \
-             the first value, \"{first}\". Day-first dates need QSV_PREFER_DMY, or set the index \
-             format with --date-format."
+            "Some values do not match their date format: {raw:?} doesn't match the format of the \
+             first value, {first:?}. Day-first dates need QSV_PREFER_DMY, or set the index format \
+             with --date-format."
         )));
     }
     // parse the rest on its own, so a format inferred by Polars comes from one of its values

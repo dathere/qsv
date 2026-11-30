@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import gen_gallery as gallery
 
-
 KEY = "gallery-test-value"
 KEYED_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json?key=" + KEY
 
@@ -55,9 +54,10 @@ class CartoGalleryTest(unittest.TestCase):
         def render_with_override(args, **kwargs):
             Path(args[-1]).write_text(map_html(KEYED_STYLE), encoding="utf-8")
 
-        with patch.object(gallery.subprocess, "run", render_with_override):
-            with self.assertRaisesRegex(ValueError, "QSV_VIZ_CARTO_KEY") as error:
-                gallery.run_html("qsv", ["map", "places.csv"])
+        with patch.object(gallery.subprocess, "run", render_with_override), self.assertRaisesRegex(
+            ValueError, "QSV_VIZ_CARTO_KEY"
+        ) as error:
+            gallery.run_html("qsv", ["map", "places.csv"])
         self.assertNotIn(KEY, str(error.exception))
 
     def test_keyed_reused_dashboard_is_rejected_before_writing(self):
@@ -65,9 +65,10 @@ class CartoGalleryTest(unittest.TestCase):
         iframe = self.directory / gallery.SMART_IFRAME[figure[0]]
         original = self.frame.read_bytes()
         iframe.write_text(map_html(KEYED_STYLE), encoding="utf-8")
-        with patch.object(gallery, "FIGURES", [figure]):
-            with self.assertRaisesRegex(ValueError, "QSV_VIZ_CARTO_KEY") as error:
-                gallery.main()
+        with patch.object(gallery, "FIGURES", [figure]), self.assertRaisesRegex(
+            ValueError, "QSV_VIZ_CARTO_KEY"
+        ) as error:
+            gallery.main()
         self.assertNotIn(KEY, str(error.exception))
         self.assertEqual(self.frame.read_bytes(), original)
         self.assertEqual(iframe.read_text(encoding="utf-8"), map_html(KEYED_STYLE))

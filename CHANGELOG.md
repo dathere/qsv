@@ -4,11 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [30.0.0] - <TBD> ⏱️ The "Time Buckets & Data Twins" Release 🧬
+## [30.0.0] - 2026-11-30 ⏱️ The "Time Buckets & Data Twins" Release 🧬
 
 ### Highlights
 
-~<TBD> commits since 29.0.0. `synthesize` gets most of them: it now holds back rare source values by default, can generate rows conditioned on a target column, and splits, saves and shards its work across files, runs and machines. There's also a new time-series command, `timebucketp`, and `luau` is up to 5.3x faster.
+~113 commits since 29.0.0. `synthesize` gets most of them: it now holds back rare source values by default, can generate rows conditioned on a target column, and splits, saves and shards its work across files, runs and machines. There's also a new time-series command, `timebucketp`, and `luau` is up to 5.3x faster.
 
 - **`synthesize` is privacy-aware and scales out.**
   - **`--min-count <k>` (default 5) holds back rare source values** ([#5066](https://github.com/dathere/qsv/pull/5066), [#5067](https://github.com/dathere/qsv/pull/5067)). A real value of an enumerated column, or a `joint` tuple, seen fewer than k times in the source is not sampled, and numeric and date ranges end at the k-th smallest and largest values, so a lone outlier such as a top salary no longer reappears. Values drawn inside those ranges can still happen to equal a rare source value. `--report <file>` says how many synthetic rows exactly match a source row and what was held back ([#5068](https://github.com/dathere/qsv/pull/5068)).

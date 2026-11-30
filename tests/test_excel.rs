@@ -1655,7 +1655,7 @@ fn excel_table_range() {
     let mut cmd = wrk.command("excel");
     cmd.arg("--table").arg("Table1").arg(xlsx_file);
 
-    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let (got, stderr): (Vec<Vec<String>>, String) = wrk.read_stdout_and_stderr_on_success(&mut cmd);
     let expected = vec![
         svec!["tabc1", "tabc2", "tabc3"],
         svec!["a1", "true", "1.1"],
@@ -1667,6 +1667,11 @@ fn excel_table_range() {
     ];
 
     assert_eq!(got, expected);
+    // the summary counts the table's data rows, all six of them
+    assert!(
+        stderr.contains("6 3-column rows exported from Table: \"Table1\""),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
@@ -1781,6 +1786,26 @@ fn excel_fill_merged_ods_is_unsupported() {
     cmd.arg("--fill-merged").arg(file);
     let stderr = wrk.stderr_on_error(&mut cmd);
     assert!(stderr.contains("not supported for ODS"), "stderr: {stderr}");
+}
+
+#[test]
+fn excel_range_error_formula_uses_the_sheet_column() {
+    // with --range starting at column B, an error cell's formula must come from its own cell,
+    // not from the cell at the same offset from column A
+    let wrk = Workdir::new("excel_range_error_formula_uses_the_sheet_column");
+    let xlsb_file = wrk.load_test_file("excel-calamine-formula-error-values.xlsb");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--range", "B1:B4", "--error-format", "both"])
+        .arg(xlsb_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["#N/A"],
+        svec!["#DIV/0!: =1/0"],
+        svec!["#VALUE!: =\"a\"+1"],
+        svec!["#NUM!: =SQRT(-1)"],
+    ];
+    assert_eq!(got, expected);
 }
 
 #[test]

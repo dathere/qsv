@@ -1248,7 +1248,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                                 write!(error_buffer, "{e}").unwrap();
                             } else {
                                 cell_formula = sheet_formulas
-                                    .get_value((*row_idx, col_idx as u32))
+                                    .get_value((*row_idx, range_start.1 + col_idx as u32))
                                     .unwrap_or(&formula_get_value_error);
                                 if error_format == ErrorFormat::Formula {
                                     write!(error_buffer, "#={cell_formula}").unwrap();

@@ -18,6 +18,9 @@
   #qsv-credits { font-size: 11px; line-height: 1.6; text-align: center; padding: 10px 16px 12px; color: var(--qsv-geo-meta, #5b6673); }
   #qsv-credits a, #qsv-credits a:visited { color: var(--qsv-link, #0a5fb4); text-decoration: none; }
   #qsv-credits a:hover, #qsv-credits a:focus-visible { color: var(--qsv-link-hover, #084b8f); text-decoration: underline; }
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact { padding: 2px 8px; }
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-inner { display: block; }
+  .js-plotly-plot .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button { display: none; }
   body { font-family: Helvetica Neue, Helvetica, Arial, sans-serif; color: var(--qsv-page-ink); background: var(--qsv-page-bg); margin: 0; padding: 16px; }
   h1.qsv-viz-title { font-size: 20px; font-weight: 600; text-align: center; margin: 8px 0 20px; }
   .qsv-viz-geo-meta { font-size: 13px; color: var(--qsv-geo-meta); text-align: center; padding: 8px 4px 4px; }
@@ -2853,6 +2856,14 @@
     } catch (e) {}
     return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
+  function themedMapStyle(style, palette) {
+    // A keyed CARTO style is a full URL. Change just its theme, preserving the label
+    // variant and the encoded key. The usual Plotly names remain the keyless path.
+    if (typeof style === "string" && style.startsWith("https://basemaps.cartocdn.com/gl/")) {
+      return style.replace(/\/gl\/(?:positron|dark-matter)-/, palette === DARK ? "/gl/dark-matter-" : "/gl/positron-");
+    }
+    return typeof style === "string" && /-nolabels$/.test(style) ? palette.mapStyleNoLabels : palette.mapStyle;
+  }
   function buildUpdate(gd, p) {
     var u = { "paper_bgcolor": p.paper, "font.color": p.font };
     var lay = gd.layout || {};
@@ -2873,9 +2884,7 @@
       } else if (/^map\d*$/.test(k)) {
         // preserve a panel's labeled-vs-nolabels choice: density/choropleth overlays use the
         // label-free basemap, point maps keep labels. Swap only the theme, not the labeling.
-        var curStyle = lay[k] && lay[k].style;
-        var noLabels = typeof curStyle === "string" && /-nolabels$/.test(curStyle);
-        u[k + ".style"] = noLabels ? p.mapStyleNoLabels : p.mapStyle;
+        u[k + ".style"] = themedMapStyle(lay[k] && lay[k].style, p);
       } else if (/^polar\d*$/.test(k) || /^scene\d*$/.test(k)) {
         u[k + ".bgcolor"] = p.bg;
       }
@@ -2914,15 +2923,14 @@
           // modebar button via the div's existing config.
           Object.keys(u).forEach(function (k) { setPath(gd.layout, k, u[k]); });
           // Re-theme any "Basemap labels" toggle: its baked `map.style` args point at the
-          // render-time theme's basemap, so rewrite each to the target theme's variant, preserving
-          // the arg's own `-nolabels` suffix (labeled arg -> mapStyle, no-labels arg ->
-          // mapStyleNoLabels). Guarded on the `map.style` key so non-map menus are untouched.
+          // render-time theme's basemap, so rewrite each to the target theme while preserving
+          // its label setting and any CARTO key. Non-map menus have no `map.style` argument.
           (gd.layout.updatemenus || []).forEach(function (menu) {
             (menu.buttons || []).forEach(function (b) {
               ["args", "args2"].forEach(function (ak) {
                 var a = b[ak];
                 if (a && a[0] && typeof a[0]["map.style"] === "string") {
-                  a[0]["map.style"] = /-nolabels$/.test(a[0]["map.style"]) ? p.mapStyleNoLabels : p.mapStyle;
+                  a[0]["map.style"] = themedMapStyle(a[0]["map.style"], p);
                 }
               });
             });

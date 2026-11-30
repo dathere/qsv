@@ -254,3 +254,23 @@ fn envlist() {
     cmd.env("QSV_ENVVAR", "");
     cmd.env("HTTPS_PROXY", "");
 }
+
+#[test]
+fn envlist_redacts_carto_key() {
+    let wrk = Workdir::new("envlist_redacts_carto_key");
+    let mut cmd = wrk.command("");
+    cmd.arg("--envlist").env("QSV_VIZ_CDN", "1");
+    for name in ["QSV_VIZ_CARTO_KEY", "QSV_VIZ_carto_key"] {
+        cmd.env_remove("QSV_VIZ_CARTO_KEY")
+            .env(name, "qsv-fixture-only");
+        let (stdout, stderr): (String, _) = wrk.stdout_and_stderr_on_success(&mut cmd);
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case(&format!("{name}: [redacted]")))
+        );
+        assert!(stdout.lines().any(|line| line == r#"QSV_VIZ_CDN: "1""#));
+        assert!(!stdout.contains("qsv-fixture-only"));
+        assert!(!stderr.contains("qsv-fixture-only"));
+    }
+}

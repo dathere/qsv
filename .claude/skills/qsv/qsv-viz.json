@@ -270,7 +270,7 @@
       {
         "flag": "--map",
         "type": "flag",
-        "description": "Render on a token-free MapLibre tile basemap (a ChoroplethMap) instead of the default projection basemap. Requires --geojson; feature-id-key defaults to id. Reuses --style for the basemap."
+        "description": "Render on a MapLibre tile basemap (a ChoroplethMap) instead of the default projection basemap. Requires --geojson; feature-id-key defaults to id. Reuses --style for the basemap."
       },
       {
         "flag": "--max-charts",
@@ -405,7 +405,7 @@
       {
         "flag": "--style",
         "type": "string",
-        "description": "MapLibre basemap style (all render without an access token): open-street-map (the default), carto-positron, carto-darkmatter, carto-voyager, white-bg, basic, streets, outdoors, light, dark, satellite, satellite-streets. The three carto styles also have label-free \"-nolabels\" variants (e.g. carto-positron-nolabels) that keep basemap place names from competing with a dense data overlay.",
+        "description": "MapLibre basemap style: open-street-map (the default), carto-positron, carto-darkmatter, carto-voyager, white-bg, basic, streets, outdoors, light, dark, satellite, satellite-streets. The three carto styles also have label-free \"-nolabels\" variants (e.g. carto-positron-nolabels) that keep basemap place names from competing with a dense data overlay. Set QSV_VIZ_CARTO_KEY to your deployment's public CARTO Basemaps key for CARTO styles, including tile maps in `viz smart`. The key is visible in generated map HTML. Use a key restricted to your website. Without a key, smart tile maps rely on CARTO's keyless service. In sandboxed Firefox, OSM can refuse tiles without a Referer. A website-restricted CARTO key also needs an identifiable host.",
         "default": "open-street-map"
       },
       {

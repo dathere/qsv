@@ -318,6 +318,10 @@ QSV_TIMEOUT = 30
 # Get a free key at https://opencagedata.com/users/sign_up
 # QSV_OPENCAGE_API_KEY = YOUR_OPENCAGE_API_KEY
 
+# The public CARTO Basemaps key for tile maps that use CARTO styles. Generated
+# HTML contains the key. Use a deployment-specific key from https://carto.com/basemaps/apikey/.
+# QSV_VIZ_CARTO_KEY =
+
 # the NYC Geoclient subscription key used by the `geocode geoclient`/`geoclientnow`
 # subcommands to geocode New York City locations. The --api-key option takes precedence.
 # Get a free key at https://api-portal.nyc.gov (subscribe to "Geoclient V2 User").

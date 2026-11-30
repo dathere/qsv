@@ -1658,6 +1658,7 @@ fn excel_table_range() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     let expected = vec![
         svec!["tabc1", "tabc2", "tabc3"],
+        svec!["a1", "true", "1.1"],
         svec!["a2", "false", "2.2"],
         svec!["a3", "true", "3.3"],
         svec!["a4", "true", "4.4"],
@@ -1665,6 +1666,57 @@ fn excel_table_range() {
         svec!["a6", "true", "0.9999"],
     ];
 
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn excel_table_header_and_totals_rows() {
+    // Table1 is A1:A5 with one header row and two totals rows (from calamine's test suite).
+    // calamine < 0.39 panicked reading these tables (it shortened the data by the header row
+    // count instead of the totals row count), and qsv dropped the first data row of a table.
+    let wrk = Workdir::new("excel_table_header_and_totals_rows");
+    let xlsx_file = wrk.load_test_file("excel-calamine-table-header-totals-rows.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--table").arg("Table1").arg(&xlsx_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["Column1"], svec!["1"], svec!["2"]]);
+
+    // Table7 is A1:A5 with no header row and one totals row, so A1 is data too
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--table").arg("Table7").arg(&xlsx_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["Column1"],
+            svec!["Column1"],
+            svec!["1"],
+            svec!["2"],
+            svec!["3"]
+        ]
+    );
+}
+
+#[test]
+fn excel_xlsb_formula_error_values() {
+    // XLSB formula cells whose cached value is an error (from calamine's test suite):
+    // calamine < 0.39 read them as empty, so the whole column was dropped
+    let wrk = Workdir::new("excel_xlsb_formula_error_values");
+    let xlsb_file = wrk.load_test_file("excel-calamine-formula-error-values.xlsb");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg(xlsb_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["=NA()", "#N/A"],
+        svec!["=1/0", "#DIV/0!"],
+        svec!["=\"a\"+1", "#VALUE!"],
+        svec!["=SQRT(-1)", "#NUM!"],
+        svec!["=INDEX(A1:A2,3)", "#REF!"],
+        svec!["=NOSUCHFUNC()", "#NAME?"],
+        svec!["=VLOOKUP(\"x\",A1:A6,1,FALSE)", "#N/A"],
+    ];
     assert_eq!(got, expected);
 }
 

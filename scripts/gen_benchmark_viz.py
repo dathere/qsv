@@ -502,6 +502,8 @@ def prep_gainers():
     f = qsv(["search", "-s", "delta (%)", r"^\d", latest_with_prev_baseline()], tmp("g0.csv"))  # positive deltas only
     # the *_vs_duckdb rows time DuckDB, not qsv: a DuckDB upgrade would show up as a qsv gain
     f = qsv(["search", "-v", "-s", "name", "_vs_duckdb$", f], tmp("g0b.csv"))
+    # live calls to NYC's rate-limited Geoclient API: its delta is the network's, not qsv's
+    f = qsv(["search", "-v", "-s", "name", "^geocode_geoclient_nocache$", f], tmp("g0c.csv"))
     f = qsv(["sort", "-s", "delta (%)", "-N", "-R", f], tmp("g1.csv"))
     return qsv(["slice", "--len", "15", f], tmp("gainers.csv"))
 
@@ -847,14 +849,16 @@ def main():
                     f"{sp_top_x:.0f}x faster, with the rest of the seek-and-reuse tier "
                     f"{min(sp_rest):.0f}x to {max(sp_rest):.0f}x faster — versus the low single "
                     "digits for the scan-skippers above."))
+    sc_base, sc_cached = vals.get("sqlp_aggregations"), vals.get("sqlp_aggregations_use_schema_cache")
+    sc_gain = (f"about {sc_cached / sc_base:.1f}x the throughput on the same aggregation"
+               if sc_base and sc_cached else "a throughput gain on these aggregations")
     figs.append(viz("bar", prep_sqlp(),
                     ["--x", "name", "--y", "recs_per_sec",
                      "--title", "sqlp tuning: the Polars schema-cache knob",
                      "--y-title", "records/sec"],
                     "sqlp_tuning", "sqlp tuning: the schema-cache knob",
                     "sqlp infers a schema before it runs. Cache that schema and the re-inference "
-                    "cost disappears on the next query — worth about a third more throughput on "
-                    "these aggregations, for a one-line option."))
+                    f"cost disappears on the next query — {sc_gain}, for a one-line option."))
     # Cite this run's own index ratios — which pair leads shifts between releases, so naming a
     # multiple here would go stale the next time the suite runs.
     tr_ratios = {c: vals[f"{c}_index"] / vals[c] for c in TREND_PAIRS
@@ -987,7 +991,8 @@ def main():
                     "bubbles are larger wins — the percentage cut in mean run time from one version "
                     "to the next. Benchmarks with no run in the previous release (new, or back after "
                     "a gap) are left out, since their change would span several releases, as are "
-                    "the sqlp_*_vs_duckdb reference runs, which time DuckDB rather than qsv."))
+                    "the sqlp_*_vs_duckdb reference runs, which time DuckDB rather than qsv, and "
+                    "the live Geoclient run, which mostly times NYC's API and the network."))
     delta_box_src = prep_delta_box()
     # Fit the axis to the charted data rather than a fixed window. DELTA_CLAMP has already dropped
     # the measurement artifacts, so everything left is a real result and none of it should be
@@ -1001,8 +1006,9 @@ def main():
                      f"--y-range={d_lo - d_pad:.0f}:{d_hi + d_pad:.0f}"],
                     "change_by_family", "Change distribution by family",
                     "The wider view behind the speedups: the spread of per-release change within each "
-                    "family (above zero = faster). Most families cluster just north of zero — steady, "
-                    f"unglamorous progress. Extreme outliers (|Δ| > {int(DELTA_CLAMP)}%, usually "
+                    "family (above zero = faster, below zero = slower). A family whose box straddles "
+                    "zero is holding steady; small shifts of a few percent are within run-to-run noise. "
+                    f"Extreme outliers (|Δ| > {int(DELTA_CLAMP)}%, usually "
                     "measurement noise) are omitted, as are the sqlp_*_vs_duckdb reference runs, "
                     "which time DuckDB rather than qsv, and benchmarks with no run in the previous "
                     "release. The y-axis follows the remaining data, so "

@@ -1858,6 +1858,72 @@ fn excel_fill_merged_with_sheet_table_and_xlsm() {
 }
 
 #[test]
+fn excel_error_keeps_an_existing_output_file() {
+    // the output used to be opened (and truncated) before the export was resolved, so any later
+    // error emptied an existing --output file (#5142)
+    let wrk = Workdir::new("excel_error_keeps_an_existing_output_file");
+    let xlsx_file = wrk.load_test_file("excel-xlsx.xlsx");
+    let ods_file = wrk.load_test_file("excel-ods.ods");
+    wrk.create_from_string("existing.csv", "keep,me\n1,2\n");
+    let existing = wrk.path("existing.csv").to_string_lossy().to_string();
+
+    for (args, file) in [
+        (vec!["--table", "NoSuchTable"], &xlsx_file),
+        (vec!["--range", "Sheet9!A1:B2"], &xlsx_file),
+        (vec!["--fill-merged"], &ods_file),
+    ] {
+        let mut cmd = wrk.command("excel");
+        cmd.args(&args).args(["-o", &existing]).arg(file);
+        wrk.assert_err(&mut cmd);
+        assert_eq!(
+            wrk.read_to_string("existing.csv").unwrap(),
+            "keep,me\n1,2\n",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn excel_json_metadata_goes_to_output() {
+    // JSON metadata was printed to stdout even with --output, which was left empty
+    let wrk = Workdir::new("excel_json_metadata_goes_to_output");
+    let xlsx_file = wrk.load_test_file("excel-xlsx.xlsx");
+    let out = wrk.path("meta.json").to_string_lossy().to_string();
+
+    for mode in ["j", "J", "S"] {
+        wrk.create_from_string("meta.json", "old\n");
+        let mut cmd = wrk.command("excel");
+        cmd.args(["--metadata", mode, "-o", &out]).arg(&xlsx_file);
+        let stdout: String = wrk.stdout(&mut cmd);
+        assert!(stdout.is_empty(), "{mode}: stdout: {stdout}");
+        let json: serde_json::Value =
+            serde_json::from_str(&wrk.read_to_string("meta.json").unwrap()).unwrap();
+        assert_eq!(json["filename"], "excel-xlsx.xlsx", "{mode}");
+    }
+}
+
+#[test]
+fn excel_table_error_format_both() {
+    // in table mode the formula lookup used an empty sheet name, so --error-format formula|both
+    // failed with "Worksheet '' not found" (#5142)
+    let wrk = Workdir::new("excel_table_error_format_both");
+    let file = wrk.load_test_file("excel-merged-error-formula.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--table", "Table1", "--error-format", "both"])
+        .arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["h1", "h2", "h3"],
+            svec!["#DIV/0!: =1/0", "", "5"],
+            svec!["1", "2", "3"]
+        ]
+    );
+}
+
+#[test]
 fn excel_range_error_formula_uses_the_sheet_column() {
     // with --range starting at column B, an error cell's formula must come from its own cell,
     // not from the cell at the same offset from column A

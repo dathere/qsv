@@ -437,7 +437,7 @@ The `moarstats` command extends an existing stats CSV file (created by the `stat
 **How it works:**
 - Looks for `<FILESTEM>.stats.csv` for a given CSV input
 - If the stats CSV file doesn't exist, or was computed under other parsing options than `moarstats` reads the input with (delimiter, headers, `--flexible`, a skipped preamble, or `stats`' `--quote`/`--escape`/`--no-quoting`), it will first run the `stats` command with configurable options (via `--stats-options`, default: `--infer-dates --infer-boolean --cardinality --mode --mad --quartiles --percentiles --force --stats-jsonl`) to establish baseline stats
-- If the `.stats.csv` file is found and passes those reuse checks, it skips running stats and just appends the additional stats columns. The parsing check needs the cache's `.stats.csv.json` metadata, and a baseline computed without `--flexible` still counts as compatible when `moarstats` reads the input with `--flexible`
+- If the `.stats.csv` file is found and passes those reuse checks, it skips running stats and just appends the additional stats columns. The parsing check needs the cache's `.stats.csv.json` metadata, and a baseline computed without `--flexible` still counts as compatible when `--stats-options` includes `--flexible` (`moarstats`' own scan of the input stays strict)
 - Statistics are rounded using Bankers Rounding (Midpoint Nearest Even) to the specified number of decimal places (default: 4, configurable with `--round`)
 - Uses parallel processing when an index is available for large files
 

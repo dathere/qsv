@@ -80,16 +80,17 @@ class CartoGalleryTest(unittest.TestCase):
         def plot(style):
             return gallery.extract_fig_json(map_html(style))
 
+        district_map = plot("light")
+        district_map["layout"]["height"] = 540
         results = [{"fig": plot("carto-positron")},
-                   {"panels": [plot("open-street-map"), plot("light")]}]
+                   {"panels": [plot("open-street-map"), district_map]}]
         with patch.multiple(gallery, FIGURES=figures, SMART_IFRAME={}), \
              patch.object(gallery, "run_fig", side_effect=results):
             gallery.main()
         html = self.frame.read_text(encoding="utf-8")
         self.assertRegex(html, r'<div id="g0"[^>]* data-carto>')
-        self.assertNotRegex(html, r'<div id="g1-p0"[^>]* data-carto>')
-        self.assertIn('<div id="g1-p0"', html)
-        self.assertRegex(html, r'<div id="g1-p1"[^>]* data-carto>')
+        self.assertIn('<div id="g1-p0" style="height:340px"></div>', html)
+        self.assertIn('<div id="g1-p1" style="height:540px" data-carto></div>', html)
         self.assertRegex(html, r"\[data-carto\][^{]*\.maplibregl-ctrl-attrib-inner\s*\{\s*display:\s*block")
 
 

@@ -364,19 +364,19 @@ map options:
     --density              Render a density heatmap (DensityMap) instead of points.
                            Weighted by the --color or --size column when given, else by
                            a uniform weight. Cannot be combined with --series.
-    --style <name>         MapLibre basemap style:
-                           open-street-map (the default), carto-positron,
-                           carto-darkmatter, carto-voyager, white-bg, basic, streets,
-                           outdoors, light, dark, satellite, satellite-streets. The three
-                           carto styles also have label-free "-nolabels" variants (e.g.
-                           carto-positron-nolabels) that keep basemap place names from
-                           competing with a dense data overlay. Set QSV_VIZ_CARTO_KEY
-                           to your deployment's public CARTO Basemaps key for CARTO
-                           styles, including tile maps in `viz smart`. The key is visible
-                           in generated map HTML. Use a key restricted to your website.
-                           Without a key, smart tile maps rely on CARTO's keyless service.
-                           In sandboxed Firefox, OSM can refuse tiles without a Referer.
-                           A website-restricted CARTO key also needs an identifiable host.
+    --style <name>         MapLibre basemap style. open-street-map (alias osm, the default)
+                           and white-bg need no key. white-bg draws no basemap tiles.
+                           The CARTO styles are carto-positron, carto-darkmatter and
+                           carto-voyager, each with a label-free -nolabels variant.
+                           For point and density maps, light selects Positron, dark selects
+                           Dark Matter, and basic, streets and outdoors select Voyager.
+                           Set QSV_VIZ_CARTO_KEY to use your deployment's public CARTO
+                           Basemaps key for CARTO styles, their aliases and smart tile maps.
+                           The key is visible in the HTML. A website-restricted key needs
+                           an identifiable host. An opaque Firefox iframe may send a null
+                           Origin and omit the Referer that OSM expects for web tiles.
+                           satellite and satellite-streets use Esri World Imagery under
+                           Esri's terms.
                            [default: open-street-map]
 
 geo options:
@@ -403,7 +403,8 @@ choropleth options:
                            rainbow. [default: viridis]
     --map                  Render on a MapLibre tile basemap (a ChoroplethMap)
                            instead of the default projection basemap. Requires --geojson;
-                           feature-id-key defaults to id. Reuses --style for the basemap.
+                           feature-id-key defaults to id. The default tile style is
+                           open-street-map and needs no key (see --style).
     --geojson <src>        Custom region polygons: a local file path, an http(s) URL to a
                            GeoJSON FeatureCollection, or a shortcut name from the
                            QSV_GEOJSON_SHORTCUTS env var (whose id sets --feature-id-key
@@ -19179,6 +19180,24 @@ fn output_plot(
     }
 }
 
+/// Mirror Plotly's standalone template for a figure with a custom CARTO style URL.
+/// The gallery reads the figure at the same `graph_div` call as `Plot::to_html`.
+fn standalone_figure_html(figure: &serde_json::Value, block: &str) -> String {
+    let json = escape_figure_json(&figure.to_string());
+    format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+{block}
+</head><body><div>
+    <div id="plotly-html-element" class="plotly-graph-div" style="height:100%; width:100%;"></div>
+    <script type="module">
+        const graph_div = document.getElementById("plotly-html-element");
+        await Plotly.newPlot(graph_div, {json});
+    </script>
+</div></body></html>"#
+    )
+}
+
 fn output_html(
     plot: &Plot,
     args: &Args,
@@ -19197,21 +19216,7 @@ fn output_html(
     // If the fork ever retemplates and the needle misses, leave the (correct, heavier) page be.
     let block = plotly_js_block();
     let html = if let Some(figure) = carto_figure {
-        // Keep the standalone template's graph_div call: the gallery and other consumers
-        // read the standalone figure at this marker.
-        let json = escape_figure_json(&figure.to_string());
-        format!(
-            r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8" />
-{block}
-</head><body><div>
-    <div id="plotly-html-element" class="plotly-graph-div" style="height:100%; width:100%;"></div>
-    <script type="module">
-        const graph_div = document.getElementById("plotly-html-element");
-        await Plotly.newPlot(graph_div, {json});
-    </script>
-</div></body></html>"#
-        )
+        standalone_figure_html(figure, &block)
     } else {
         let mut html = plot.to_html();
         let needle = Plot::offline_js_sources();
@@ -45309,6 +45314,26 @@ fn geo_ref(pos: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_figure_html_matches_plotly_template() {
+        fn document_lines(html: &str) -> Vec<String> {
+            html.replace("><", ">\n<")
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }
+
+        // Use short script tags in both pages; rendering this keyless figure needs no network.
+        let mut plot = Plot::new();
+        plot.use_cdn_js();
+        plot.add_trace(ScatterMap::new(vec![5.6], vec![-0.2]).name("Accra"));
+        let figure = serde_json::to_value(&plot).unwrap();
+        let html = standalone_figure_html(&figure, &Plot::online_cdn_js());
+        assert_eq!(document_lines(&html), document_lines(&plot.to_html()));
+    }
 
     /// Issue #4645: both region-filter maps must serialize in key order, not HashMap order, or a
     /// regenerated choropleth page is not byte-stable. 64 keys make an accidental pass under hash

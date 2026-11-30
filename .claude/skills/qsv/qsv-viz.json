@@ -270,7 +270,7 @@
       {
         "flag": "--map",
         "type": "flag",
-        "description": "Render on a MapLibre tile basemap (a ChoroplethMap) instead of the default projection basemap. Requires --geojson; feature-id-key defaults to id. Reuses --style for the basemap."
+        "description": "Render on a MapLibre tile basemap (a ChoroplethMap) instead of the default projection basemap. Requires --geojson; feature-id-key defaults to id. The default tile style is open-street-map and needs no key (see --style)."
       },
       {
         "flag": "--max-charts",
@@ -405,7 +405,7 @@
       {
         "flag": "--style",
         "type": "string",
-        "description": "MapLibre basemap style: open-street-map (the default), carto-positron, carto-darkmatter, carto-voyager, white-bg, basic, streets, outdoors, light, dark, satellite, satellite-streets. The three carto styles also have label-free \"-nolabels\" variants (e.g. carto-positron-nolabels) that keep basemap place names from competing with a dense data overlay. Set QSV_VIZ_CARTO_KEY to your deployment's public CARTO Basemaps key for CARTO styles, including tile maps in `viz smart`. The key is visible in generated map HTML. Use a key restricted to your website. Without a key, smart tile maps rely on CARTO's keyless service. In sandboxed Firefox, OSM can refuse tiles without a Referer. A website-restricted CARTO key also needs an identifiable host.",
+        "description": "MapLibre basemap style. open-street-map (alias osm, the default) and white-bg need no key. white-bg draws no basemap tiles. The CARTO styles are carto-positron, carto-darkmatter and carto-voyager, each with a label-free -nolabels variant. For point and density maps, light selects Positron, dark selects Dark Matter, and basic, streets and outdoors select Voyager. Set QSV_VIZ_CARTO_KEY to use your deployment's public CARTO Basemaps key for CARTO styles, their aliases and smart tile maps. The key is visible in the HTML. A website-restricted key needs an identifiable host. An opaque Firefox iframe may send a null Origin and omit the Referer that OSM expects for web tiles. satellite and satellite-streets use Esri World Imagery under Esri's terms.",
         "default": "open-street-map"
       },
       {

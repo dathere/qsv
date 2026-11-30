@@ -230,11 +230,6 @@ pub fn show_env_vars() {
     for (n, v) in env::vars_os() {
         // safety: we know that the env::vars_os() will not fail
         let env_var = n.into_string().unwrap();
-        if env_var.eq_ignore_ascii_case("QSV_VIZ_CARTO_KEY") {
-            env_var_set = true;
-            woutinfo!("{env_var}: [redacted]");
-            continue;
-        }
         #[cfg(all(feature = "mimalloc", not(feature = "jemallocator")))]
         if env_var.starts_with("QSV_")
             || env_var.starts_with("MIMALLOC_")

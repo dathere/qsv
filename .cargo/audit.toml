@@ -43,8 +43,9 @@ ignore = [
 
     # RUSTSEC-2026-0555: chrono-tz is unmaintained.
     #   qsv -> polars-arrow (and the rest of polars) -> chrono-tz
-    # Also used directly by qsv (clitypes, datefmt, sample). Clears with chrono above.
-    # See dathere/qsv#5071.
+    # Also used directly by qsv (clitypes, datefmt, sample). Independent of the chrono
+    # entry above: drop this one as soon as the advisory no longer matches a chrono-tz
+    # version in Cargo.lock, even if chrono is still there. See dathere/qsv#5071.
     "RUSTSEC-2026-0555",
 
     # RUSTSEC-2026-0542: humantime is unmaintained.
@@ -65,6 +66,19 @@ ignore = [
     # forks without exec. reqwest's cookie is already the patched 0.18.3. Clears when
     # webdriver (0.54.0 is still the latest) moves to cookie >=0.18.3. See dathere/qsv#5109.
     "RUSTSEC-2026-0594",
+
+    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 backend scalar-multiplication bug.
+    #   qsv (self_update) -> self_update 1.3.3 -> zipsign-api 0.2.2
+    #       -> ed25519-dalek 2.2.0 -> curve25519-dalek 4.1.3
+    # 4.1.x only selects the AVX-512 backend when built with a NIGHTLY compiler and run
+    # on an avx512ifma+avx512vl CPU, so stable-built releases are unaffected. The
+    # qsv-nightly x86_64 prebuilts force the serial backend
+    # (`--cfg curve25519_dalek_backend="serial"` in publish-nightly.yml). Even on the
+    # buggy backend, the advisory's worst case for ed25519 is a valid signature under
+    # an attacker-chosen public key being rejected; self_update only verifies against
+    # qsv's embedded key. Clears when zipsign-api moves to ed25519-dalek 3
+    # (curve25519-dalek >= 5.1.0); zipsign-api 0.2.2 is still the latest.
+    "RUSTSEC-2026-0620",
 ]
 
 [yanked]

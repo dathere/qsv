@@ -1789,6 +1789,44 @@ fn excel_fill_merged_ods_is_unsupported() {
 }
 
 #[test]
+fn excel_fill_merged_error_cell_keeps_its_formula() {
+    // excel-merged-error-formula.xlsx (hand-written XML): A2 is `=1/0` with a cached #DIV/0!,
+    // merged across A2:B2; C2 is 5 and row 3 is 1,2,3
+    let wrk = Workdir::new("excel_fill_merged_error_cell_keeps_its_formula");
+    let file = wrk.load_test_file("excel-merged-error-formula.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--fill-merged", "--error-format", "both"])
+        .arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["h1", "h2", "h3"],
+            svec!["#DIV/0!: =1/0", "#DIV/0!: =1/0", "5"],
+            svec!["1", "2", "3"]
+        ]
+    );
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--fill-merged").arg(&file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[1], svec!["#DIV/0!", "#DIV/0!", "5"]);
+}
+
+#[test]
+fn excel_fill_merged_is_ignored_by_ods_metadata() {
+    // --metadata ignores the export options, so it works on ODS even with --fill-merged
+    let wrk = Workdir::new("excel_fill_merged_is_ignored_by_ods_metadata");
+    let file = wrk.load_test_file("excel-ods.ods");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--metadata", "s", "--fill-merged"]).arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[0], svec!["index", "sheet_name", "type", "visible"]);
+}
+
+#[test]
 fn excel_range_error_formula_uses_the_sheet_column() {
     // with --range starting at column B, an error cell's formula must come from its own cell,
     // not from the cell at the same offset from column A

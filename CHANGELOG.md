@@ -723,7 +723,7 @@ Thanks to everyone who made 26.0.0 possible:
 - **`viz barpolar` (wind rose), and polar bars for the `viz smart` seasonality panel** ([#4840](https://github.com/dathere/qsv/pull/4840)), using plotly.js's `barpolar` trace from [#4838](https://github.com/dathere/qsv/pull/4838). `viz barpolar` draws one bar per `--x` category, clockwise from north, as long as the `--agg` of `--y` (sum by default) or the row count when `--y` is omitted; `--series` stacks colored segments, in numeric order when the series are bins like `0-10`/`10-20`. Compass labels (`N`, `NE`, `NNE`...) sit at their true bearings on a full 8- or 16-point rose, so a direction with no data stays an empty slot. Other labels get evenly spaced slots, and the new `--degrees` option places a numeric bearing column at its real angle instead. The seasonality panel (hour of day, day of week, month) now draws one bar per phase instead of a filled line ring, so each hour, day or month is its own hover target, and reads like a 24-hour dial: the first phase (00h, Mon, Jan) at the top, running clockwise (it previously started at 3 o'clock and ran counterclockwise). With `--theme plotly_dark`, polar charts (`viz radar` and `viz barpolar`) now get a dark polar background and grid instead of a white disc, via the plotly.rs pin. The gallery gains a wind-rose figure built from a synthetic `wind_obs.csv`.
 - **`viz ternary`** ([#4841](https://github.com/dathere/qsv/pull/4841)), a ternary (triangle) plot from plotly.js's `scatterternary` trace. `--cols` names exactly three numeric columns, the a, b and c parts of a whole, and each row is drawn at its shares of their sum, with the axes reading 0-100%. `--series` splits the points into colored traces, or `--color`/`--size` encode numeric columns; the hover shows each part's raw value next to its share. Rows with a blank, non-numeric or negative part, parts summing to zero, or a missing `--color`/`--size` value are skipped and counted on stderr; a file with no plottable row is an error. The gallery gains a soil-texture triangle from a synthetic `soil_samples.csv`.
 - **`viz funnel --area`** ([#4842](https://github.com/dathere/qsv/pull/4842)) draws the funnel as a plotly.js `funnelarea`: stacked sections sized by each stage's share of the total and labeled with its value and percent of the total, instead of bars labeled with the conversion from the previous stage. Stage order, aggregation and the negative-total check are unchanged; `--area` on any other chart is a usage error. A funnel area's outline always narrows, so a stage larger than the one before it can't show as growth; `--area` warns on stderr naming the first such stage. The gallery shows it next to the bar funnel.
-- **`sqlp`: `ROWS <n> PRECEDING` window frames and `BIT_COUNT`** ([#4845](https://github.com/dathere/qsv/pull/4845)). Moving aggregates such as `AVG(v) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)` failed with "'ROWS <n> PRECEDING' window frames require the 'rolling_window' feature", and `BIT_COUNT(x)` failed with "unsupported function 'bit_count'". qsv now enables polars' `rolling_window` and `bitwise` features. It also drops the `business` feature, which nothing used, and `coalesce`, which no longer gates any code upstream. SQL `COALESCE` and `joinp --coalesce` are unaffected.
+- **`sqlp`: `ROWS <n> PRECEDING` window frames and `BIT_COUNT`** ([#4845](https://github.com/dathere/qsv/pull/4845)). Moving aggregates such as `AVG(v) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)` failed with "'ROWS \<n> PRECEDING' window frames require the 'rolling_window' feature", and `BIT_COUNT(x)` failed with "unsupported function 'bit_count'". qsv now enables polars' `rolling_window` and `bitwise` features. It also drops the `business` feature, which nothing used, and `coalesce`, which no longer gates any code upstream. SQL `COALESCE` and `joinp --coalesce` are unaffected.
 - **`qsvpy314` binary variant** ([#4832](https://github.com/dathere/qsv/pull/4832)), built with Python 3.14, alongside `qsvpy311`, `qsvpy312` and `qsvpy313`.
 
 ### Changed
@@ -4917,7 +4917,7 @@ The Polars engine was also updated to [0.43.1](https://github.com/pola-rs/polars
 * `validate`: correct `fail_validation_error!` macro; reformat error messages to use hyphens as the JSONschema error message already starts with "error:" https://github.com/jqnatividad/qsv/commit/9a2552481a07759847efe6025b402297ecba7e19
 * moved `--help` output from stderr to stdout as per [GNU CLI guidelines](https://www.gnu.org/prep/standards/standards.html#g_t_002d_002dhelp) https://github.com/jqnatividad/qsv/commit/2b7dbdc68d49b67fb80c58cc7678cd3f2c112bd9
 * `lens`: fixed parsing of lens options https://github.com/jqnatividad/qsv/commit/1cdd1bcac29fd2411521ac95fa87595de74cbb1b
-* `searchset`: fixed usage text for <regexset-file> https://github.com/jqnatividad/qsv/commit/9a60fb088a326ee97ed1b147c4c3686b6b8aaeeb
+* `searchset`: fixed usage text for `<regexset-file>` https://github.com/jqnatividad/qsv/commit/9a60fb088a326ee97ed1b147c4c3686b6b8aaeeb
 * [used patched forks of `arrow`, `csvlens` and `xlsxwriter` crates](https://github.com/jqnatividad/qsv/blob/90257bbba6d0b1c59c7a6c104b05beae35ae97e1/Cargo.toml#L270-L315) that replaces a dependency on an old version of `lexical-core` with known soundness issues - https://rustsec.org/advisories/RUSTSEC-2023-0086. Once those crates have updated their `lexical-core`dependency, we will revert to the original crates.
 
 ### Removed
@@ -6179,7 +6179,7 @@ Stay tuned for more advancements in 2024 – it's set to be a landmark year for 
 ### Added
 * `cat`: add rowskey --group options; increased perf of rowskey https://github.com/jqnatividad/qsv/pull/1508
 * `validate`: add --trim and --quiet options https://github.com/jqnatividad/qsv/pull/1452
-* `apply` & `applydp`: `operations regex_replace` now supports  empty `--replacement` with the "<NULL>" special value https://github.com/jqnatividad/qsv/pull/1470 and https://github.com/jqnatividad/qsv/pull/1471
+* `apply` & `applydp`: `operations regex_replace` now supports  empty `--replacement` with the `<NULL>` special value https://github.com/jqnatividad/qsv/pull/1470 and https://github.com/jqnatividad/qsv/pull/1471
 * `exclude`: also consider rows with empty fields https://github.com/jqnatividad/qsv/pull/1498
 * `extsort`: add `--tmp-dir` option https://github.com/jqnatividad/qsv/commit/ca1f46145cf6a06ad4401e2bf30f82415cc2ef82
 
@@ -8952,7 +8952,7 @@ which prevented us from building qsv's nightly build. (see https://github.com/ap
 * `extsort`: use util::njobs to process --jobs option
 * various improvements on Whirlwind tour to help users follow along
 * `extsort`: add link to "External Sorting" wikipedia article
-* `extsort`: made <input> and <output> mandatory docopt arguments 
+* `extsort`: made `<input>` and `<output>` mandatory docopt arguments 
 * `sort`: mention `extsort` in usage text
 * added markdownlint.json config to suppress noisy markdown lints in VSC
 * reformatted README to apply some markdown lints
@@ -9101,7 +9101,7 @@ use the patches. This should also result in smaller binaries.
 
 ## [0.37.0] - 2022-04-02
 ### Added
-* `enumerate`: added `--constant` <NULL> sentinel value in https://github.com/jqnatividad/qsv/pull/219
+* `enumerate`: added `--constant` `<NULL>` sentinel value in https://github.com/jqnatividad/qsv/pull/219
 * `fetch`: added `--jqlfile` option in https://github.com/jqnatividad/qsv/pull/220
 * `stats`: more perf tweaks in https://github.com/jqnatividad/qsv/pull/223
 

@@ -149,7 +149,8 @@ Excel options:
     --fill-merged              Copy the value of each merged region's top-left cell into the
                                region's other cells, which are otherwise exported empty.
                                Only the part of a region inside the exported sheet, range or
-                               table is filled. Supported for xls, xlsx, xlsm and xlsb files.
+                               table is filled, and a region whose top-left cell is outside
+                               it stays empty. Supported for xls, xlsx, xlsm and xlsb files.
                                A header cell merged across columns repeats its name in each
                                of them; pipe the output to "qsv safenames" for unique names.
     --date-format <format>     Optional date format to use when formatting dates.

@@ -388,6 +388,10 @@ fn fill_merged_cells<T: CellType>(
     regions: &[Dimensions],
     bounds: ((u32, u32), (u32, u32)),
 ) -> CliResult<()> {
+    // also reached without --fill-merged (formula mode), so skip the bookkeeping
+    if regions.is_empty() {
+        return Ok(());
+    }
     let (start, end) = bounds;
     let cols = (end.1 - start.1) as usize + 1;
     let rows = (end.0 - start.0) as usize + 1;

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [30.0.0] - 2026-11-30
+Companion release to qsv 30.0.0, "The Data Twins & Time Buckets Release". The MCP server tracks the qsv binary version per the policy adopted in 20.0.0, and `minimum_qsv_version` is raised to 30.0.0 because the regenerated skills describe a command and options that only the new binary has: the new `qsv-timebucketp` skill, and `qsv-synthesize`'s `--target`, `--quantiles`, `--format`, `--save-model`/`--model`, `--shard` and `--report`. The skill count rises from 57 to **58**. Update your qsv binary first.
+
 ### Added
 - **`qsv-timebucketp`**: new skill for the new `timebucketp` command, which buckets time-series data into time windows (`--every`/`--period`/`--offset`, per `--by` group, several `func:column` aggregations, `--fill-gaps`) or rolling look-back windows (`--rolling`). It writes its output to a file like `pivotp`, and has `COMMAND_GUIDANCE`. The skill count goes from 57 to 58 (71 commands in qsvmcp, 81 in full qsv) ([#5112](https://github.com/dathere/qsv/pull/5112)).
 - **`qsv-synthesize`: `--discover-relationships` is CLI-only for now.** The new `synthesize --discover-relationships <file>` option (finds `joint`, `correlated` and `ordered` groups and writes them to a dictionary file) is left out of the skill: the MCP server doesn't check that file's path against its allowed directories, so it could be written outside them. ([#5085](https://github.com/dathere/qsv/pull/5085))

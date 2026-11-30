@@ -49,7 +49,7 @@ Each skill file provides:
 
 **Installation**:
 1. Install qsv: `brew install qsv` (macOS) or see [qsv installation](https://github.com/dathere/qsv#installation)
-2. Download `qsv-mcp-server-<version>.mcpb` (e.g. `qsv-mcp-server-29.0.2.mcpb`) from releases
+2. Download `qsv-mcp-server-<version>.mcpb` (e.g. `qsv-mcp-server-30.0.0.mcpb`) from releases
 3. Double-click the `.mcpb` file (opens with Claude Desktop)
 4. **That's it!** qsv binary path is auto-detected, no manual configuration needed
 5. Restart Claude Desktop
@@ -467,8 +467,8 @@ MIT
 
 ---
 
-**Updated**: 2026-11-23
-**Version**: 29.0.2
+**Updated**: 2026-11-30
+**Version**: 30.0.0
 **Generator**: `qsv --update-mcp-skills`
 **Skills**: 58 commands
 **Usage Examples**: 263 from documentation

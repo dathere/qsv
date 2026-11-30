@@ -585,6 +585,16 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         args.flag_flexible,
         args.flag_delimiter,
     );
+    // JSON metadata goes to --output too (it used to go to stdout, and the early-opened writer
+    // left the file empty)
+    let json_output = output.clone();
+    let write_json = move |json: String| -> CliResult<()> {
+        let mut out = Config::new(json_output.as_ref()).io_writer()?;
+        std::io::Write::write_all(&mut out, json.as_bytes())?;
+        std::io::Write::write_all(&mut out, b"\n")?;
+        std::io::Write::flush(&mut out)?;
+        Ok(())
+    };
     let new_writer = move || {
         Config::new(output.as_ref())
             .flexible(flexible)
@@ -826,13 +836,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 let Ok(json_result) = simd_json::to_string(&excelmetadata_struct) else {
                     return fail!("Cannot create JSON");
                 };
-                println!("{json_result}");
+                write_json(json_result)?;
             },
             MetadataMode::PrettyJSON => {
                 let Ok(json_result) = simd_json::to_string_pretty(&excelmetadata_struct) else {
                     return fail!("Cannot create pretty JSON");
                 };
-                println!("{json_result}");
+                write_json(json_result)?;
             },
             MetadataMode::ShortJSON => {
                 let mut short_excelmetadata_struct = ShortMetadataStruct {
@@ -855,7 +865,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 let Ok(json_result) = simd_json::to_string(&short_excelmetadata_struct) else {
                     return fail!("Cannot create short JSON");
                 };
-                println!("{json_result}");
+                write_json(json_result)?;
             },
             MetadataMode::None => {},
         }

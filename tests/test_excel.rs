@@ -1884,6 +1884,25 @@ fn excel_error_keeps_an_existing_output_file() {
 }
 
 #[test]
+fn excel_json_metadata_goes_to_output() {
+    // JSON metadata was printed to stdout even with --output, which was left empty
+    let wrk = Workdir::new("excel_json_metadata_goes_to_output");
+    let xlsx_file = wrk.load_test_file("excel-xlsx.xlsx");
+    let out = wrk.path("meta.json").to_string_lossy().to_string();
+
+    for mode in ["j", "J", "S"] {
+        wrk.create_from_string("meta.json", "old\n");
+        let mut cmd = wrk.command("excel");
+        cmd.args(["--metadata", mode, "-o", &out]).arg(&xlsx_file);
+        let stdout: String = wrk.stdout(&mut cmd);
+        assert!(stdout.is_empty(), "{mode}: stdout: {stdout}");
+        let json: serde_json::Value =
+            serde_json::from_str(&wrk.read_to_string("meta.json").unwrap()).unwrap();
+        assert_eq!(json["filename"], "excel-xlsx.xlsx", "{mode}");
+    }
+}
+
+#[test]
 fn excel_table_error_format_both() {
     // in table mode the formula lookup used an empty sheet name, so --error-format formula|both
     // failed with "Worksheet '' not found" (#5142)

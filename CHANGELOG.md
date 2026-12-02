@@ -9,12 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `viz map`, `viz choropleth --map` and `viz smart` can use a deployment's public CARTO Basemaps key from `QSV_VIZ_CARTO_KEY` ([#5149](https://github.com/dathere/qsv/pull/5149)).
-- `validate --mask-values` writes `value` in place of the field values that JSON Schema validation error messages quote, so the error report and the `--sarif` log don't repeat the data itself (e.g. PII). It covers `dynamicEnum` messages too. The invalid records file still holds the full rows.
+- `validate --mask-values` writes `value` in place of the field values that JSON Schema validation error messages quote, so the error report and the `--sarif` log don't repeat the data itself (e.g. PII). It covers `dynamicEnum` messages too. The invalid records file still holds the full rows ([#5153](https://github.com/dathere/qsv/pull/5153)).
 
 ### Changed
 
 - CARTO maps keep the OpenStreetMap and CARTO credits visible after panning, including smart dashboards and the gallery, with or without a key ([#5149](https://github.com/dathere/qsv/pull/5149)).
-- `jsonschema` 0.64: `validate` no longer fails to compile a schema whose `then` or `else` (without an `if`) holds an external `$ref` that can't be fetched, e.g. with `--offline` ([jsonschema#2056](https://github.com/Stranger6667/jsonschema/issues/2056)).
+- `jsonschema` 0.64: `validate` no longer fails to compile a schema whose `then` or `else` (without an `if`) holds an external `$ref` that can't be fetched, e.g. with `--offline` ([jsonschema#2056](https://github.com/Stranger6667/jsonschema/issues/2056), [#5153](https://github.com/dathere/qsv/pull/5153)).
 - **Security:** `self_update` 1.3.4 now uses `curve25519-dalek` 5.1.0, which fixes [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620). `cargo audit` no longer ignores that advisory, and the `qsv-nightly` x86_64 builds no longer force `curve25519-dalek`'s serial backend.
 
 ## [30.0.0] - 2026-11-30 🧬 The "Data Twins & Time Buckets" Release ⏱️

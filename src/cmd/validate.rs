@@ -247,6 +247,11 @@ Validate options:
                                Without this option, a "format" that qsv does not know (e.g. a
                                typo like "emial") is not checked, and a warning names it.
     --fail-fast                Stops on first error.
+    --mask-values              Write "value" in place of the field values quoted in JSON Schema
+                               validation error messages, so the error report and the SARIF log
+                               don't repeat the data itself (e.g. personally identifiable info).
+                               The invalid records file still holds the full rows.
+                               Only for JSON Schema validation mode.
     --valid <suffix>           Valid record output file suffix. [default: valid]
     --invalid <suffix>         Invalid record output file suffix. [default: invalid]
     --split-ragged             Opt-in mode: instead of aborting on the first row with the wrong
@@ -384,7 +389,7 @@ use std::{
     str,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU16, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
 };
 
@@ -425,6 +430,13 @@ use crate::{
 
 static TIMEOUT_SECS: AtomicU16 = AtomicU16::new(30);
 
+/// `--mask-values`. A static because keyword validators are built by plain factory functions;
+/// `dynamicEnum` reads it to leave the cell out of its message, which jsonschema's masking
+/// can't reach (it prints custom keyword messages verbatim).
+static MASK_VALUES: AtomicBool = AtomicBool::new(false);
+/// jsonschema's own default placeholder, so built-in and custom keyword messages read alike
+const MASK_PLACEHOLDER: &str = "value";
+
 #[cfg(not(feature = "lite"))]
 static QSV_CACHE_DIR: OnceLock<String> = OnceLock::new();
 
@@ -454,6 +466,7 @@ struct Args {
     flag_trim:                 bool,
     flag_no_format_validation: bool,
     flag_fail_fast:            bool,
+    flag_mask_values:          bool,
     flag_valid:                Option<String>,
     flag_invalid:              Option<String>,
     flag_split_ragged:         bool,
@@ -1092,9 +1105,13 @@ impl<'i, F: Json> Keyword<'i, F> for DynEnumValidator {
         if self.accepts::<F>(&instance) {
             return Ok(());
         }
+        let shown = if MASK_VALUES.load(Ordering::Relaxed) {
+            MASK_PLACEHOLDER.to_string()
+        } else {
+            instance.to_value().to_string()
+        };
         Err(ValidationError::custom(format!(
-            "{} is not a valid dynamicEnum value",
-            instance.to_value()
+            "{shown} is not a valid dynamicEnum value"
         )))
     }
 
@@ -2019,6 +2036,9 @@ fn detect_custom_schema_features(schema: &Value) -> (bool, bool, bool, bool) {
 pub fn run(argv: &[&str]) -> CliResult<()> {
     let args: Args = util::get_args(USAGE, argv)?;
 
+    // set before the schema compiles, as row validation reads it in dynamicEnum
+    MASK_VALUES.store(args.flag_mask_values, Ordering::Relaxed);
+
     // set before the `schema` branch too: `load_json` reads it when the schema is a URL
     TIMEOUT_SECS.store(
         util::timeout_secs(args.flag_timeout)? as u16,
@@ -2028,6 +2048,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     if args.flag_sarif.is_some() && args.cmd_schema {
         return fail_incorrectusage_clierror!(
             "--sarif reports CSV validation errors; it does not apply to `validate schema`."
+        );
+    }
+    if args.flag_mask_values && args.cmd_schema {
+        return fail_incorrectusage_clierror!(
+            "--mask-values masks CSV values in validation errors; it does not apply to `validate \
+             schema`."
         );
     }
 
@@ -2085,6 +2111,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         if args.flag_sarif.is_some() {
             return fail_incorrectusage_clierror!(
                 "--sarif is only supported in JSON Schema validation mode."
+            );
+        }
+        if args.flag_mask_values {
+            return fail_incorrectusage_clierror!(
+                "--mask-values is only supported in JSON Schema validation mode."
             );
         }
         // For RFC 4180 validation mode, we support Extended Input Support
@@ -2388,6 +2419,7 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
     };
     let flag_trim = args.flag_trim;
     let flag_fail_fast = args.flag_fail_fast;
+    let mask_values = args.flag_mask_values;
     let split_ragged = args.flag_split_ragged;
     let mut itoa_buffer = itoa::Buffer::new();
     let batch_pariter_min_len = batch_size / num_jobs;
@@ -2474,7 +2506,11 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
                     .map(|e| FieldError {
                         field:   instance_field(e.instance_path()),
                         rule:    sarif_rule_for_keyword(e.kind().keyword()),
-                        message: e.to_string(),
+                        message: if mask_values {
+                            e.masked_with(MASK_PLACEHOLDER).to_string()
+                        } else {
+                            e.to_string()
+                        },
                     })
                     .collect(),
             )

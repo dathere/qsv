@@ -112,6 +112,11 @@
         "description": "When validating without a JSON Schema, return the RFC 4180 check as a JSON file instead of a message."
       },
       {
+        "flag": "--mask-values",
+        "type": "flag",
+        "description": "Write \"value\" in place of the field values quoted in JSON Schema validation error messages, so the error report and the SARIF log don't repeat the data itself (e.g. personally identifiable info). The invalid records file still holds the full rows. Only for JSON Schema validation mode."
+      },
+      {
         "flag": "--no-format-validation",
         "type": "flag",
         "description": "Disable JSON Schema format validation. Ignores all JSON Schema \"format\" keywords (e.g. date,email, uri, currency, etc.). This is useful when you want to validate the structure of the CSV file w/o worrying about the data types and domain/range of the fields. Without this option, a \"format\" that qsv does not know (e.g. a typo like \"emial\") is not checked, and a warning names it."

@@ -4614,6 +4614,116 @@ fn validate_offline_refuses_external_refs() {
 }
 
 #[test]
+fn validate_external_ref_in_then_else_without_if() {
+    // jsonschema < 0.64 resolved an external $ref under a `then` or `else` that has no `if`,
+    // so the schema failed to compile when the target can't be fetched (jsonschema#2056).
+    // Without `if` those keywords are ignored, so nothing needs resolving and every row is
+    // valid.
+    let wrk = Workdir::new("validate_external_ref_in_then_else_without_if").flexible(true);
+    wrk.create("data.csv", vec![svec!["n"], svec!["ab"], svec!["abcd"]]);
+    for keyword in ["then", "else"] {
+        let schema = format!("{keyword}.json");
+        // --offline refuses every external $ref, so resolving this one would fail
+        wrk.create_from_string(
+            &schema,
+            &format!(
+                r#"{{
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {{ "n": {{ "{keyword}": {{ "$ref": "http://127.0.0.1:1/name.json" }} }} }}
+                }}"#
+            ),
+        );
+
+        let mut cmd = wrk.command("validate");
+        cmd.arg("data.csv").arg("--offline").arg(&schema);
+        wrk.assert_success(&mut cmd);
+        assert!(
+            !wrk.path("data.csv.validation-errors.tsv").exists(),
+            "{keyword}: unexpected validation errors"
+        );
+
+        let mut cmd = wrk.command("validate");
+        cmd.arg("schema").arg("--offline").arg(&schema);
+        wrk.assert_success(&mut cmd);
+    }
+}
+
+#[test]
+fn validate_mask_values() {
+    let wrk = Workdir::new("validate_mask_values").flexible(true);
+    wrk.create("lookup.csv", vec![svec!["code"], svec!["A1"]]);
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["id", "ssn", "code"],
+            svec!["1", "123-45-6789", "A1"],
+            svec!["secret-id", "987654321", "Z9-secret"],
+        ],
+    );
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+                "id": { "type": "integer" },
+                "ssn": { "type": "string", "pattern": "^[0-9]{3}-[0-9]{2}-[0-9]{4}$" },
+                "code": { "type": "string", "dynamicEnum": "lookup.csv" }
+            }
+        }"#,
+    );
+    let secrets = ["secret-id", "987654321", "Z9-secret"];
+
+    // unmasked, the report quotes the failing values
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv").arg("schema.json");
+    wrk.assert_err(&mut cmd);
+    let report: String = wrk.from_str(&wrk.path("data.csv.validation-errors.tsv"));
+    for secret in secrets {
+        assert!(report.contains(secret), "{secret} missing from {report}");
+    }
+
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv")
+        .arg("schema.json")
+        .arg("--mask-values")
+        .args(["--sarif", "out.sarif"]);
+    wrk.assert_err(&mut cmd);
+    let report: String = wrk.from_str(&wrk.path("data.csv.validation-errors.tsv"));
+    assert_eq!(
+        report,
+        "row_number\tfield\terror\n2\tid\tvalue is not of type \"integer\"\n2\tssn\tvalue does \
+         not match \"^[0-9]{3}-[0-9]{2}-[0-9]{4}$\"\n2\tcode\tvalue is not a valid dynamicEnum \
+         value\n"
+    );
+    let sarif: String = wrk.from_str(&wrk.path("out.sarif"));
+    for secret in secrets {
+        assert!(!sarif.contains(secret), "{secret} leaked into {sarif}");
+    }
+    // the invalid records file still holds the full row
+    let invalid: String = wrk.from_str(&wrk.path("data.csv.invalid"));
+    assert!(
+        invalid.contains("Z9-secret"),
+        "unexpected invalid file: {invalid}"
+    );
+
+    // with nothing to mask, the flag is refused rather than silently ignored
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv").arg("--mask-values");
+    assert!(
+        wrk.stderr_on_error(&mut cmd)
+            .contains("--mask-values is only supported in JSON Schema validation mode")
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json").arg("--mask-values");
+    assert!(
+        wrk.stderr_on_error(&mut cmd)
+            .contains("--mask-values masks CSV values in validation errors; it does not apply")
+    );
+}
+
+#[test]
 fn validate_local_files_named_http_are_not_urls() {
     // a local schema or dynamicEnum lookup whose name starts with "http" used to be
     // fetched as a URL

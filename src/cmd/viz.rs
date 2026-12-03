@@ -58281,6 +58281,12 @@ mod tests {
         assert_eq!(unit_suffix("kW.h").as_deref(), Some(" kWh"));
         // a bracketed customary code renders as the form a reader knows
         assert_eq!(unit_suffix("[mi_i]").as_deref(), Some(" mi"));
+        // mass concentrations: UCUM spells micro `u`, the reader sees `µ`
+        assert_eq!(unit_suffix("mg/L").as_deref(), Some(" mg/L"));
+        assert_eq!(unit_suffix("ug/L").as_deref(), Some(" µg/L"));
+        // the display symbol is not a code, and neither is a case-folded code
+        assert_eq!(unit_suffix("µg/L"), None);
+        assert_eq!(unit_suffix("MG/L"), None);
         // the leading space is part of the contract: it separates the symbol from the number, and
         // lets the KPI composer abut a magnitude glyph ("1.2B kWh") without inserting one itself
         assert!(unit_suffix("km").unwrap().starts_with(' '));

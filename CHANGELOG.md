@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `viz map`, `viz choropleth --map` and `viz smart` can use a deployment's public CARTO Basemaps key from `QSV_VIZ_CARTO_KEY` ([#5149](https://github.com/dathere/qsv/pull/5149)).
 - `validate --mask-values` writes `value` in place of the field values that JSON Schema validation error messages quote, so the error report and the `--sarif` log don't repeat the data itself (e.g. PII). It covers `dynamicEnum` messages too. The invalid records file still holds the full rows ([#5153](https://github.com/dathere/qsv/pull/5153)).
+- The curated UCUM unit table gains the mass concentrations `mg/L` and `ug/L` (shown as `µg/L`), so `describegpt --dictionary` can propose them and `viz smart --dictionary` labels water- and air-quality readings with them instead of dropping the unit.
 
 ### Changed
 

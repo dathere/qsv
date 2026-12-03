@@ -393,6 +393,9 @@ pub(super) const UCUM_UNIT_VOCAB: &[(&str, &str)] = &[
     ("MBy", "MB"),
     ("GBy", "GB"),
     ("TBy", "TB"),
+    // mass concentration (water quality, air quality, lab results). UCUM's micro prefix is `u`.
+    ("mg/L", "mg/L"),
+    ("ug/L", "µg/L"),
     // dimensionless
     ("%", "%"),
     // volume
@@ -3179,7 +3182,7 @@ mod tests {
     /// This is a TABLE-WIDE invariant, checked on every entry, and that is the point. The browser
     /// rendering-contract test (`viz_static_hover_rendering_contract`) can only exercise the units
     /// its fixture happens to use — today just `%` — so it samples one row and cannot speak for
-    /// the other 43. Running that browser job whenever this file changes does NOT close the gap
+    /// the other 45. Running that browser job whenever this file changes does NOT close the gap
     /// either: it re-renders the fixture's `%`, not the symbol somebody just added. Only a check
     /// over the whole table does, and it needs no browser to do it.
     ///

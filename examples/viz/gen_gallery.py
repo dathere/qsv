@@ -1245,9 +1245,11 @@ FIGURES = [
 # Each entry carries the verbatim command that produced its Data Schematic (rendered as a
 # copy-pasteable block), a `win` popup-window name (distinct per entry, so opening one doesn't
 # replace another), and optionally `args` — the `qsv viz` args to REGENERATE the linked page on
-# every run. Only NYC 311 has `args`: its dataset (nyc_311.csv) is committed, so its Data Schematic
-# stays deterministic and plaintext-validated like the iframe figures. Entries without `args` are
-# committed artifacts reused as-is, and supply their own `cmd`.
+# every run. Entries whose datasets are committed carry `args` -- NYC 311 (nyc_311.csv) and the
+# three native-language CKAN pages (royan_meteo_2025.csv, strassenbaeume_altona.csv,
+# fukuoka_jiko_2025.csv) -- so their Data Schematics stay deterministic and plaintext-validated
+# like the iframe figures. Entries without `args` are committed artifacts reused as-is, and supply
+# their own `cmd`.
 SCREENSHOTS = [
     {
         "title": "Pittsburgh 311 Data Schematic",
@@ -2700,8 +2702,9 @@ def main():
             cmd_tokens = shlex.split(shot["cmd"])
         shot_anchor = anchor_id(shot["title"])
         # `anchor_id` derives the id from the title, so the "visual data dictionary" ->
-        # "Data Schematic" retitling moved five fragments. `legacy_anchor` re-emits the old id
-        # so deep links minted before the rename still land on the figure.
+        # "Data Schematic" retitling moved five fragments, and moving the three native-language
+        # pages from iframes to link-outs moved three more. `legacy_anchor` re-emits the old id
+        # so deep links minted before either change still land on the figure.
         #
         # The stub goes INSIDE the <figure>, and carries no `hidden`: `hidden` computes to
         # `display:none`, which browsers refuse to scroll to and which `armFromHash` (NAV_JS)

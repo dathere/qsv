@@ -664,7 +664,7 @@ smart options:
                                symbol ($192B); an unknown code renders verbatim ("XOF 1.2B")
                              unit <UCUM code> - suffix a NON-monetary measure with the unit
                                symbol ("18.4 °C"), in KPI tiles, axis titles and hovers.
-                               Checked CASE-SENSITIVELY against ~44 common units (UCUM
+                               Checked CASE-SENSITIVELY against a few dozen common units (UCUM
                                distinguishes "m" from the "M" mega prefix); an off-table code
                                is dropped. Mutually exclusive with currency
                              aggregation sum|mean - declare how the measure combines across a
@@ -58281,6 +58281,12 @@ mod tests {
         assert_eq!(unit_suffix("kW.h").as_deref(), Some(" kWh"));
         // a bracketed customary code renders as the form a reader knows
         assert_eq!(unit_suffix("[mi_i]").as_deref(), Some(" mi"));
+        // mass concentrations: UCUM spells micro `u`, the reader sees `µ`
+        assert_eq!(unit_suffix("mg/L").as_deref(), Some(" mg/L"));
+        assert_eq!(unit_suffix("ug/L").as_deref(), Some(" µg/L"));
+        // the display symbol is not a code, and neither is a case-folded code
+        assert_eq!(unit_suffix("µg/L"), None);
+        assert_eq!(unit_suffix("MG/L"), None);
         // the leading space is part of the contract: it separates the symbol from the number, and
         // lets the KPI composer abut a magnitude glyph ("1.2B kWh") without inserting one itself
         assert!(unit_suffix("km").unwrap().starts_with(' '));

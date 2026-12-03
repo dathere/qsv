@@ -63,9 +63,6 @@ SMART_IFRAME = {
     "smart Data Schematic (dictionary-declared pipeline funnel)": "smart_onboarding_funnel.html",
     "smart Data Schematic (--smarter, zero-inflated capital pipeline)": "smart_cpdb.html",
     "smart Data Schematic (real per-capita county rate, WPRDC 2-1-1)": "smart_wpa_211_requests.html",
-    "smart Data Schematic (French, port of Royan weather from CKAN)": "smart_royan_meteo.html",
-    "smart Data Schematic (German, Hamburg street trees from CKAN)": "smart_strassenbaeume_altona.html",
-    "smart Data Schematic (Japanese, Fukuoka road accidents from CKAN)": "smart_fukuoka_jiko.html",
 }
 
 # Iframe artifacts that depend on a live LLM (`--dictionary infer` calls describegpt against a
@@ -1219,67 +1216,6 @@ FIGURES = [
             "--theme", "plotly_white",
             "--dataset-pid", "https://data.wprdc.org/dataset/211-requests/resource/"
                              "0ce22487-5707-4e64-8e59-5b189cfc69cb"]),
-    # Three native-language Data Schematics: real open data with the publisher's own headers,
-    # rendered with --language and a hand-written dictionary in the same language. Captions
-    # stay English like every other figure. The dictionaries do two jobs the headers can't:
-    # tag the coordinate columns (viz only matches English lat/lon header names) and mark
-    # intensive measures `aggregation: mean` (the non-additive token list is English).
-    ("smart Data Schematic (French, port of Royan weather from CKAN)",
-     "A Data Schematic rendered <b>in French</b> (<code>--language fr</code>) from the "
-     "publisher's own French column names. <b>6,488 hourly readings</b> (1 January to 6 November "
-     "2025) from the weather and sea-state station of the <b>port of Royan</b>, downloaded from "
-     "<b>data.agglo-royan.fr, a CKAN portal</b> (Syndicat Mixte Portuaire Estuaire Royan Océan La "
-     "Palmyre; Licence Ouverte); <code>gen_royan_meteo_2025.py</code> resolves the download "
-     "through CKAN's <code>resource_show</code> API. One station means no map: this is the "
-     "gallery's French <b>time-series</b> page. Water temperature runs from 7.4 to 23.8&nbsp;°C, "
-     "air from &minus;0.6 to 33.9&nbsp;°C. Every reading is an intensive quantity, so "
-     "<code>royan_meteo_dict.schema.json</code> marks each one <code>aggregation: mean</code> "
-     "(viz's non-additive token list is English and would otherwise sum French temperatures), and "
-     "keeps wind direction a dimension because an angle can't be averaged. Left as published: "
-     "the source's <i>Pas de données disponibles</i> becomes a blank (1,632 hours miss at least "
-     "one reading), the wind-speed headers give their unit only as \u201cm\u201d, and the "
-     "maximum-swell column carries sensor spikes (14.3&nbsp;m beside a significant swell of "
-     "0.4&nbsp;m). The 2025 file ends on 6 November because the station then went quiet until "
-     "February 2026.",
-     True, ["smart", "royan_meteo_2025.csv", "--language", "fr", "--dict-info",
-            "--dictionary", "royan_meteo_dict.schema.json",
-            "--dataset-pid", "https://data.agglo-royan.fr/dataset/datas-port-royan"]),
-    ("smart Data Schematic (German, Hamburg street trees from CKAN)",
-     "A Data Schematic rendered <b>in German</b> (<code>--language de</code>). <b>23,253 street "
-     "trees</b> in Hamburg's <b>Altona</b> district from the city's <i>Straßenbaumkataster</i>, "
-     "downloaded from the <b>Hamburg Transparenzportal, a CKAN portal</b> (Freie und Hansestadt "
-     "Hamburg, BUKEA; Datenlizenz Deutschland &ndash; Namensnennung &ndash; 2.0). Oak "
-     "(<i>Eiche</i>, 29%) and lime (<i>Linde</i>, 24%) make up over half the trees. The trend "
-     "panel plots mean trunk girth over planting year: trees planted before 1950 average "
-     "<b>227&nbsp;cm</b>, those planted since 2000 <b>49&nbsp;cm</b>, and crown diameter and "
-     "girth correlate at <b>r&nbsp;=&nbsp;0.87</b>. The coordinate headers are German "
-     "(<code>breitengrad</code>/<code>laengengrad</code>), so "
-     "<code>strassenbaeume_altona_dict.schema.json</code> tags them as latitude/longitude; "
-     "without it there is no map. A few planting years are plainly mis-keyed (1720, 2104) and "
-     "are left as published. <code>gen_strassenbaeume_altona.py</code> records the CKAN "
-     "package and resource ids.",
-     True, ["smart", "strassenbaeume_altona.csv", "--language", "de", "--dict-info",
-            "--dictionary", "strassenbaeume_altona_dict.schema.json",
-            "--dataset-pid",
-            "https://suche.transparenz.hamburg.de/dataset/strassenbaumkataster-hamburg33"]),
-    ("smart Data Schematic (Japanese, Fukuoka road accidents from CKAN)",
-     "A Data Schematic rendered <b>in Japanese</b> (<code>--language ja</code>) with the "
-     "prefecture's own Japanese column names. <b>16,384 injury road accidents</b> that occurred "
-     "in <b>Fukuoka Prefecture</b> in 2025, from <i>２０２５年交通事故情報</i> on <b>BODIK "
-     "ODCS, a CKAN portal</b> (福岡県, CC BY 4.0); <code>gen_fukuoka_jiko_2025.py</code> resolves "
-     "the download through CKAN's <code>resource_show</code> API. 85 accidents were fatal and "
-     "20,736 people were injured; 87% were vehicle-to-vehicle. The daily series drops in "
-     "<b>December</b> (857 accidents against ~1,400 in other months): the source file is "
-     "organised by <i>recording</i> year, so accidents late in December are recorded into the "
-     "next year's file (this one holds 674 from December 2024), not because December was "
-     "safer. "
-     "<code>fukuoka_jiko_dict.schema.json</code> tags <code>発生場所緯度</code>/"
-     "<code>発生場所経度</code> as latitude/longitude and the hour of day as a category. "
-     "The data viewer is in Japanese, though a few labels in its advanced filter builder "
-     "(such as <i>And</i> and <i>Value</i>) stay in English.",
-     True, ["smart", "fukuoka_jiko_2025.csv", "--language", "ja", "--dict-info",
-            "--dictionary", "fukuoka_jiko_dict.schema.json",
-            "--dataset-pid", "https://data.bodik.jp/dataset/400009_2025"]),
     ("smart Data Schematic (animated geo, world events)",
      "Auto Data Schematic for world_events_dated: global-extent dated points across six continents "
      "(lon span ~300&deg;, lat span ~99&deg;). Because the extent is continental/global, "
@@ -1309,9 +1245,11 @@ FIGURES = [
 # Each entry carries the verbatim command that produced its Data Schematic (rendered as a
 # copy-pasteable block), a `win` popup-window name (distinct per entry, so opening one doesn't
 # replace another), and optionally `args` — the `qsv viz` args to REGENERATE the linked page on
-# every run. Only NYC 311 has `args`: its dataset (nyc_311.csv) is committed, so its Data Schematic
-# stays deterministic and plaintext-validated like the iframe figures. Entries without `args` are
-# committed artifacts reused as-is, and supply their own `cmd`.
+# every run. Entries whose datasets are committed carry `args` -- NYC 311 (nyc_311.csv) and the
+# three native-language CKAN pages (royan_meteo_2025.csv, strassenbaeume_altona.csv,
+# fukuoka_jiko_2025.csv) -- so their Data Schematics stay deterministic and plaintext-validated
+# like the iframe figures. Entries without `args` are committed artifacts reused as-is, and supply
+# their own `cmd`.
 SCREENSHOTS = [
     {
         "title": "Pittsburgh 311 Data Schematic",
@@ -1589,6 +1527,113 @@ SCREENSHOTS = [
                   "-o smart_pa_crashes.html "
                   "--dataset-pid https://data.pa.gov/Transportation/"
                   "Crash-Incident-Details-CY-1997-Current-Annual-Count/dc5b-gebx"),
+    },
+    # The three native-language Data Schematics (#5155): real open data downloaded from CKAN
+    # portals, rendered with --language and a hand-written dictionary in the same language.
+    # Their CSVs are committed, so like NYC 311 they carry `args` and regenerate every run.
+    {
+        "title": "Port of Royan weather Data Schematic (French)",
+        "legacy_anchor": "fig-smart-data-schematic-french-port-of-royan-weather-from-ckan",
+        "win":   "smart_royan_meteo",
+        "desc": (
+            "A Data Schematic rendered <b>in French</b> (<code>--language fr</code>) from the "
+            "publisher's own French column names. <b>6,488 hourly readings</b> (1 January to 6 "
+            "November 2025) from the weather and sea-state station of the <b>port of Royan</b>, "
+            "downloaded from <b>data.agglo-royan.fr, a CKAN portal</b> (Syndicat Mixte Portuaire "
+            "Estuaire Royan Océan La Palmyre; Licence Ouverte); "
+            "<code>gen_royan_meteo_2025.py</code> resolves the download through CKAN's "
+            "<code>resource_show</code> API. One station means no map: this is the gallery's French "
+            "<b>time-series</b> page. Water temperature runs from 7.4 to 23.8&nbsp;°C, air from "
+            "&minus;0.6 to 33.9&nbsp;°C. Every reading is an intensive quantity, so "
+            "<code>royan_meteo_dict.schema.json</code> marks each one <code>aggregation: "
+            "mean</code> (viz's non-additive token list is English and would otherwise sum French "
+            "temperatures), and keeps wind direction a dimension because an angle can't be "
+            "averaged. Left as published: the source's <i>Pas de données disponibles</i> becomes a "
+            "blank (1,632 hours miss at least one reading), the wind-speed headers give their unit "
+            "only as “m”, and the maximum-swell column carries sensor spikes (14.3&nbsp;m beside a "
+            "significant swell of 0.4&nbsp;m). The 2025 file ends on 6 November because the station "
+            "then went quiet until February 2026. The standalone page is a few-MB Data Schematic, "
+            "shown here as a screenshot so the gallery page stays light: <b>click it to open the "
+            "fully interactive Data Schematic in a new window</b>."),
+        "image": "royan-meteo-visual-datadic.webp",
+        "href":  "smart_royan_meteo.html",
+        # regenerated on every run from the committed CSV + dictionary, like NYC 311
+        "args": ["smart",
+                 "royan_meteo_2025.csv",
+                 "--language",
+                 "fr",
+                 "--dict-info",
+                 "--dictionary",
+                 "royan_meteo_dict.schema.json",
+                 "--dataset-pid",
+                 "https://data.agglo-royan.fr/dataset/datas-port-royan"],
+    },
+    {
+        "title": "Hamburg-Altona street trees Data Schematic (German)",
+        "legacy_anchor": "fig-smart-data-schematic-german-hamburg-street-trees-from-ckan",
+        "win":   "smart_strassenbaeume_altona",
+        "desc": (
+            "A Data Schematic rendered <b>in German</b> (<code>--language de</code>). <b>23,253 "
+            "street trees</b> in Hamburg's <b>Altona</b> district from the city's "
+            "<i>Straßenbaumkataster</i>, downloaded from the <b>Hamburg Transparenzportal, a CKAN "
+            "portal</b> (Freie und Hansestadt Hamburg, BUKEA; Datenlizenz Deutschland &ndash; "
+            "Namensnennung &ndash; 2.0). Oak (<i>Eiche</i>, 29%) and lime (<i>Linde</i>, 24%) make "
+            "up over half the trees. The trend panel plots mean trunk girth over planting year: "
+            "trees planted before 1950 average <b>227&nbsp;cm</b>, those planted since 2000 "
+            "<b>49&nbsp;cm</b>, and crown diameter and girth correlate at "
+            "<b>r&nbsp;=&nbsp;0.87</b>. The coordinate headers are German "
+            "(<code>breitengrad</code>/<code>laengengrad</code>), so "
+            "<code>strassenbaeume_altona_dict.schema.json</code> tags them as latitude/longitude; "
+            "without it there is no map. A few planting years are plainly mis-keyed (1720, 2104) "
+            "and are left as published. <code>gen_strassenbaeume_altona.py</code> records the CKAN "
+            "package and resource ids. The standalone page is a few-MB Data Schematic, shown here "
+            "as a screenshot so the gallery page stays light: <b>click it to open the fully "
+            "interactive Data Schematic in a new window</b>."),
+        "image": "hamburg-strassenbaeume-visual-datadic.webp",
+        "href":  "smart_strassenbaeume_altona.html",
+        # regenerated on every run from the committed CSV + dictionary, like NYC 311
+        "args": ["smart",
+                 "strassenbaeume_altona.csv",
+                 "--language",
+                 "de",
+                 "--dict-info",
+                 "--dictionary",
+                 "strassenbaeume_altona_dict.schema.json",
+                 "--dataset-pid",
+                 "https://suche.transparenz.hamburg.de/dataset/strassenbaumkataster-hamburg33"],
+    },
+    {
+        "title": "Fukuoka road accidents Data Schematic (Japanese)",
+        "legacy_anchor": "fig-smart-data-schematic-japanese-fukuoka-road-accidents-from-ckan",
+        "win":   "smart_fukuoka_jiko",
+        "desc": (
+            "A Data Schematic rendered <b>in Japanese</b> (<code>--language ja</code>) with the "
+            "prefecture's own Japanese column names. <b>16,384 injury road accidents</b> that "
+            "occurred in <b>Fukuoka Prefecture</b> in 2025, from <i>２０２５年交通事故情報</i> on <b>BODIK "
+            "ODCS, a CKAN portal</b> (福岡県, CC BY 4.0); <code>gen_fukuoka_jiko_2025.py</code> "
+            "resolves the download through CKAN's <code>resource_show</code> API. 85 accidents were "
+            "fatal and 20,736 people were injured; 87% were vehicle-to-vehicle. The daily series "
+            "drops in <b>December</b> (857 accidents against ~1,400 in other months): the source "
+            "file is organised by <i>recording</i> year, so accidents late in December are recorded "
+            "into the next year's file (this one holds 674 from December 2024), not because "
+            "December was safer. <code>fukuoka_jiko_dict.schema.json</code> tags "
+            "<code>発生場所緯度</code>/<code>発生場所経度</code> as latitude/longitude and the hour of day as a "
+            "category. The data viewer is in Japanese, though a few labels in its advanced filter "
+            "builder (such as <i>And</i> and <i>Value</i>) stay in English. The standalone page is "
+            "a few-MB Data Schematic, shown here as a screenshot so the gallery page stays light: "
+            "<b>click it to open the fully interactive Data Schematic in a new window</b>."),
+        "image": "fukuoka-jiko-visual-datadic.webp",
+        "href":  "smart_fukuoka_jiko.html",
+        # regenerated on every run from the committed CSV + dictionary, like NYC 311
+        "args": ["smart",
+                 "fukuoka_jiko_2025.csv",
+                 "--language",
+                 "ja",
+                 "--dict-info",
+                 "--dictionary",
+                 "fukuoka_jiko_dict.schema.json",
+                 "--dataset-pid",
+                 "https://data.bodik.jp/dataset/400009_2025"],
     },
 ]
 
@@ -2657,8 +2702,9 @@ def main():
             cmd_tokens = shlex.split(shot["cmd"])
         shot_anchor = anchor_id(shot["title"])
         # `anchor_id` derives the id from the title, so the "visual data dictionary" ->
-        # "Data Schematic" retitling moved five fragments. `legacy_anchor` re-emits the old id
-        # so deep links minted before the rename still land on the figure.
+        # "Data Schematic" retitling moved five fragments, and moving the three native-language
+        # pages from iframes to link-outs moved three more. `legacy_anchor` re-emits the old id
+        # so deep links minted before either change still land on the figure.
         #
         # The stub goes INSIDE the <figure>, and carries no `hidden`: `hidden` computes to
         # `display:none`, which browsers refuse to scroll to and which `armFromHash` (NAV_JS)

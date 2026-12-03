@@ -17,7 +17,8 @@ fixed snapshot rather than a moving "latest".
 Transformations, and nothing else:
   * read the WGS84 file of the archive (EPSG:4326), `;`-delimited, UTF-8 with BOM.
   * keep the rows whose `bezirk` is Altona (23,253 of the city's 229,013 trees).
-  * `geom` "MULTIPOINT (lon lat)" -> `breitengrad` / `laengengrad`.
+  * `geom` "MULTIPOINT (lon lat)" -> `breitengrad` / `laengengrad`. A row without a parseable
+    point is dropped and counted in the script's output (none were in the 2026-12-02 snapshot).
   * keep 7 attribute columns; German genus/species names are used rather than Latin ones.
 
 Planting years are as published, including a handful of obvious data-entry errors (1720,
@@ -44,7 +45,7 @@ def main():
     with urllib.request.urlopen(req, timeout=300) as resp:
         archive = zipfile.ZipFile(io.BytesIO(resp.read()))
     text = archive.read(MEMBER).decode("utf-8-sig")
-    n = 0
+    n = dropped = 0
     with open(OUT, "w", encoding="utf-8", newline="") as out:
         w = csv.writer(out, lineterminator="\n")
         w.writerow(HEADER)
@@ -53,12 +54,13 @@ def main():
                 continue
             m = POINT.fullmatch(row["geom"].strip())
             if not m:
+                dropped += 1
                 continue
             w.writerow([row["gattung_deutsch"], row["art_deutsch"], row["pflanzjahr"],
                         row["kronendurchmesser"], row["stammumfang"], row["strasse"],
                         row["stadtteil"], m[2], m[1]])
             n += 1
-    print(f"wrote {n} rows to {OUT}")
+    print(f"wrote {n} rows to {OUT}; dropped {dropped} Altona rows without a parseable point")
 
 
 if __name__ == "__main__":

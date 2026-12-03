@@ -664,7 +664,7 @@ smart options:
                                symbol ($192B); an unknown code renders verbatim ("XOF 1.2B")
                              unit <UCUM code> - suffix a NON-monetary measure with the unit
                                symbol ("18.4 °C"), in KPI tiles, axis titles and hovers.
-                               Checked CASE-SENSITIVELY against ~44 common units (UCUM
+                               Checked CASE-SENSITIVELY against a few dozen common units (UCUM
                                distinguishes "m" from the "M" mega prefix); an off-table code
                                is dropped. Mutually exclusive with currency
                              aggregation sum|mean - declare how the measure combines across a

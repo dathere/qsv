@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Straßenbäume Hamburg-Altona",
+  "description": "Straßenbäume im Bezirk Altona aus dem Straßenbaumkataster Hamburg. Quelle: Freie und Hansestadt Hamburg, BUKEA, Datenlizenz Deutschland – Namensnennung – 2.0.",
+  "type": "object",
+  "x-qsv": {
+    "grain": "eine Zeile = ein Straßenbaum",
+    "grain_unit": "Baum"
+  },
+  "properties": {
+    "gattung": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "title": "Gattung",
+      "description": "Baumgattung, deutscher Name (z. B. Linde, Eiche).",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "art": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "title": "Art",
+      "description": "Baumart, deutscher Name.",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "pflanzjahr": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "title": "Pflanzjahr",
+      "description": "Jahr der Pflanzung, wie veröffentlicht (enthält einzelne offensichtliche Erfassungsfehler).",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "dimension",
+        "concept": "time.date"
+      }
+    },
+    "kronendurchmesser": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "title": "Kronendurchmesser (m)",
+      "description": "Durchmesser der Baumkrone in Metern.",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "m"
+      }
+    },
+    "stammumfang": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "title": "Stammumfang (cm)",
+      "description": "Umfang des Stammes in Zentimetern.",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "cm"
+      }
+    },
+    "strasse": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "title": "Straße",
+      "description": "Straße, an der der Baum steht.",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "stadtteil": {
+      "type": [
+        "string"
+      ],
+      "title": "Stadtteil",
+      "description": "Stadtteil im Bezirk Altona.",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "breitengrad": {
+      "type": [
+        "number"
+      ],
+      "title": "Breitengrad",
+      "description": "Geografische Breite (WGS84).",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.latitude",
+        "content_type": "latitude"
+      }
+    },
+    "laengengrad": {
+      "type": [
+        "number"
+      ],
+      "title": "Längengrad",
+      "description": "Geografische Länge (WGS84).",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.longitude",
+        "content_type": "longitude"
+      }
+    }
+  }
+}

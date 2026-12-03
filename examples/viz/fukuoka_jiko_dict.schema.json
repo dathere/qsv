@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "福岡県 交通事故情報（2025年）",
+  "description": "2025年に福岡県内で発生した人身交通事故。出典：福岡県「２０２５年交通事故情報」（BODIK ODCS）、CC BY 4.0。",
+  "type": "object",
+  "x-qsv": {
+    "grain": "1行 = 1件の人身事故",
+    "grain_unit": "件"
+  },
+  "properties": {
+    "事故内容": {
+      "type": [
+        "string"
+      ],
+      "title": "事故内容",
+      "description": "死亡事故か負傷事故か。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "発生年月日": {
+      "type": [
+        "string"
+      ],
+      "title": "発生年月日",
+      "description": "事故の発生日。",
+      "x-qsv": {
+        "qsv_type": "Date",
+        "role": "timestamp",
+        "concept": "time.date",
+        "content_type": "date:%Y-%m-%d"
+      }
+    },
+    "発生時": {
+      "type": [
+        "integer"
+      ],
+      "title": "発生時",
+      "description": "事故が発生した時刻（0〜23時）。",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "dimension",
+        "concept": "category.type"
+      }
+    },
+    "発生曜日": {
+      "type": [
+        "string"
+      ],
+      "title": "発生曜日",
+      "description": "事故が発生した曜日。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "発生場所市区町村": {
+      "type": [
+        "string"
+      ],
+      "title": "市区町村",
+      "description": "事故が発生した市区町村。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "geo.city"
+      }
+    },
+    "道路形状": {
+      "type": [
+        "string"
+      ],
+      "title": "道路形状",
+      "description": "交差点、単路、カーブなどの道路の形状。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "事故類型": {
+      "type": [
+        "string"
+      ],
+      "title": "事故類型",
+      "description": "人対車両、車両相互、車両単独などの事故の類型。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "当事者種別（当事者A）": {
+      "type": [
+        "string"
+      ],
+      "title": "当事者Aの種別",
+      "description": "第一当事者の車両・歩行者の種別。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "年齢（当事者A）": {
+      "type": [
+        "string"
+      ],
+      "title": "当事者Aの年齢層",
+      "description": "第一当事者の年齢層。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "当事者種別（当事者B）": {
+      "type": [
+        "string"
+      ],
+      "title": "当事者Bの種別",
+      "description": "第二当事者の車両・歩行者の種別。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "年齢（当事者B）": {
+      "type": [
+        "string"
+      ],
+      "title": "当事者Bの年齢層",
+      "description": "第二当事者の年齢層。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "昼夜": {
+      "type": [
+        "string"
+      ],
+      "title": "昼夜",
+      "description": "発生時の明るさ（昼・夜・明け方・夕暮れ）。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "天候": {
+      "type": [
+        "string"
+      ],
+      "title": "天候",
+      "description": "発生時の天候。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "死者数": {
+      "type": [
+        "integer"
+      ],
+      "title": "死者数",
+      "description": "事故による死者の数。",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.count",
+        "aggregation": "sum"
+      }
+    },
+    "負傷者数": {
+      "type": [
+        "integer"
+      ],
+      "title": "負傷者数",
+      "description": "事故による負傷者の数。",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.count",
+        "aggregation": "sum"
+      }
+    },
+    "発生場所緯度": {
+      "type": [
+        "number"
+      ],
+      "title": "緯度",
+      "description": "発生地点の緯度（WGS84）。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.latitude",
+        "content_type": "latitude"
+      }
+    },
+    "発生場所経度": {
+      "type": [
+        "number"
+      ],
+      "title": "経度",
+      "description": "発生地点の経度（WGS84）。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.longitude",
+        "content_type": "longitude"
+      }
+    }
+  }
+}

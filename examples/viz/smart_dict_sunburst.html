@@ -1044,6 +1044,9 @@
      INLINE style on this element ("overflow: hidden; position: relative; border: 0; width:
      100%"), and an inline declaration outranks any selector, however specific. */
   #qsv-data-drawer div.dt-scroll-head { position: sticky !important; top: 0 !important; z-index: 5; background: var(--qsv-page-bg, #ffffff); }
+  /* DataTables copies ColumnControl widgets into the body table's sizing header. Hide the
+     copies from assistive technology while keeping their widths and the column titles. */
+  #qsv-data-drawer .dt-scroll-body thead .dtcc { visibility: hidden; }
   /* the footer row (credits + Theme toggle + logo) is in flow, so this one margin lifts it clear
      of the open drawer — no per-widget offset rules needed */
   body.qsv-data-open { margin-bottom: var(--qsv-data-h-eff); }

@@ -18820,6 +18820,51 @@ fn viz_static_drawer_csv_export_drops_the_columncontrol_search_row() {
     assert_eq!(res["firstBody"][0], "alpha", "{res}");
 }
 
+/// DataTables copies the header to size the scrolling table. Only the displayed controls
+/// should accept focus, and the body table still needs its column titles.
+#[cfg(feature = "viz_static")]
+#[test]
+#[ignore = "requires a browser/webdriver"]
+fn viz_static_drawer_sizing_header_controls_are_hidden() {
+    let wrk = Workdir::new("viz_static_drawer_sizing_header_controls_are_hidden");
+    data_viewer_csv(&wrk);
+    let out_html = wrk.path("dash.html");
+    let mut cmd = wrk.command("viz");
+    cmd.env("QSV_VIZ_NO_COMPRESS", "1")
+        .args(["smart", "dv.csv", "--tour-steps", "0", "-o"])
+        .arg(&out_html);
+    wrk.assert_success(&mut cmd);
+
+    let drv = ChromeDriver::start();
+    drawer_ready(&drv, &out_html);
+    let res = drv.exec(
+        r#"
+        function inspect(part) {
+          const header = document.querySelector('#qsv-data-drawer .dt-scroll-' + part + ' thead');
+          const controls = [...header.querySelectorAll('button, input, select')];
+          return {
+            total: controls.length,
+            focusable: controls.filter(control => {
+              control.focus();
+              return document.activeElement === control;
+            }).length,
+            titles: [...header.rows[0].querySelectorAll('.dt-column-title')].filter(title =>
+              getComputedStyle(title).visibility === 'visible').map(title => title.textContent.trim())
+          };
+        }
+        return {visible: inspect('head'), sizing: inspect('body')};
+        "#,
+    );
+    assert!(res["visible"]["focusable"].as_u64().unwrap() > 0, "{res}");
+    assert_eq!(res["visible"]["total"], res["sizing"]["total"], "{res}");
+    assert_eq!(res["sizing"]["focusable"], 0, "{res}");
+    assert_eq!(
+        res["sizing"]["titles"],
+        serde_json::json!(["name", "amt", "when", "grade"]),
+        "{res}"
+    );
+}
+
 /// Every drawer step of the guided tour must point at something.
 ///
 /// The selectors are read back out of the emitted HTML rather than restated, so this follows

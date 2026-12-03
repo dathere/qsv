@@ -110,7 +110,8 @@
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "mg/L"
       }
     },
     "溶解氧饱和百分率 (百分率)": {
@@ -158,65 +159,70 @@
       "type": [
         "number"
       ],
-      "title": "悬浮固体（毫克/升）",
+      "title": "悬浮固体",
       "description": "悬浮固体浓度，毫克/升。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
       "x-qsv": {
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "mg/L"
       }
     },
     "叶绿素-a (微克/升)": {
       "type": [
         "number"
       ],
-      "title": "叶绿素-a（微克/升）",
+      "title": "叶绿素-a",
       "description": "叶绿素-a 浓度（微克/升），反映浮游植物量。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
       "x-qsv": {
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "ug/L"
       }
     },
     "总氮 (毫克/升)": {
       "type": [
         "number"
       ],
-      "title": "总氮（毫克/升）",
+      "title": "总氮",
       "description": "总氮浓度，毫克/升。",
       "x-qsv": {
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "mg/L"
       }
     },
     "无机氮 (毫克/升)": {
       "type": [
         "number"
       ],
-      "title": "无机氮（毫克/升）",
+      "title": "无机氮",
       "description": "无机氮浓度，毫克/升（氨氮、亚硝酸盐氮与硝酸盐氮之和）。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
       "x-qsv": {
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "mg/L"
       }
     },
     "总磷 (毫克/升)": {
       "type": [
         "number"
       ],
-      "title": "总磷（毫克/升）",
+      "title": "总磷",
       "description": "总磷浓度，毫克/升。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
       "x-qsv": {
         "qsv_type": "Float",
         "role": "measure",
         "concept": "measure.amount",
-        "aggregation": "mean"
+        "aggregation": "mean",
+        "unit": "mg/L"
       }
     },
     "大肠桿菌 (菌落数/100毫升)": {

@@ -46,20 +46,20 @@ Reuse is the default for a reason: re-inferring is the one step here that is not
 [Curating a dictionary](#curating-a-dictionary) for why a committed sidecar is the artifact of
 record.
 
-The gallery closes with nine clickable **screenshot link-outs** — `smart_nyc311.html`,
+The gallery closes with ten clickable **screenshot link-outs** — `smart_nyc311.html`,
 `pitt311data.html`, `smart_boston_311_2025.html`, `smart-brazil-lpg-4-semanas.html`,
 `smart-colombia-calidad-aire.html`, `smart_pa_crashes.html`, `smart_royan_meteo.html`,
-`smart_strassenbaeume_altona.html` and `smart_fukuoka_jiko.html` — full `--dict-info` **visual data
-dictionaries**: three over real municipal 311 data, five **localized** dashboards rendered entirely
+`smart_strassenbaeume_altona.html`, `smart_fukuoka_jiko.html` and `smart_hk_marine_wq.html` — full
+`--dict-info` **visual data dictionaries**: three over real municipal 311 data, six **localized** dashboards rendered entirely
 in Portuguese (`--language pt`), Spanish (`--language es`), French (`--language fr`), German
-(`--language de`) and Japanese (`--language ja`) — the last three over open data downloaded from
-CKAN portals — and one **per-capita rate** map over
+(`--language de`), Japanese (`--language ja`) and Simplified Chinese (`--language zh`) — the last
+four over open data downloaded from CKAN portals — and one **per-capita rate** map over
 3.1M PennDOT crash records where `--denominator census` fetches ACS county population so the Data
 Schematic draws the raw-count map and the rate map side by side (it is also the only **light**
 dashboard, `--theme plotly_white`). They are shown as scaled preview images that open
 the Data Schematic in its own popup window, rather than embedded, so the gallery page stays light
 (those pages run 1.5&ndash;21.9&nbsp;MB each). `gen_gallery.py` still regenerates the NYC, French,
-German and Japanese ones from their committed CSVs; the other five are committed artifacts whose
+German, Japanese and Chinese ones from their committed CSVs; the other five are committed artifacts whose
 source data is not in the repo, so they are reused as-is.
 
 **▶ View it rendered** (GitHub Pages, served with the correct `text/html` type):
@@ -110,6 +110,7 @@ as `text/plain`, so a browser won't render it):
 | `royan_meteo_2025.csv` + `royan_meteo_dict.schema.json` | **6,488 REAL** hourly readings (2025-01-01 … 2025-11-06) from the weather and sea-state station of the port of Royan, with the publisher's **French** column names: significant and maximum swell height, swell period, mean and maximum wind speed, wind direction, air pressure, water and air temperature. Source: data.agglo-royan.fr, a **CKAN** portal (Syndicat Mixte Portuaire Estuaire Royan Océan La Palmyre; Licence Ouverte); `gen_royan_meteo_2025.py` resolves the 2025 resource through CKAN's `resource_show`, keeps the on-the-hour readings and blanks the source's `Pas de données disponibles`. One station, so no map | `smart --language fr --dict-info --dictionary royan_meteo_dict.schema.json` (**French-language time-series Data Schematic**; every reading is averaged, never summed) |
 | `strassenbaeume_altona.csv` + `strassenbaeume_altona_dict.schema.json` | **23,253 REAL** street trees in Hamburg's Altona district from the *Straßenbaumkataster Hamburg*, with **German** column names: `gattung`, `art`, `pflanzjahr`, `kronendurchmesser`, `stammumfang`, `strasse`, `stadtteil`, `breitengrad`/`laengengrad`. Source: the Hamburg Transparenzportal, a **CKAN** portal (Freie und Hansestadt Hamburg, BUKEA; Datenlizenz Deutschland – Namensnennung – 2.0); `gen_strassenbaeume_altona.py` records the CKAN package and resource ids and rebuilds the subset from the portal's versioned archive | `smart --language de --dict-info --dictionary strassenbaeume_altona_dict.schema.json` (**German-language Data Schematic**: tree map, mean trunk girth over planting year, crown-vs-girth correlation r = 0.87) |
 | `fukuoka_jiko_2025.csv` + `fukuoka_jiko_dict.schema.json` | **16,384 REAL** injury road accidents that occurred in Fukuoka Prefecture in 2025, with the prefecture's **Japanese** column names (accident type, date, hour, weekday, municipality, road shape, the two parties' vehicle types and age bands, light, weather, deaths, injuries, coordinates). Source: 福岡県「２０２５年交通事故情報」 on BODIK ODCS, a **CKAN** portal (CC BY 4.0); `gen_fukuoka_jiko_2025.py` resolves the download through CKAN's `resource_show` and converts it from Shift_JIS. The source file is organised by recording year, so late-December accidents fall into the next year's file and December looks thin | `smart --language ja --dict-info --dictionary fukuoka_jiko_dict.schema.json` (**Japanese-language Data Schematic**: accident map, daily series, category flow; a few advanced-filter labels stay English) |
+| `hk_marine_wq_2025.csv` + `hk_marine_wq_dict.schema.json` | **2,922 REAL** seawater samples taken in 2025 at the Environmental Protection Department's 94 marine monitoring stations (78 sampled monthly, 16 every other month), with the publisher's **Simplified Chinese** column names (water control zone, station, date, depth, then 13 measures: temperature, salinity, pH, dissolved-oxygen concentration and saturation, transparency, turbidity, suspended solids, chlorophyll-a, total and inorganic nitrogen, total phosphorus, E. coli) plus station coordinates. Source: 环境保护署「过去海水水质数据 (简体中文版)」 on DATA.GOV.HK, a **CKAN** portal, and the EPD's station layer on the CSDI Portal (attribution: Government of the HKSAR, EPD, DATA.GOV.HK, CSDI Portal); `gen_hk_marine_wq_2025.py` resolves the CSV through CKAN's `resource_show`, joins `纬度`/`经度` from the CSDI WFS, and sets below-detection values (`<x`) to their detection limit, so those columns' means are upper bounds | `smart --language zh --dict-info --dictionary hk_marine_wq_dict.schema.json` (**Simplified Chinese Data Schematic**: station map, salinity-vs-temperature by zone over the year, correlation, parallel coordinates) |
 
 ### Committed data dictionaries
 
@@ -137,11 +138,12 @@ render the dictionary as an in-page **Data Schematic** tab. The committed ones h
 | `royan_meteo_dict.schema.json` | 10 | `royan_meteo_2025.csv` — hand-written in **French**. Marks every reading `aggregation: mean` (viz already averages the °C temperatures from their names, but would otherwise SUM the swell heights, wave period, gusts and air pressure), adds UCUM units `m`, `s` and `Cel` where the header states one, and keeps wind direction a dimension, since an angle can't be averaged |
 | `strassenbaeume_altona_dict.schema.json` | 9 | `strassenbaeume_altona.csv` — hand-written in **German**. Tags `breitengrad`/`laengengrad` as `geo.latitude`/`geo.longitude` (viz's header-name fallback matches only English `lat`/`lon`, so without them there is no map), and averages crown diameter and trunk girth, with UCUM units `m` and `cm` |
 | `fukuoka_jiko_dict.schema.json` | 17 | `fukuoka_jiko_2025.csv` — hand-written in **Japanese**. Tags `発生場所緯度`/`発生場所経度` as latitude/longitude, keeps the hour of day `発生時` a category rather than a measure, and sums the death and injury counts |
+| `hk_marine_wq_dict.schema.json` | 19 | `hk_marine_wq_2025.csv` — hand-written in **Simplified Chinese**. Tags the joined `纬度`/`经度` as latitude/longitude, averages every reading (without it the KPI row totals salinity, dissolved oxygen, transparency and turbidity), adds UCUM units `Cel`, `m` and `%` (concentrations state 毫克/升 or 微克/升 in their descriptions: viz's curated UCUM table has no `mg/L`), and states in each censored column's description that its mean is an upper bound |
 
 ### Curating a dictionary
 
-Every dictionary in that table except the three native-language ones (`royan_meteo`, `strassenbaeume_altona`,
-`fukuoka_jiko`, written by hand) started as a `--dictionary infer` draft. That is the intended
+Every dictionary in that table except the four native-language ones (`royan_meteo`, `strassenbaeume_altona`,
+`fukuoka_jiko`, `hk_marine_wq`, written by hand) started as a `--dictionary infer` draft. That is the intended
 workflow, and it has four steps:
 
 **infer → review → correct → keep.**

@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "香港海水水质（2025年）",
+  "description": "2025年环境保护署在香港水域94个监测站采集的海水水样（78个监测站每月采样，16个每两个月采样一次）。来源：香港特别行政区政府环境保护署「过去海水水质数据（简体中文版）」，经 DATA.GOV.HK（CKAN）发布；监测站位置取自空间数据共享平台（CSDI）。",
+  "type": "object",
+  "x-qsv": {
+    "grain": "一行 = 一个监测站在一个日期、一个深度的水样",
+    "grain_unit": "个水样"
+  },
+  "properties": {
+    "水质管制区": {
+      "type": [
+        "string"
+      ],
+      "title": "水质管制区",
+      "description": "采样站所属的水质管制区。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "监测站": {
+      "type": [
+        "string"
+      ],
+      "title": "监测站",
+      "description": "环境保护署海水水质监测站编号。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "日期": {
+      "type": [
+        "string"
+      ],
+      "title": "日期",
+      "description": "采样日期。78个监测站每月采样一次，其余16个每两个月一次；同一月内不同监测站的采样日期不同。",
+      "x-qsv": {
+        "qsv_type": "Date",
+        "role": "timestamp",
+        "concept": "time.date",
+        "content_type": "date:%Y-%m-%d"
+      }
+    },
+    "深度": {
+      "type": [
+        "string"
+      ],
+      "title": "采样深度",
+      "description": "水样采集的深度：面层、中层或底层。",
+      "x-qsv": {
+        "qsv_type": "String",
+        "role": "dimension",
+        "concept": "category.type",
+        "content_type": "category"
+      }
+    },
+    "温度 (摄氏)": {
+      "type": [
+        "number"
+      ],
+      "title": "水温",
+      "description": "水温，摄氏度。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "Cel"
+      }
+    },
+    "盐度 (psu)": {
+      "type": [
+        "number"
+      ],
+      "title": "盐度",
+      "description": "盐度，实用盐度单位（psu）。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "酸硷值": {
+      "type": [
+        "number"
+      ],
+      "title": "酸碱值",
+      "description": "酸碱值（pH）。表头沿用发布者原文“酸硷值”。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "溶解氧 (毫克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "溶解氧",
+      "description": "溶解氧浓度，毫克/升。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "溶解氧饱和百分率 (百分率)": {
+      "type": [
+        "integer"
+      ],
+      "title": "溶氧饱和度",
+      "description": "溶解氧占饱和浓度的百分比。",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.ratio",
+        "aggregation": "mean",
+        "unit": "%"
+      }
+    },
+    "透明度 (米)": {
+      "type": [
+        "number"
+      ],
+      "title": "透明度",
+      "description": "塞氏盘透明度，米。每次采样只测一次，同一读数重复记在面层、中层和底层三行。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "m"
+      }
+    },
+    "混浊度 (NTU)": {
+      "type": [
+        "number"
+      ],
+      "title": "混浊度（NTU）",
+      "description": "混浊度，散射浊度单位（NTU）。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "悬浮固体 (毫克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "悬浮固体（毫克/升）",
+      "description": "悬浮固体浓度，毫克/升。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "叶绿素-a (微克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "叶绿素-a（微克/升）",
+      "description": "叶绿素-a 浓度（微克/升），反映浮游植物量。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "总氮 (毫克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "总氮（毫克/升）",
+      "description": "总氮浓度，毫克/升。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "无机氮 (毫克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "无机氮（毫克/升）",
+      "description": "无机氮浓度，毫克/升（氨氮、亚硝酸盐氮与硝酸盐氮之和）。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "总磷 (毫克/升)": {
+      "type": [
+        "number"
+      ],
+      "title": "总磷（毫克/升）",
+      "description": "总磷浓度，毫克/升。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "大肠桿菌 (菌落数/100毫升)": {
+      "type": [
+        "integer"
+      ],
+      "title": "大肠杆菌（菌落数/100毫升）",
+      "description": "每100毫升水样中的大肠杆菌菌落数，反映污水污染程度。分布高度偏斜。表头沿用发布者原文“大肠桿菌”。未检出值（“<x”）已按检出限 x 计入，因此本列的平均值为上限值。",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "纬度": {
+      "type": [
+        "number"
+      ],
+      "title": "纬度",
+      "description": "监测站纬度（WGS84），取自空间数据共享平台的监测站位置。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.latitude",
+        "content_type": "latitude"
+      }
+    },
+    "经度": {
+      "type": [
+        "number"
+      ],
+      "title": "经度",
+      "description": "监测站经度（WGS84），取自空间数据共享平台的监测站位置。",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "dimension",
+        "concept": "geo.longitude",
+        "content_type": "longitude"
+      }
+    }
+  }
+}

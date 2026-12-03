@@ -1246,8 +1246,8 @@ FIGURES = [
 # copy-pasteable block), a `win` popup-window name (distinct per entry, so opening one doesn't
 # replace another), and optionally `args` — the `qsv viz` args to REGENERATE the linked page on
 # every run. Entries whose datasets are committed carry `args` -- NYC 311 (nyc_311.csv) and the
-# three native-language CKAN pages (royan_meteo_2025.csv, strassenbaeume_altona.csv,
-# fukuoka_jiko_2025.csv) -- so their Data Schematics stay deterministic and plaintext-validated
+# four native-language CKAN pages (royan_meteo_2025.csv, strassenbaeume_altona.csv,
+# fukuoka_jiko_2025.csv, hk_marine_wq_2025.csv) -- so their Data Schematics stay deterministic and plaintext-validated
 # like the iframe figures. Entries without `args` are committed artifacts reused as-is, and supply
 # their own `cmd`.
 SCREENSHOTS = [
@@ -1528,8 +1528,9 @@ SCREENSHOTS = [
                   "--dataset-pid https://data.pa.gov/Transportation/"
                   "Crash-Incident-Details-CY-1997-Current-Annual-Count/dc5b-gebx"),
     },
-    # The three native-language Data Schematics (#5155): real open data downloaded from CKAN
-    # portals, rendered with --language and a hand-written dictionary in the same language.
+    # The native-language Data Schematics (French, German and Japanese in #5155; Chinese added
+    # after): real open data downloaded from CKAN portals, rendered with --language and a
+    # hand-written dictionary in the same language.
     # Their CSVs are committed, so like NYC 311 they carry `args` and regenerate every run.
     {
         "title": "Port of Royan weather Data Schematic (French)",
@@ -1635,6 +1636,49 @@ SCREENSHOTS = [
                  "fukuoka_jiko_dict.schema.json",
                  "--dataset-pid",
                  "https://data.bodik.jp/dataset/400009_2025"],
+    },
+    {
+        "title": "Hong Kong marine water quality Data Schematic (Chinese)",
+        "win":   "smart_hk_marine_wq",
+        "desc": (
+            "A Data Schematic rendered <b>in Simplified Chinese</b> (<code>--language zh</code>, "
+            "which resolves to <code>zh-CN</code>) from the publisher's own Simplified Chinese "
+            "column names. <b>2,922 seawater samples</b> taken in 2025 at the <b>94 marine "
+            "monitoring stations</b> of Hong Kong's Environmental Protection Department "
+            "(环境保护署; 78 are sampled every month, 16 every other month), from <i>过去海水水质数据 (简体中文版)</i> on <b>DATA.GOV.HK, a CKAN "
+            "portal</b>; EPD issues the Simplified Chinese edition itself, so nothing is "
+            "translated. <code>gen_hk_marine_wq_2025.py</code> resolves the download through "
+            "CKAN's <code>resource_show</code> API and joins each station's coordinates from the "
+            "EPD's spatial dataset on the <b>CSDI Portal</b> (source: Government of the HKSAR, "
+            "EPD, DATA.GOV.HK and the CSDI Portal). The Pearl River shows in the salinity: "
+            "surface water in Deep Bay (后海湾), at the river mouth, averages <b>21.4&nbsp;psu</b> "
+            "against <b>31.5</b> in Mirs Bay (大鹏湾), and the time slider shows the whole territory "
+            "freshening through the wet season (surface mean <b>23.7&nbsp;psu</b> in August at the 78 "
+            "monthly stations). "
+            "<code>hk_marine_wq_dict.schema.json</code> averages every reading (without it the KPI row "
+            "would total salinity, dissolved oxygen, transparency and turbidity) and tags the joined "
+            "<code>纬度</code>/<code>经度</code> as latitude/longitude. <b>Below-detection "
+            "values</b> such as <code>&lt;0.2</code> are set to their detection limit, so the "
+            "means of the five columns that carry them (E. coli, chlorophyll-a, suspended "
+            "solids, total phosphorus, inorganic nitrogen) are <b>upper bounds</b>; for E. coli "
+            "nearly all are <code>&lt;1</code>, i.e. no colonies found. E. coli is heavily skewed "
+            "(median 4, mean 1,356 per 100&nbsp;mL). The headers <code>大肠桿菌</code> and "
+            "<code>酸硷值</code> are left as published. The standalone page is a few-MB Data "
+            "Schematic, shown here as a screenshot so the gallery page stays light: <b>click it "
+            "to open the fully interactive Data Schematic in a new window</b>."),
+        "image": "hk-marine-wq-visual-datadic.webp",
+        "href":  "smart_hk_marine_wq.html",
+        # regenerated on every run from the committed CSV + dictionary, like NYC 311
+        "args": ["smart",
+                 "hk_marine_wq_2025.csv",
+                 "--language",
+                 "zh",
+                 "--dict-info",
+                 "--dictionary",
+                 "hk_marine_wq_dict.schema.json",
+                 "--dataset-pid",
+                 "https://data.gov.hk/sc-data/dataset/"
+                 "hk-epd-marineteam-marine-water-quality-historical-data-sc"],
     },
 ]
 

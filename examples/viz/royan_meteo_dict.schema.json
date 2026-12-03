@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Météo du port de Royan, 2025",
+  "description": "Relevés horaires de la station météo-océanique du port de Royan, 1er janvier – 6 novembre 2025. Source : Syndicat mixte portuaire Estuaire Royan Océan La Palmyre, via data.agglo-royan.fr (CKAN), Licence Ouverte.",
+  "type": "object",
+  "x-qsv": {
+    "grain": "une ligne = un relevé horaire",
+    "grain_unit": "relevé"
+  },
+  "properties": {
+    "Date": {
+      "type": [
+        "string"
+      ],
+      "title": "Date et heure",
+      "description": "Horodatage du relevé (heure locale).",
+      "x-qsv": {
+        "qsv_type": "DateTime",
+        "role": "timestamp",
+        "concept": "time.event_timestamp",
+        "content_type": "datetime:%Y-%m-%d %H:%M:%S"
+      }
+    },
+    "Houle significative (H1/3 en m)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Houle significative (m)",
+      "description": "Hauteur significative de la houle H1/3, en mètres.",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "m"
+      }
+    },
+    "Houle (Hmax en m)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Houle maximale (m)",
+      "description": "Hauteur maximale de la houle, en mètres.",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "m"
+      }
+    },
+    "Période (TH1/3 en s)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Période de la houle (s)",
+      "description": "Période significative de la houle TH1/3, en secondes.",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "s"
+      }
+    },
+    "Vitesse de vent (Vvmoy en m)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Vent moyen",
+      "description": "Vitesse moyenne du vent, telle que publiée (l'unité indiquée dans l'en-tête est « m »).",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "Vitesse de vent (Vvmax en m)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Rafale maximale",
+      "description": "Vitesse maximale du vent, telle que publiée (l'unité indiquée dans l'en-tête est « m »).",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "Direction du vent (Dvmoy en °)": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "title": "Direction du vent (°)",
+      "description": "Direction moyenne d'où vient le vent, en degrés ; un angle, donc pas une grandeur à moyenner.",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "dimension"
+      }
+    },
+    "Pression atmosphérique (hPa)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Pression (hPa)",
+      "description": "Pression atmosphérique, en hectopascals.",
+      "x-qsv": {
+        "qsv_type": "Integer",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean"
+      }
+    },
+    "Température de l'eau (°C)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Température de l'eau (°C)",
+      "description": "Température de l'eau de mer, en degrés Celsius.",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "Cel"
+      }
+    },
+    "Température de l'air (°C)": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "title": "Température de l'air (°C)",
+      "description": "Température de l'air, en degrés Celsius.",
+      "x-qsv": {
+        "qsv_type": "Float",
+        "role": "measure",
+        "concept": "measure.amount",
+        "aggregation": "mean",
+        "unit": "Cel"
+      }
+    }
+  }
+}

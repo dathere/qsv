@@ -663,9 +663,13 @@ polars = { version = "0.55", features = ["avx512"], optional = true }
 # x86/ARM, so an endian gate left rust-ppc64le.yml — a native `cargo test` runner using the same
 # feature list as s390x — just as broken. Add an arch here only when yep-cache-line-size gains it.
 #
-# Nothing is lost on the excluded arches: the sole consumer, tests/test_viz_geocode_auto.rs, is
-# gated on `viz` + `geocode`, and neither the s390x nor the ppc64le job enables either one.
-[target.'cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64"))'.dev-dependencies]
+# Windows on ARM64 is excluded too, although yep-cache-line-size compiles there: its aarch64
+# path reads the CTR_EL0 register with `mrs`, and on GitHub's windows-11-arm runner kiddo's build
+# script then dies with STATUS_ILLEGAL_INSTRUCTION before any test runs (rust-windows-arm64.yml).
+#
+# Nothing is lost on the excluded targets: the sole consumer, tests/test_viz_geocode_auto.rs, is
+# gated on `viz` + `geocode`, and none of the s390x, ppc64le or Windows ARM64 jobs enables either.
+[target.'cfg(all(any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm", target_arch = "aarch64"), not(all(target_os = "windows", target_arch = "aarch64"))))'.dev-dependencies]
 geosuggest-core = "0.9.0"
 
 [features]

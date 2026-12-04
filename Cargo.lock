@@ -1468,9 +1468,9 @@ dependencies = [
 
 [[package]]
 name = "comfy-table"
-version = "7.2.2"
+version = "8.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "958c5d6ecf1f214b4c2bbbbf6ab9523a864bd136dcf71a7e8904799acfe1ad47"
+checksum = "b96a46ad395a5e00676eddaca4a45ed78b29c08be5a878d35e4b071c625637dd"
 dependencies = [
  "crossterm",
  "unicode-segmentation",
@@ -1496,8 +1496,21 @@ dependencies = [
  "itoa",
  "rustversion",
  "ryu",
+ "static_assertions",
+]
+
+[[package]]
+name = "compact_str"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79fcda08c33bb58b97008b2cdada6622500e949e060f5913361763121abd2416"
+dependencies = [
+ "castaway",
+ "cfg-if",
+ "itoa",
  "serde",
  "static_assertions",
+ "zmij",
 ]
 
 [[package]]
@@ -5161,6 +5174,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-derive"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4e98dc3b890f6c23a0f9d3d491a2823d0dea0fa656302a13dd225fa924112a8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "num-integer"
 version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5977,7 +6001,7 @@ dependencies = [
 [[package]]
 name = "polars"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.3",
@@ -6002,7 +6026,7 @@ dependencies = [
 [[package]]
 name = "polars-arrow"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "avro-schema",
  "bitflags 2.13.2",
@@ -6045,7 +6069,7 @@ dependencies = [
 [[package]]
 name = "polars-async"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "atomic-waker",
  "crossbeam-channel",
@@ -6064,7 +6088,7 @@ dependencies = [
 [[package]]
 name = "polars-buffer"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bytemuck",
  "either",
@@ -6076,7 +6100,7 @@ dependencies = [
 [[package]]
 name = "polars-compute"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "atoi_simd",
  "bytemuck",
@@ -6102,7 +6126,7 @@ dependencies = [
 [[package]]
 name = "polars-config"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "polars-error",
  "serde",
@@ -6112,7 +6136,7 @@ dependencies = [
 [[package]]
 name = "polars-core"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "atoi_simd",
  "bitflags 2.13.2",
@@ -6153,7 +6177,7 @@ dependencies = [
 [[package]]
 name = "polars-defs"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6168,7 +6192,7 @@ dependencies = [
 [[package]]
 name = "polars-descriptions"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "serde",
  "strum_macros 0.28.0",
@@ -6177,7 +6201,7 @@ dependencies = [
 [[package]]
 name = "polars-dtype"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "boxcar",
  "hashbrown 0.17.1",
@@ -6191,7 +6215,7 @@ dependencies = [
 [[package]]
 name = "polars-error"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "avro-schema",
  "parking_lot 0.12.5",
@@ -6204,7 +6228,7 @@ dependencies = [
 [[package]]
 name = "polars-expr"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bitflags 2.13.2",
  "chrono-tz",
@@ -6234,7 +6258,7 @@ dependencies = [
 [[package]]
 name = "polars-io"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "async-trait",
  "atoi_simd",
@@ -6286,7 +6310,7 @@ dependencies = [
 [[package]]
 name = "polars-json"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6307,7 +6331,7 @@ dependencies = [
 [[package]]
 name = "polars-lazy"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bitflags 2.13.2",
  "chrono",
@@ -6336,7 +6360,7 @@ dependencies = [
 [[package]]
 name = "polars-mem-engine"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "memmap2",
  "polars-arrow",
@@ -6359,7 +6383,7 @@ dependencies = [
 [[package]]
 name = "polars-observer"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "parking_lot 0.12.5",
  "polars-descriptions",
@@ -6369,7 +6393,7 @@ dependencies = [
 [[package]]
 name = "polars-ooc"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "async-trait",
  "boxcar",
@@ -6390,10 +6414,10 @@ dependencies = [
 [[package]]
 name = "polars-ops"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "argminmax",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytemuck",
  "chrono",
  "either",
@@ -6428,11 +6452,11 @@ dependencies = [
 [[package]]
 name = "polars-parquet"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "async-stream",
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "brotli",
  "bytemuck",
  "ethnum",
@@ -6469,7 +6493,7 @@ dependencies = [
 [[package]]
 name = "polars-plan"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bitflags 2.13.2",
  "blake3",
@@ -6532,7 +6556,7 @@ dependencies = [
 [[package]]
 name = "polars-row"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -6548,7 +6572,7 @@ dependencies = [
 [[package]]
 name = "polars-schema"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "indexmap 2.14.2",
  "polars-error",
@@ -6560,7 +6584,7 @@ dependencies = [
 [[package]]
 name = "polars-sql"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bitflags 2.13.2",
  "chrono",
@@ -6584,7 +6608,7 @@ dependencies = [
 [[package]]
 name = "polars-stream"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -6634,7 +6658,7 @@ dependencies = [
 [[package]]
 name = "polars-time"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -6656,13 +6680,13 @@ dependencies = [
 [[package]]
 name = "polars-utils"
 version = "0.55.1"
-source = "git+https://github.com/pola-rs/polars?rev=4ba28fb5c5d911fdf8a42b40d842158b19456347#4ba28fb5c5d911fdf8a42b40d842158b19456347"
+source = "git+https://github.com/pola-rs/polars?rev=b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c#b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c"
 dependencies = [
  "argminmax",
  "bincode",
  "bytemuck",
  "bytes",
- "compact_str",
+ "compact_str 0.10.0",
  "either",
  "flate2",
  "foldhash 0.2.0",
@@ -6672,7 +6696,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memmap2",
- "num-derive",
+ "num-derive 0.5.1",
  "num-traits",
  "polars-config",
  "polars-error",
@@ -7482,7 +7506,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cbb175c433c8e28a809d1f5773a2ae96e68c0ce40db865cbab1020bf33ae479c"
 dependencies = [
  "bitflags 2.13.2",
- "compact_str",
+ "compact_str 0.9.1",
  "critical-section",
  "hashbrown 0.17.1",
  "itertools 0.14.0",
@@ -9157,7 +9181,7 @@ dependencies = [
  "log",
  "memmem",
  "nix 0.29.0",
- "num-derive",
+ "num-derive 0.4.2",
  "num-traits",
  "ordered-float 4.6.0",
  "pest",

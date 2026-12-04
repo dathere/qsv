@@ -8860,3 +8860,176 @@ fn sqlp_refuses_jsonl_input() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, vec![svec!["n"], svec!["3"]]);
 }
+
+// Polars SQL behavior changed between 4ba28fb and b70a8ad.
+
+#[test]
+fn sqlp_create_table_on_existing_table() {
+    // pola-rs/polars#31312: a script's second `CREATE TABLE x` used to replace x silently.
+    // It now fails, and `CREATE OR REPLACE TABLE` (previously unsupported) replaces it.
+    let wrk = Workdir::new("sqlp_create_table_on_existing_table");
+    wrk.create(
+        "t.csv",
+        vec![svec!["id", "v"], svec!["1", "a"], svec!["2", "b"]],
+    );
+
+    wrk.create_from_string(
+        "twice.sql",
+        "CREATE TABLE x AS SELECT * FROM t;\nCREATE TABLE x AS SELECT id FROM t;\nSELECT * FROM \
+         x;\n",
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg("twice.sql");
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("table 'x' already exists") && stderr.contains("CREATE OR REPLACE TABLE"),
+        "unexpected stderr: {stderr}"
+    );
+
+    wrk.create_from_string(
+        "replace.sql",
+        "CREATE TABLE x AS SELECT * FROM t;\nCREATE OR REPLACE TABLE x AS SELECT id FROM \
+         t;\nSELECT * FROM x;\n",
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg("replace.sql");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["id"], svec!["1"], svec!["2"]]);
+
+    // an input table counts as existing: this used to replace t with its id column
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg("CREATE TABLE t AS SELECT id FROM t");
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("table 't' already exists"),
+        "unexpected stderr: {stderr}"
+    );
+
+    // IF NOT EXISTS still keeps the first table
+    wrk.create_from_string(
+        "ifnot.sql",
+        "CREATE TABLE x AS SELECT * FROM t;\nCREATE TABLE IF NOT EXISTS x AS SELECT id FROM \
+         t;\nSELECT * FROM x;\n",
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg("ifnot.sql");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[0], svec!["id", "v"]);
+}
+
+#[test]
+fn sqlp_negative_intervals_and_time_parts_of_dates() {
+    // pola-rs/polars#31294: negative INTERVAL strings used to fail with "minus signs are not
+    // yet supported", and EXTRACT of a time part from a DATE failed for dtype `date`.
+    let wrk = Workdir::new("sqlp_negative_intervals_and_time_parts_of_dates");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["id", "d", "ts"],
+            svec!["1", "2024-01-31", "2024-01-31 10:15:30"],
+            svec!["2", "2024-02-29", "2024-02-29 23:59:59"],
+        ],
+    );
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("--try-parsedates").arg("t.csv").arg(
+        "SELECT id, d + INTERVAL '-1 day' AS a, d - INTERVAL '-2 months' AS b, ts + INTERVAL '-1 \
+         hour -30 minutes' AS c, EXTRACT(hour FROM d) AS h FROM t ORDER BY id",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["id", "a", "b", "c", "h"],
+            svec![
+                "1",
+                "2024-01-30",
+                "2024-03-31",
+                "2024-01-31T08:45:30.000000",
+                "0"
+            ],
+            svec![
+                "2",
+                "2024-02-28",
+                "2024-04-29",
+                "2024-02-29T22:29:59.000000",
+                "0"
+            ],
+        ]
+    );
+}
+
+#[test]
+fn sqlp_new_scalar_functions_b70a8ad() {
+    // pola-rs/polars#31307 added ERROR, ASCII, UNICODE, FACTORIAL, LAST_DAY, TIMEZONE and
+    // one-argument LOG (base 10). All were "unsupported function" errors before.
+    let wrk = Workdir::new("sqlp_new_scalar_functions_b70a8ad");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["id", "d", "ts"],
+            svec!["1", "2024-02-10", "2024-02-10 10:15:30"],
+        ],
+    );
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("--try-parsedates").arg("t.csv").arg(
+        "SELECT ROUND(LOG(1000), 6) AS l, FACTORIAL(5) AS f, ASCII('a') AS a, UNICODE('Ü') AS u, \
+         LAST_DAY(d) AS ld, TIMEZONE('UTC', ts) AS z FROM t",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["l", "f", "a", "u", "ld", "z"],
+            svec![
+                "3.0",
+                "120",
+                "97",
+                "220",
+                "2024-02-29",
+                "2024-02-10T10:15:30.000000+0000"
+            ],
+        ]
+    );
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT ERROR('custom boom') AS e FROM t");
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("custom boom"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn sqlp_aggregate_order_by_and_materialized_cte() {
+    // pola-rs/polars#31334: ORDER BY inside any aggregate (FIRST failed with "unexpected
+    // clause found"), and [NOT] MATERIALIZED CTEs (a parser error before).
+    let wrk = Workdir::new("sqlp_aggregate_order_by_and_materialized_cte");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["g", "id"],
+            svec!["a", "1"],
+            svec!["a", "2"],
+            svec!["b", "3"],
+            svec!["b", "4"],
+        ],
+    );
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg(
+        "WITH c AS MATERIALIZED (SELECT * FROM t) SELECT g, FIRST(id ORDER BY id DESC) AS f FROM \
+         c GROUP BY g ORDER BY g",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["g", "f"], svec!["a", "2"], svec!["b", "4"]]);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("WITH c AS NOT MATERIALIZED (SELECT * FROM t) SELECT COUNT(*) AS n FROM c");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["n"], svec!["4"]]);
+}

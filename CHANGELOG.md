@@ -6,17 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- `sqlp`: `CREATE TABLE x` on a table that already exists — one created earlier in a script, or an input table (`CREATE TABLE t AS SELECT … FROM t`) — now fails ("table 'x' already exists") instead of silently replacing it. Use `CREATE OR REPLACE TABLE x` (new in this Polars), or `DROP TABLE x` first ([pola-rs/polars#31312](https://github.com/pola-rs/polars/pull/31312), [#TBD](https://github.com/dathere/qsv/pull/TBD)).
+
 ### Added
 
 - `viz map`, `viz choropleth --map` and `viz smart` can use a deployment's public CARTO Basemaps key from `QSV_VIZ_CARTO_KEY` ([#5149](https://github.com/dathere/qsv/pull/5149)).
 - `validate --mask-values` writes `value` in place of the field values that JSON Schema validation error messages quote, so the error report and the `--sarif` log don't repeat the data itself (e.g. PII). It covers `dynamicEnum` messages too. The invalid records file still holds the full rows ([#5153](https://github.com/dathere/qsv/pull/5153)).
 - The curated UCUM unit table gains the mass concentrations `mg/L` and `ug/L` (shown as `µg/L`), so `describegpt --dictionary` can propose them and `viz smart --dictionary` labels water- and air-quality readings with them instead of dropping the unit ([#5160](https://github.com/dathere/qsv/pull/5160)).
+- `sqlp` SQL from Polars b70a8ad: negative INTERVALs (`d + INTERVAL '-1 day'`), `EXTRACT` of a time part from a DATE, `ERROR`, `ASCII`, `UNICODE`, `FACTORIAL`, `LAST_DAY`, `TIMEZONE` and one-argument `LOG` (base 10), `ORDER BY` inside any aggregate (`FIRST(id ORDER BY ts DESC)`), `[NOT] MATERIALIZED` CTEs, and `CREATE OR REPLACE TABLE` ([#TBD](https://github.com/dathere/qsv/pull/TBD)).
 
 ### Changed
 
 - CARTO maps keep the OpenStreetMap and CARTO credits visible after panning, including smart dashboards and the gallery, with or without a key ([#5149](https://github.com/dathere/qsv/pull/5149)).
 - `jsonschema` 0.64: `validate` no longer fails to compile a schema whose `then` or `else` (without an `if`) holds an external `$ref` that can't be fetched, e.g. with `--offline` ([jsonschema#2056](https://github.com/Stranger6667/jsonschema/issues/2056), [#5153](https://github.com/dathere/qsv/pull/5153)).
 - **Security:** `self_update` 1.3.4 now uses `curve25519-dalek` 5.1.0, which fixes [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620). `cargo audit` no longer ignores that advisory, and the `qsv-nightly` x86_64 builds no longer force `curve25519-dalek`'s serial backend.
+- Polars bumped to [b70a8ad](https://github.com/pola-rs/polars/commit/b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c) (69 commits past 4ba28fb); see Breaking Changes for its `CREATE TABLE` change ([#TBD](https://github.com/dathere/qsv/pull/TBD)).
 
 ### Fixed
 

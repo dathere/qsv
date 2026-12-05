@@ -1,0 +1,18 @@
+# cargo-deny configuration. CI runs only `cargo deny check bans`
+# (.github/workflows/cargo-deny.yml); advisories are covered by security-audit.yml.
+
+[graph]
+# Superset of every qsv binary's feature set (qsv, qsvlite, qsvmcp, qsvdp).
+# No `targets` list, so every target's dependencies are checked.
+all-features = true
+
+[bans]
+# Only the explicit deny list below should fail the check.
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # Cargo.lock still lists ring as an optional dependency of rustls-webpki and
+    # quinn-proto (reqwest's http3), but no qsv build compiles it. If this fires,
+    # switch the dependent crate to its aws-lc-rs feature instead of lifting the ban.
+    { crate = "ring", reason = "no post-quantum TLS support", use-instead = "aws-lc-rs" },
+]

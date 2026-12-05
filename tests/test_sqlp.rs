@@ -9033,3 +9033,160 @@ fn sqlp_aggregate_order_by_and_materialized_cte() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, vec![svec!["n"], svec!["4"]]);
 }
+
+// Polars SQL behavior changed between b70a8ad and bb50785.
+
+#[test]
+fn sqlp_lateral_and_correlated_derived_tables() {
+    // pola-rs/polars#31338 (fixes #31183, #31185, #31067) and #31367 (fixes #31059): each of
+    // these queries errored before.
+    let wrk = Workdir::new("sqlp_lateral_and_correlated_derived_tables");
+    wrk.create(
+        "t.csv",
+        vec![svec!["a"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+
+    let cases: [(&str, Vec<Vec<String>>); 5] = [
+        // LATERAL with LIMIT sees the outer row
+        (
+            "SELECT o.a, x.v FROM t AS o, LATERAL (SELECT o.a + 1 AS v LIMIT 1) AS x ORDER BY o.a",
+            vec![
+                svec!["a", "v"],
+                svec!["1", "2"],
+                svec!["2", "3"],
+                svec!["3", "4"],
+            ],
+        ),
+        // generate_series in FROM reads the table before it
+        (
+            "SELECT o.a, g.v FROM t AS o, generate_series(1, o.a) AS g(v) ORDER BY o.a, g.v",
+            vec![
+                svec!["a", "v"],
+                svec!["1", "1"],
+                svec!["2", "1"],
+                svec!["2", "2"],
+                svec!["3", "1"],
+                svec!["3", "2"],
+                svec!["3", "3"],
+            ],
+        ),
+        // unqualified outer name inside a correlated subquery's derived table
+        (
+            "SELECT x, (SELECT b.v FROM (SELECT x * 10 AS v) AS b) AS r FROM (SELECT a AS x FROM \
+             t) AS o ORDER BY x",
+            vec![
+                svec!["x", "r"],
+                svec!["1", "10"],
+                svec!["2", "20"],
+                svec!["3", "30"],
+            ],
+        ),
+        // EXISTS in a derived table of a scalar subquery reads the outer row
+        (
+            "SELECT a, (SELECT COUNT(*) FROM (SELECT * FROM t AS m WHERE EXISTS (SELECT 1 FROM t \
+             AS i WHERE i.a = m.a AND i.a = o.a)) AS s) AS n FROM t AS o ORDER BY a",
+            vec![
+                svec!["a", "n"],
+                svec!["1", "1"],
+                svec!["2", "1"],
+                svec!["3", "1"],
+            ],
+        ),
+        // EXISTS in a LATERAL reads the outer row
+        (
+            "SELECT o.a, x.n FROM t AS o, LATERAL (SELECT COUNT(*) AS n FROM t AS m WHERE EXISTS \
+             (SELECT 1 FROM t AS i WHERE i.a = m.a AND i.a <= o.a)) AS x ORDER BY o.a",
+            vec![
+                svec!["a", "n"],
+                svec!["1", "1"],
+                svec!["2", "2"],
+                svec!["3", "3"],
+            ],
+        ),
+    ];
+
+    for (sql, expected) in cases {
+        let mut cmd = wrk.command("sqlp");
+        cmd.arg("t.csv").arg(sql);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "query: {sql}");
+    }
+}
+
+#[test]
+fn sqlp_bounded_reads_with_embedded_newlines() {
+    // pola-rs/polars#31364 reads bounded slices of a local CSV progressively, starting with a
+    // 256 KiB read. This ~1.5 MB fixture puts the windows well past that first read, with a
+    // quoted multi-line field every 7th row.
+    let wrk = Workdir::new("sqlp_bounded_reads_with_embedded_newlines");
+    let txt = |i: usize| {
+        if i % 7 == 0 {
+            format!("line1\nline2, \"q\" {i}")
+        } else {
+            format!("plain {i}")
+        }
+    };
+    let mut data = String::from("id,txt\n");
+    for i in 0..60_000 {
+        let t = txt(i);
+        if i % 7 == 0 {
+            data.push_str(&format!("{i},\"{}\"\n", t.replace('"', "\"\"")));
+        } else {
+            data.push_str(&format!("{i},{t}\n"));
+        }
+    }
+    wrk.create_from_string("big.csv", &data);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("big.csv")
+        .arg("SELECT * FROM big LIMIT 3 OFFSET 41999");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected: Vec<Vec<String>> = std::iter::once(svec!["id", "txt"])
+        .chain((41_999..42_002).map(|i| vec![i.to_string(), txt(i)]))
+        .collect();
+    assert_eq!(got, expected);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("big.csv").arg(
+        "SELECT COUNT(*) AS n, MIN(id) AS lo, MAX(id) AS hi FROM (SELECT * FROM big LIMIT 50000 \
+         OFFSET 5)",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![svec!["n", "lo", "hi"], svec!["50000", "5", "50004"]]
+    );
+}
+
+#[test]
+fn sqlp_group_by_constant_key() {
+    // pola-rs/polars#31331 fixed group-bys whose key reads no column. A literal key must form
+    // one group over the rows that exist, and none when no rows survive the filter.
+    let wrk = Workdir::new("sqlp_group_by_constant_key");
+    wrk.create(
+        "t.csv",
+        vec![svec!["a"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+
+    let cases: [(&str, Vec<Vec<String>>); 3] = [
+        (
+            "SELECT 1 AS k, COUNT(*) AS n FROM t GROUP BY 1",
+            vec![svec!["k", "n"], svec!["1", "3"]],
+        ),
+        (
+            "SELECT COUNT(*) AS n FROM t GROUP BY 'const'",
+            vec![svec!["n"], svec!["3"]],
+        ),
+        (
+            "SELECT 1 AS k, COUNT(*) AS n FROM t WHERE a > 99 GROUP BY 1",
+            vec![svec!["k", "n"]],
+        ),
+    ];
+
+    for (sql, expected) in cases {
+        let mut cmd = wrk.command("sqlp");
+        cmd.arg("t.csv").arg(sql);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "query: {sql}");
+    }
+}

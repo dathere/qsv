@@ -374,12 +374,18 @@ map options:
                            Set QSV_VIZ_CARTO_KEY to use your deployment's public CARTO
                            Basemaps key for CARTO styles, their aliases and smart tile maps.
                            The key is visible in the HTML. Restrict it to your website
-                           when the page can identify its host. In a sandboxed iframe
-                           without allow-same-origin (e.g. CKAN's Webpage view), Firefox
-                           and Chrome send no Referer and a null Origin. CARTO refuses a
-                           website-restricted key (403) and the map renders blank. There,
-                           leave the key unset to use CARTO's current keyless vector styles,
-                           or use an unrestricted Basemaps key that viewers can reuse.
+                           when the page can identify its host. A sandboxed iframe with
+                           allow-same-origin sends a Referer unless its Referrer-Policy
+                           withholds it (no-referrer, same-origin), so a restricted key
+                           works if its allowlist includes the frame's host. With
+                           ckanext-webpageviewplus and a separate content (uploads) origin,
+                           that is the content origin's host, not CKAN's. In a sandboxed
+                           iframe without allow-same-origin (e.g. a CKAN site without a
+                           content origin), Firefox and Chrome send no Referer and a null
+                           Origin. CARTO refuses a website-restricted key (403) and the map
+                           renders blank. There, leave the key unset to use CARTO's current
+                           keyless vector styles, or use an unrestricted Basemaps key that
+                           viewers can reuse.
                            satellite and satellite-streets use Esri World Imagery under
                            Esri's terms.
                            [default: open-street-map]

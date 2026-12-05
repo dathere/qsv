@@ -9112,3 +9112,81 @@ fn sqlp_lateral_and_correlated_derived_tables() {
         assert_eq!(got, expected, "query: {sql}");
     }
 }
+
+#[test]
+fn sqlp_bounded_reads_with_embedded_newlines() {
+    // pola-rs/polars#31364 reads bounded slices of a local CSV progressively, starting with a
+    // 256 KiB read. This ~1.5 MB fixture puts the windows well past that first read, with a
+    // quoted multi-line field every 7th row.
+    let wrk = Workdir::new("sqlp_bounded_reads_with_embedded_newlines");
+    let txt = |i: usize| {
+        if i % 7 == 0 {
+            format!("line1\nline2, \"q\" {i}")
+        } else {
+            format!("plain {i}")
+        }
+    };
+    let mut data = String::from("id,txt\n");
+    for i in 0..60_000 {
+        let t = txt(i);
+        if i % 7 == 0 {
+            data.push_str(&format!("{i},\"{}\"\n", t.replace('"', "\"\"")));
+        } else {
+            data.push_str(&format!("{i},{t}\n"));
+        }
+    }
+    wrk.create_from_string("big.csv", &data);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("big.csv")
+        .arg("SELECT * FROM big LIMIT 3 OFFSET 41999");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected: Vec<Vec<String>> = std::iter::once(svec!["id", "txt"])
+        .chain((41_999..42_002).map(|i| vec![i.to_string(), txt(i)]))
+        .collect();
+    assert_eq!(got, expected);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("big.csv").arg(
+        "SELECT COUNT(*) AS n, MIN(id) AS lo, MAX(id) AS hi FROM (SELECT * FROM big LIMIT 50000 \
+         OFFSET 5)",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![svec!["n", "lo", "hi"], svec!["50000", "5", "50004"]]
+    );
+}
+
+#[test]
+fn sqlp_group_by_constant_key() {
+    // pola-rs/polars#31331 fixed group-bys whose key reads no column. A literal key must form
+    // one group over the rows that exist, and none when no rows survive the filter.
+    let wrk = Workdir::new("sqlp_group_by_constant_key");
+    wrk.create(
+        "t.csv",
+        vec![svec!["a"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+
+    let cases: [(&str, Vec<Vec<String>>); 3] = [
+        (
+            "SELECT 1 AS k, COUNT(*) AS n FROM t GROUP BY 1",
+            vec![svec!["k", "n"], svec!["1", "3"]],
+        ),
+        (
+            "SELECT COUNT(*) AS n FROM t GROUP BY 'const'",
+            vec![svec!["n"], svec!["3"]],
+        ),
+        (
+            "SELECT 1 AS k, COUNT(*) AS n FROM t WHERE a > 99 GROUP BY 1",
+            vec![svec!["k", "n"]],
+        ),
+    ];
+
+    for (sql, expected) in cases {
+        let mut cmd = wrk.command("sqlp");
+        cmd.arg("t.csv").arg(sql);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "query: {sql}");
+    }
+}

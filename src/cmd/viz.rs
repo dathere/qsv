@@ -375,8 +375,9 @@ map options:
                            Basemaps key for CARTO styles, their aliases and smart tile maps.
                            The key is visible in the HTML. Restrict it to your website
                            when the page can identify its host. A sandboxed iframe with
-                           allow-same-origin sends a Referer, so a restricted key works if
-                           its allowlist includes the frame's host. With
+                           allow-same-origin sends a Referer unless its Referrer-Policy
+                           withholds it (no-referrer, same-origin), so a restricted key
+                           works if its allowlist includes the frame's host. With
                            ckanext-webpageviewplus and a separate content (uploads) origin,
                            that is the content origin's host, not CKAN's. In a sandboxed
                            iframe without allow-same-origin (e.g. a CKAN site without a

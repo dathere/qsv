@@ -548,8 +548,8 @@ serial_test = { version = "4.0", features = ["file_locks"] }
 [patch.crates-io]
 # polars-readstat-rs depends on these directly; redirect them onto the same git polars
 # revision qsv pins, otherwise a second, incompatible polars tree resolves from crates.io. (#5021)
-polars-core  = { git = "https://github.com/pola-rs/polars", rev = "b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c" }
-polars-arrow = { git = "https://github.com/pola-rs/polars", rev = "b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c" }
+polars-core  = { git = "https://github.com/pola-rs/polars", rev = "bb50785ef016b8eddbf5c637c9ee31761558aab8" }
+polars-arrow = { git = "https://github.com/pola-rs/polars", rev = "bb50785ef016b8eddbf5c637c9ee31761558aab8" }
 # polars-readstat-rs 0.27.1 calls DataFrame/Series::slice(offset, len), which polars main
 # replaced with slice(impl Into<Slice>) (pola-rs/polars#30887). Our fork (upstream 0.27.1 plus
 # one commit) passes the pair as a tuple; upstream can't take it while it builds on crates.io
@@ -627,9 +627,9 @@ compact_bytes = { git = "https://github.com/jqnatividad/compact_bytes", branch =
 #      and the commit hash 52ea381)
 # ================================
 # Keep the next line bare: build.rs reads everything after `=` into --version.
-# QSV_POLARS_REV=py-2.2.0:b70a8ad
+# QSV_POLARS_REV=py-2.2.0:bb50785
 # polars = { git = "https://github.com/pola-rs/polars", tag = "py-2.2.0", optional = true }
-polars = { git = "https://github.com/pola-rs/polars", rev = "b70a8ad8fdb5a5878d5e2a52cc519f546bbc235c", optional = true }
+polars = { git = "https://github.com/pola-rs/polars", rev = "bb50785ef016b8eddbf5c637c9ee31761558aab8", optional = true }
 
 # Apache DataSketches (t-digest, HLL, Frequent Items) — upstream C++ does not
 # support big-endian targets, so we exclude the crate on big-endian builds.

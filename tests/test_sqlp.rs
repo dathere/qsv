@@ -9033,3 +9033,82 @@ fn sqlp_aggregate_order_by_and_materialized_cte() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, vec![svec!["n"], svec!["4"]]);
 }
+
+// Polars SQL behavior changed between b70a8ad and bb50785.
+
+#[test]
+fn sqlp_lateral_and_correlated_derived_tables() {
+    // pola-rs/polars#31338 (fixes #31183, #31185, #31067) and #31367 (fixes #31059): each of
+    // these queries errored before.
+    let wrk = Workdir::new("sqlp_lateral_and_correlated_derived_tables");
+    wrk.create(
+        "t.csv",
+        vec![svec!["a"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+
+    let cases: [(&str, Vec<Vec<String>>); 5] = [
+        // LATERAL with LIMIT sees the outer row
+        (
+            "SELECT o.a, x.v FROM t AS o, LATERAL (SELECT o.a + 1 AS v LIMIT 1) AS x ORDER BY o.a",
+            vec![
+                svec!["a", "v"],
+                svec!["1", "2"],
+                svec!["2", "3"],
+                svec!["3", "4"],
+            ],
+        ),
+        // generate_series in FROM reads the table before it
+        (
+            "SELECT o.a, g.v FROM t AS o, generate_series(1, o.a) AS g(v) ORDER BY o.a, g.v",
+            vec![
+                svec!["a", "v"],
+                svec!["1", "1"],
+                svec!["2", "1"],
+                svec!["2", "2"],
+                svec!["3", "1"],
+                svec!["3", "2"],
+                svec!["3", "3"],
+            ],
+        ),
+        // unqualified outer name inside a correlated subquery's derived table
+        (
+            "SELECT x, (SELECT b.v FROM (SELECT x * 10 AS v) AS b) AS r FROM (SELECT a AS x FROM \
+             t) AS o ORDER BY x",
+            vec![
+                svec!["x", "r"],
+                svec!["1", "10"],
+                svec!["2", "20"],
+                svec!["3", "30"],
+            ],
+        ),
+        // EXISTS in a derived table of a scalar subquery reads the outer row
+        (
+            "SELECT a, (SELECT COUNT(*) FROM (SELECT * FROM t AS m WHERE EXISTS (SELECT 1 FROM t \
+             AS i WHERE i.a = m.a AND i.a = o.a)) AS s) AS n FROM t AS o ORDER BY a",
+            vec![
+                svec!["a", "n"],
+                svec!["1", "1"],
+                svec!["2", "1"],
+                svec!["3", "1"],
+            ],
+        ),
+        // EXISTS in a LATERAL reads the outer row
+        (
+            "SELECT o.a, x.n FROM t AS o, LATERAL (SELECT COUNT(*) AS n FROM t AS m WHERE EXISTS \
+             (SELECT 1 FROM t AS i WHERE i.a = m.a AND i.a <= o.a)) AS x ORDER BY o.a",
+            vec![
+                svec!["a", "n"],
+                svec!["1", "1"],
+                svec!["2", "2"],
+                svec!["3", "3"],
+            ],
+        ),
+    ];
+
+    for (sql, expected) in cases {
+        let mut cmd = wrk.command("sqlp");
+        cmd.arg("t.csv").arg(sql);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "query: {sql}");
+    }
+}

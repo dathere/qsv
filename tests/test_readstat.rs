@@ -584,7 +584,7 @@ fn readstat_sas7bcat_output_is_catalog() {
 
 /// Row order must not depend on `--jobs`.
 ///
-/// readstat_order.sav is deliberately 2000 rows and uncompressed: the readers
+/// `readstat_order.sav` is deliberately 2000 rows and uncompressed: the readers
 /// only take their chunk-interleaving path with more than one thread on an
 /// uncompressed file of over 1000 rows, so a smaller fixture would make this
 /// assertion vacuous. Verified load-bearing by flipping `preserve_order` off,

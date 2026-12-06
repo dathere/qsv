@@ -1798,7 +1798,7 @@ mod tests {
     /// so the condition does not clear after a rebuild either. Before the fix every caller
     /// rebuilt - each truncating the index the others were mid-read of - corrupting it and
     /// failing the run with a bare "Invalid argument" from `Indexed::open`. That is what broke
-    /// `stats` on a stale index (test_index::index_outdated_stats) on macOS CI.
+    /// `stats` on a stale index (`test_index::index_outdated_stats`) on macOS CI.
     ///
     /// The assertion is on the rebuild COUNT, not on the crash: the corruption is a race that
     /// a fast machine reliably wins, so a concurrency-only test passes even with the fix

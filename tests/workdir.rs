@@ -647,7 +647,7 @@ pub const PIPED_STDIN_ROWS: usize = 20_000;
 
 /// A CSV `id,grp,txt` larger than qsv's 128 KiB read buffer (`DEFAULT_RDR_BUFFER_CAPACITY`),
 /// for stdin tests: a command that reads piped stdin twice only loses data once the input
-/// outgrows what the first reader buffered. `id` is unique (0..PIPED_STDIN_ROWS), `grp`
+/// outgrows what the first reader buffered. `id` is unique (`0..PIPED_STDIN_ROWS`), `grp`
 /// cycles through `g0`..`g3`.
 pub fn piped_stdin_csv() -> String {
     use std::fmt::Write;

@@ -2206,7 +2206,7 @@ fn fetch_default_encoding_is_in_the_disk_cache_key() {
 }
 
 /// An unknown encoding label is rejected up front rather than silently falling
-/// back to UTF-8 (which is what encoding_rs' Encoding::for_label() would do).
+/// back to UTF-8 (which is what `encoding_rs`' `Encoding::for_label()` would do).
 #[test]
 fn fetch_default_encoding_rejects_unknown_label() {
     let wrk = Workdir::new("fetch");
@@ -2319,7 +2319,7 @@ fn fetchpost_default_encoding_rejects_unknown_label() {
 /// fetchpost's --default-encoding participates in its cross-session (disk) cache
 /// key too. fetchpost has its own `cross_session_cache_key` with a different
 /// (and fiddlier) format! string, so fetch's equivalent test does not cover it -
-/// dropping default_encoding() from fetchpost's key went undetected by the whole
+/// dropping `default_encoding()` from fetchpost's key went undetected by the whole
 /// suite until this test existed.
 #[test]
 #[serial]

@@ -109,7 +109,6 @@ too_many_lines         = "allow"
 struct_excessive_bools = "allow"
 # preference
 unnecessary_wraps  = "allow"
-map_unwrap_or      = "allow"
 # no hot-path call sites; push_str(&format!()) reads better than write!().unwrap()
 format_push_string = "allow"
 # false positive
@@ -124,6 +123,7 @@ implicit_clone       = "allow"
 redundant_pub_crate = "allow"
 # warned
 missing_asserts_for_indexing = "warn"
+map_unwrap_or                = "warn"
 # code identifiers in doc comments should be backticked.
 # prose-y proper nouns are exempted via doc-valid-idents in clippy.toml
 doc_markdown = "warn"

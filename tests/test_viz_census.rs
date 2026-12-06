@@ -425,7 +425,7 @@ async fn serve_empty_query(o: web::Data<Observed>, req: HttpRequest) -> HttpResp
     }))
 }
 
-/// The Census DATA API (issue #4395) — a different service from TIGERweb: tabular ACS estimates,
+/// The Census DATA API (issue #4395) — a different service from `TIGERweb`: tabular ACS estimates,
 /// returned as an array of arrays whose first row names the columns.
 async fn serve_acs(o: web::Data<Observed>, req: HttpRequest) -> HttpResponse {
     o.requests.fetch_add(1, Ordering::SeqCst);

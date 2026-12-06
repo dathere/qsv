@@ -3521,9 +3521,9 @@ fn viz_smart_hover_contract_fixture_reaches_the_bubble_template() {
     assert!(!tpl.contains("%%"), "a literal % was doubled: {tpl}");
 }
 
-/// A chromedriver child process plus its WebDriver session, spoken to over the W3C HTTP protocol.
+/// A chromedriver child process plus its `WebDriver` session, spoken to over the W3C HTTP protocol.
 ///
-/// Deliberately NOT a WebDriver client crate. `fantoccini` is already in the tree transitively
+/// Deliberately NOT a `WebDriver` client crate. `fantoccini` is already in the tree transitively
 /// under `viz_static`, so naming it looked free — but its default features are `native-tls`, which
 /// pulls `openssl` UNCONDITIONALLY (unlike `native-tls` itself, which target-gates it off).
 /// Measured: adding it as a dev-dependency puts `openssl-sys` into the
@@ -3815,14 +3815,11 @@ fn viz_static_hover_rendering_contract() {
     // Join with newline so a `%` ending one line and a `%` starting the next can never read as a
     // doubled `%`. The first draft of this test asserted on `textContent` and failed exactly that
     // way -- on output that was in fact rendering perfectly.
-    let lines: Vec<String> = res["lines"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let lines: Vec<String> = res["lines"].as_array().map_or_default(|a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    });
     let text = lines.join("\n");
     assert!(count >= 1, "no hover label rendered (count={count})");
 
@@ -10289,16 +10286,14 @@ fn viz_cdn_replaces_embedded_bundle() {
             .split(r#"<script src="https://cdn.plot.ly/"#)
             .nth(1)
             .and_then(|rest| rest.split_once("</script>"))
-            .map(|(tag, _)| tag.to_string())
-            .unwrap_or_default();
+            .map_or_default(|(tag, _)| tag.to_string());
         // a non-empty, well-formed digest — `sha384-` alone would satisfy a prefix check while
         // the browser blocks the script. NOT the literal value: pinning it here would force a
         // test edit on every plotly.rs bump, and the value itself is asserted at its source.
         let digest = cdn_tag
             .split_once(r#"integrity="sha384-"#)
             .and_then(|(_, rest)| rest.split_once('"'))
-            .map(|(d, _)| d)
-            .unwrap_or_default();
+            .map_or_default(|(d, _)| d);
         assert_eq!(
             digest.len(),
             64,
@@ -14163,8 +14158,7 @@ monterrey,25.69,-100.32
     // would be the silent drop wearing a note.
     let clause = stderr
         .split_once("could not be loaded (")
-        .map(|(_, rest)| rest.split(')').next().unwrap_or_default().trim())
-        .unwrap_or_default();
+        .map_or_default(|(_, rest)| rest.split(')').next().unwrap_or_default().trim());
     assert!(
         !clause.is_empty(),
         "the engine's own error text was not carried through: {stderr}"
@@ -16962,18 +16956,17 @@ fn viz_smart_funnel_denominator_covers_only_the_declared_stages() {
         };
         rows.push_str(&format!("{planned},{commit},{spent},{other}\n"));
     }
-    let dict = format!(
-        r#"{{
-          "properties": {{
-            "totalplannedcommit": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
-            "commitamt": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
-            "spentamt": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
-            "othermeasure": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}}
-          }},
-          "x-qsv": {{ "relationships": [{{"kind":"pipeline",
-             "members":["totalplannedcommit","commitamt","spentamt"]}}] }}
-        }}"#
-    );
+    let dict = r#"{
+          "properties": {
+            "totalplannedcommit": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
+            "commitamt": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
+            "spentamt": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
+            "othermeasure": {"type":"integer","x-qsv":{"qsv_type":"Integer"}}
+          },
+          "x-qsv": { "relationships": [{"kind":"pipeline",
+             "members":["totalplannedcommit","commitamt","spentamt"]}] }
+        }"#
+    .to_string();
     let html = smart_with_dict(&wrk, &rows, &dict);
     assert!(
         html.contains("complete cases (100% of rows)"),
@@ -17854,7 +17847,7 @@ fn viz_slider_escapes_rendered_labels_but_keeps_frame_identity_raw() {
 /// NAME -- which plotly renders as markup in the legend and hover box -- was left raw at 19
 /// sites. This covers one `panel.name` site (viz smart) and one `y_label` site (viz box); a
 /// single-site test would pass while the other 18 stayed wrong. NOTE it pins two MEMBERS, not
-/// the whole class -- notably the TimeSeries `y_label` (the site carrying LLM-derived grain
+/// the whole class -- notably the `TimeSeries` `y_label` (the site carrying LLM-derived grain
 /// text) takes the count path here, which interpolates a localized unit rather than a header,
 /// so it is not directly exercised. All 19 sites share the identical one-line sink.
 #[test]
@@ -18746,7 +18739,7 @@ fn drawer_ready(drv: &ChromeDriver, path: &std::path::Path) {
     panic!("DataTables never initialised on #qsv-data-table");
 }
 
-/// The CSV export must not carry ColumnControl's search row into the file.
+/// The CSV export must not carry `ColumnControl`'s search row into the file.
 ///
 /// Asserted through `dt.buttons.exportData()` rather than by clicking the button: a real click
 /// downloads a file, and the session sets no download-behaviour prefs. More importantly the
@@ -19328,7 +19321,7 @@ fn viz_smart_data_viewer_has_no_select_extension() {
 
 /// A dictionary carrying the top-level `x-qsv` language block describegpt emits when
 /// whatlang's verdict holds across the full detection sample AND all 3 of its sub-samples.
-/// Mirrors the producer-side shape pinned by tests/test_describegpt.rs.
+/// Mirrors the producer-side shape pinned by `tests/test_describegpt.rs`.
 fn spanish_dictionary() -> &'static str {
     r#"{
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -19934,8 +19927,7 @@ fn year_axis_line_traces(html: &str) -> Vec<(serde_json::Value, String)> {
         for t in fig["data"].as_array().into_iter().flatten() {
             let xs: Vec<&str> = t["x"]
                 .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
-                .unwrap_or_default();
+                .map_or_default(|a| a.iter().filter_map(|v| v.as_str()).collect());
             if t["mode"] == "lines"
                 && !xs.is_empty()
                 && xs
@@ -20372,10 +20364,10 @@ fn viz_smart_trend_multidecade_coarsens_to_year() {
 
 /// Four columns skipped for four DIFFERENT recorded reasons, plus charted columns so the
 /// Data Schematic is never empty:
-///   `cust_ref`     dictionary role=identifier          -> DictionaryExcluded
+///   `cust_ref`     dictionary role=identifier          -> `DictionaryExcluded`
 ///   `borough_code` redundant twin of `borough`         -> TwinOf("borough")
 ///   `notes`        high-cardinality free text, and DELIBERATELY absent from the dictionary
-///   `when`         dictionary role=timestamp           -> RoutedTemporal
+///   `when`         dictionary role=timestamp           -> `RoutedTemporal`
 fn skip_notes_fixture(wrk: &Workdir) {
     let boroughs = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"];
     let mut rows = String::from("cust_ref,borough,borough_code,notes,amount,status,when\n");

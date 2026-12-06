@@ -175,8 +175,7 @@ fn dcat_ap_v3_emits_no_dcat_us_extensions() {
     let dcat_keys: Vec<String> = out
         .pointer("/projection")
         .and_then(|v| v.as_object())
-        .map(|o| o.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|o| o.keys().cloned().collect());
     let us_keys: Vec<&String> = dcat_keys
         .iter()
         .filter(|k| k.starts_with("dcat-us:"))
@@ -1262,8 +1261,7 @@ fn catalog_mode_merges_discovered_into_inner_dataset_not_envelope() {
     let envelope_keys: Vec<String> = out
         .pointer("/projection")
         .and_then(|v| v.as_object())
-        .map(|o| o.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|o| o.keys().cloned().collect());
     let leaked = envelope_keys.iter().find(|k| {
         matches!(
             k.as_str(),
@@ -2192,8 +2190,7 @@ fn dataset_info_force_blocks_discovered_overlay_at_forced_path() {
         Some("https://creativecommons.org/licenses/by/4.0/"),
         "forced-with-value license must land as the inner value (no wrapper leak), got: {}",
         out.pointer("/projection/license")
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_default(ToString::to_string),
     );
     // 2. The {value: null, force: true} wrapper unwraps to literal null; pointer-override writes
     //    that null at the path. Round-trip check.
@@ -2333,7 +2330,7 @@ fn strict_fails_command_on_violation() {
 fn contactpoint_warnings(out: &Value) -> Vec<Value> {
     out.get("projection_warnings")
         .and_then(|v| v.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter(|w| {
                     w.get("field")
@@ -2346,7 +2343,6 @@ fn contactpoint_warnings(out: &Value) -> Vec<Value> {
                 .cloned()
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]
@@ -2680,7 +2676,7 @@ fn quality_measurements(out: &serde_json::Value) -> &Vec<serde_json::Value> {
 fn override_warnings(out: &serde_json::Value) -> Vec<(String, String, String)> {
     out.get("projection_warnings")
         .and_then(|v| v.as_array())
-        .map(|ws| {
+        .map_or_default(|ws| {
             ws.iter()
                 .filter(|w| {
                     w.get("message")
@@ -2693,7 +2689,6 @@ fn override_warnings(out: &serde_json::Value) -> Vec<(String, String, String)> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 const AGENCY_MEASUREMENT: &str = r#"{
@@ -3375,12 +3370,11 @@ fn profile_validate_catalog_runs_catalog_overlay() {
     let required_warnings: Vec<&Value> = out
         .get("projection_warnings")
         .and_then(|v| v.as_array())
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .filter(|w| w.get("severity").and_then(|s| s.as_str()) == Some("required"))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     assert!(
         required_warnings.is_empty(),
         "expected no Required-severity schema warnings, got: {required_warnings:?}",
@@ -3830,12 +3824,11 @@ fn unknown_key_lint_flags_undeclared_properties() {
     let fields: Vec<String> = out
         .get("projection_warnings")
         .and_then(|v| v.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|w| w.get("field").and_then(|v| v.as_str()).map(str::to_string))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     for expected in ["dct:title", "describedByType"] {
         assert!(
             fields.iter().any(|f| f == expected),
@@ -3908,8 +3901,7 @@ fn dcat_us_v3_profile_paths_match_the_vendored_schema() {
         schema
             .get("properties")
             .and_then(|p| p.as_object())
-            .map(|p| p.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|p| p.keys().cloned().collect())
     }
 
     // Mirrors dcat_validate::EXTENSION_KEYS.
@@ -4409,8 +4401,7 @@ fn profile_projection(wrk: &Workdir, extra: &[&str]) -> Value {
 fn warnings_for<'a>(out: &'a Value, field: &str) -> Vec<&'a Value> {
     out["projection_warnings"]
         .as_array()
-        .map(|a| a.iter().filter(|w| w["field"] == field).collect())
-        .unwrap_or_default()
+        .map_or_default(|a| a.iter().filter(|w| w["field"] == field).collect())
 }
 
 #[test]
@@ -4636,8 +4627,7 @@ fn profile_no_headers_croissant_frequency_uses_stats_identities() {
     // Column 0's histogram is present and holds column 0's values.
     let rs: Vec<&Value> = out["projection"]["recordSet"]
         .as_array()
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().collect());
     let freq0 = rs
         .iter()
         .find(|r| {
@@ -4970,8 +4960,7 @@ fn start_census_mock() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize
                 .split_whitespace()
                 .nth(1)
                 .and_then(|path| path.split_once('?'))
-                .map(|(_, q)| q.to_string())
-                .unwrap_or_default();
+                .map_or_default(|(_, q)| q.to_string());
             let param = |name: &str| -> f64 {
                 query
                     .split('&')

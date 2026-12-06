@@ -1509,8 +1509,7 @@ fn get_response(
             ContentType::Manual => form_body_jsonmap
                 .values()
                 .next()
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default()
+                .map_or_default(std::string::ToString::to_string)
                 .as_bytes()
                 .to_owned(),
         };

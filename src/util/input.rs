@@ -195,8 +195,7 @@ pub(super) fn is_supported_file(path: &Path) -> bool {
     let ext = path
         .extension()
         .and_then(std::ffi::OsStr::to_str)
-        .map(str::to_lowercase)
-        .unwrap_or_default();
+        .map_or_default(str::to_lowercase);
     match ext.as_str() {
         "csv" | "ssv" | "tsv" | "tab" => true,
         _ => get_special_format(path) != SpecialFormat::Unknown,

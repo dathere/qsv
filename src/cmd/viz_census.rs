@@ -466,9 +466,7 @@ fn fetch_json(
     }
     serde_json::from_slice(&buf).map_err(|e| {
         if is_waf_rejection(&content_type, &buf) {
-            let support = waf_support_id(&buf)
-                .map(|id| format!(", support ID {id}"))
-                .unwrap_or_default();
+            let support = waf_support_id(&buf).map_or_default(|id| format!(", support ID {id}"));
             return FetchError::WafRejected(util::redact_api_key(&format!(
                 "the Census TIGERweb firewall rejected the request to '{url}' (HTTP {status} with \
                  an HTML \"Request Rejected\" page{support}). It does this when a response would \
@@ -511,7 +509,7 @@ pub fn available_acs_vintages(client: &reqwest::blocking::Client) -> CliResult<V
     let mut vintages: Vec<u16> = catalog
         .get("services")
         .and_then(serde_json::Value::as_array)
-        .map(|services| {
+        .map_or_default(|services| {
             services
                 .iter()
                 .filter_map(|s| s.get("name").and_then(serde_json::Value::as_str))
@@ -520,8 +518,7 @@ pub fn available_acs_vintages(client: &reqwest::blocking::Client) -> CliResult<V
                 .filter_map(|name| name.strip_prefix("tigerWMS_ACS"))
                 .filter_map(|year| year.parse::<u16>().ok())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     vintages.sort_unstable();
     vintages.dedup();
     if vintages.is_empty() {
@@ -559,7 +556,7 @@ fn resolve_layer_ids(
     let found: Vec<(u64, String)> = meta
         .get("layers")
         .and_then(serde_json::Value::as_array)
-        .map(|layers| {
+        .map_or_default(|layers| {
             layers
                 .iter()
                 .filter_map(|l| {
@@ -573,8 +570,7 @@ fn resolve_layer_ids(
                     ))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     if found.is_empty() {
         return Err(crate::CliError::Other(format!(
             "--geojson auto: no {} layer in the Census TIGERweb {vintage} vintage. Supply an \
@@ -2312,8 +2308,7 @@ fn parse_acs_rows(
     };
     let names: Vec<&str> = header
         .as_array()
-        .map(|h| h.iter().filter_map(serde_json::Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|h| h.iter().filter_map(serde_json::Value::as_str).collect());
     let col = |want: &str| names.iter().position(|n| *n == want);
     let (Some(value_at), Some(state_at)) = (col(ACS_POPULATION_TABLE), col("state")) else {
         return Err(crate::CliError::Other(format!(
@@ -2926,7 +2921,7 @@ fn fetch_county_names(
         let rows: Vec<CountyNameRow> = page
             .get("features")
             .and_then(serde_json::Value::as_array)
-            .map(|features| {
+            .map_or_default(|features| {
                 features
                     .iter()
                     .filter_map(|f| {
@@ -2949,8 +2944,7 @@ fn fetch_county_names(
                         })
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let exceeded = page
             .get("exceededTransferLimit")
             .and_then(serde_json::Value::as_bool)

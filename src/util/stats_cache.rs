@@ -1368,8 +1368,7 @@ pub fn ensure_advanced_stats_cache(input: &str) -> CliResult<bool> {
         .ok()
         .and_then(|f| BufReader::new(f).lines().next())
         .and_then(Result::ok)
-        .map(|line| line.split(',').map(str::to_string).collect())
-        .unwrap_or_default();
+        .map_or_default(|line| line.split(',').map(str::to_string).collect());
     let has = |col: &str| header.iter().any(|h| h == col);
     let baseline_ok = ADVANCED_BASELINE_COLUMNS.iter().all(|c| has(c));
     // the JSONL is what consumers load; moarstats writes it after the stats CSV

@@ -450,7 +450,7 @@ fn census_regions(cells: &[Cell], rows: &[HashMap<String, String>]) -> (Vec<Valu
     let mut states: HashMap<String, (String, f64)> = HashMap::new();
     let mut counties: HashMap<String, (String, f64)> = HashMap::new();
     for (cell, row) in cells.iter().zip(rows) {
-        let get = |k: &str| row.get(k).map(String::as_str).unwrap_or_default();
+        let get = |k: &str| row.get(k).map_or_default(String::as_str);
         let (st, stname) = (get("st"), get("stname"));
         if st.is_empty() {
             continue;
@@ -779,10 +779,7 @@ fn county_column_regions(
             } else {
                 "0%".to_string()
             },
-            ambiguity
-                .as_deref()
-                .map(|a| format!(" ({a})"))
-                .unwrap_or_default()
+            ambiguity.as_deref().map_or_default(|a| format!(" ({a})"))
         ));
     }
 

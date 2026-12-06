@@ -3350,8 +3350,7 @@ async fn load_engine_data_resolved(
     // the file stem is used to detect the numeric shortcut (e.g. `index-load 15000`)
     let geocode_index_file_stem = geocode_index_file
         .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
+        .map_or_default(|s| s.to_string_lossy().to_string());
 
     let download_url = format!(
         "https://github.com/dathere/qsv/releases/download/{QSV_VERSION}/{DEFAULT_GEOCODE_INDEX_FILENAME}.cities"
@@ -3609,7 +3608,7 @@ fn prune_old_geocode_indexes(cache_dir: &Path, active: &str) {
         GEOCODE_INDEX_KEEP_RELEASES,
     ) {
         let path = cache_dir.join(name);
-        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or_default();
+        let size = fs::metadata(&path).map_or_default(|m| m.len());
         match fs::remove_file(&path) {
             Ok(()) => {
                 removed += 1;
@@ -3773,8 +3772,7 @@ fn search_index_uncached(
 
         let capital = engine
             .capital(country)
-            .map(|cr| cr.name.as_str())
-            .unwrap_or_default();
+            .map_or_default(|cr| cr.name.as_str());
 
         if formatstr.starts_with("%dyncols:") {
             let countryrecord = engine.country_info(country)?;
@@ -3817,8 +3815,7 @@ fn search_index_uncached(
         let country = engine.city_country(cityrecord)?.code.as_str();
         let capital = engine
             .capital(country)
-            .map(|cr| cr.name.as_str())
-            .unwrap_or_default();
+            .map_or_default(|cr| cr.name.as_str());
         #[allow(clippy::literal_string_with_formatting_args)]
         let formatstr = if formatstr == "%+" {
             if mode == GeocodeSubCmd::IplookupNow {
@@ -3884,8 +3881,7 @@ fn search_index_uncached(
 
             let capital = engine
                 .capital(country)
-                .map(|cr| cr.name.as_ref())
-                .unwrap_or_default();
+                .map_or_default(|cr| cr.name.as_ref());
 
             if formatstr.starts_with("%dyncols:") {
                 let countryrecord = engine.country_info(country)?;
@@ -4382,8 +4378,7 @@ fn opencage_field_value(r: &OpencageResult, key: &str) -> Option<String> {
                 Some(
                     r.components
                         .get(name)
-                        .map(opencage_value_to_string)
-                        .unwrap_or_default(),
+                        .map_or_default(opencage_value_to_string),
                 )
             } else {
                 key.strip_prefix("annotations.")
@@ -4973,8 +4968,7 @@ fn get_cityrecord_name_in_lang(
                 .and_then(|n| n.get(lang_lookup))
                 .or(Some(&a.name))
         })
-        .map(ToString::to_string)
-        .unwrap_or_default();
+        .map_or_default(ToString::to_string);
     let admin2name = engine
         .city_admin2(cityrecord)
         .and_then(|a| {
@@ -4983,8 +4977,7 @@ fn get_cityrecord_name_in_lang(
                 .and_then(|n| n.get(lang_lookup))
                 .or(Some(&a.name))
         })
-        .map(ToString::to_string)
-        .unwrap_or_default();
+        .map_or_default(ToString::to_string);
     let countryname = engine
         .city_country(cityrecord)
         .and_then(|c| {
@@ -4993,8 +4986,7 @@ fn get_cityrecord_name_in_lang(
                 .and_then(|n| n.get(lang_lookup))
                 .or(Some(&c.name))
         })
-        .map(ToString::to_string)
-        .unwrap_or_default();
+        .map_or_default(ToString::to_string);
 
     NamesLang {
         cityname,
@@ -5096,8 +5088,7 @@ pub fn reverse_geocode_points(
             let country = if nameslang.countryname.is_empty() {
                 engine
                     .city_country(cityrecord)
-                    .map(|c| c.code.as_str().to_string())
-                    .unwrap_or_default()
+                    .map_or_default(|c| c.code.as_str().to_string())
             } else {
                 nameslang.countryname.clone()
             };
@@ -5109,8 +5100,7 @@ pub fn reverse_geocode_points(
                 admin2: nameslang.admin2name,
                 country_iso2: engine
                     .city_country(cityrecord)
-                    .map(|c| c.code.as_str().to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(|c| c.code.as_str().to_string()),
                 us_state_fips,
                 us_county_fips,
             })
@@ -5320,8 +5310,7 @@ fn cityrecord_to_region(
     };
     let iso3 = engine
         .country_info(&iso2)
-        .map(|cr| cr.info.iso3.to_string())
-        .unwrap_or_default();
+        .map_or_default(|cr| cr.info.iso3.to_string());
     let admin1_code = engine.city_admin1(cityrecord).map(|a| a.code.to_string());
     let us_state_code = if iso2 == "US" {
         admin1_code

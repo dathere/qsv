@@ -4626,8 +4626,7 @@ fn synthesize_target_is_the_same_at_any_jobs_from_a_model_and_split() {
                 out + "\n"
             } else {
                 out.split_once('\n')
-                    .map(|(_, rest)| rest.to_string() + "\n")
-                    .unwrap_or_default()
+                    .map_or_default(|(_, rest)| rest.to_string() + "\n")
             }
         })
         .collect();

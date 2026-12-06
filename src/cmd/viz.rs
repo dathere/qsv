@@ -1853,8 +1853,7 @@ impl OutFormat {
         let ext = std::path::Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+            .map_or_default(str::to_ascii_lowercase);
         match ext.as_str() {
             "html" | "htm" => Some(Self::Html),
             "png" => Some(Self::Png),
@@ -3704,9 +3703,7 @@ fn build_scatter_encoded(args: &Args) -> CliResult<(Vec<Box<dyn Trace>>, String,
             .color_array(colors)
             .color_scale(ColorScale::Palette(ColorScalePalette::Viridis))
             .show_scale(true)
-            .color_bar(
-                ColorBar::new().title(color_label.as_deref().map(escape_hover).unwrap_or_default()),
-            );
+            .color_bar(ColorBar::new().title(color_label.as_deref().map_or_default(escape_hover)));
     }
 
     let trace = scatter_with_marker(xs, ys, marker, hover);
@@ -4501,8 +4498,7 @@ fn build_map_plot(args: &Args, out_format: OutFormat) -> CliResult<Plot> {
                 .color_scale(ColorScale::Palette(ColorScalePalette::Viridis))
                 .show_scale(true)
                 .color_bar(
-                    ColorBar::new()
-                        .title(color_label.as_deref().map(escape_hover).unwrap_or_default()),
+                    ColorBar::new().title(color_label.as_deref().map_or_default(escape_hover)),
                 );
         }
         plot.add_trace(scatter_map_with_marker(lats, lons, marker, hover));
@@ -4739,8 +4735,7 @@ fn build_geo_plot(args: &Args) -> CliResult<Plot> {
                 .color_scale(ColorScale::Palette(ColorScalePalette::Viridis))
                 .show_scale(true)
                 .color_bar(
-                    ColorBar::new()
-                        .title(color_label.as_deref().map(escape_hover).unwrap_or_default()),
+                    ColorBar::new().title(color_label.as_deref().map_or_default(escape_hover)),
                 );
         }
         plot.add_trace(scatter_geo_with_marker(lats, lons, marker, hover));
@@ -5334,10 +5329,8 @@ impl QualifierSpec {
                 .unwrap_or_default()
                 .to_string(),
             Self::GeocodeHint(country, admin1) => {
-                let cell = |o: Option<usize>| {
-                    o.map(|i| get(i).trim().to_ascii_uppercase())
-                        .unwrap_or_default()
-                };
+                let cell =
+                    |o: Option<usize>| o.map_or_default(|i| get(i).trim().to_ascii_uppercase());
                 format!("{}{QUALIFIER_SEP}{}", cell(country), cell(admin1))
             },
         }
@@ -5943,13 +5936,12 @@ fn framing_extent(geojson: &serde_json::Value, args: &Args) -> (Vec<f64>, Vec<f6
         "features": geojson
             .get("features")
             .and_then(serde_json::Value::as_array)
-            .map(|fs| fs
+            .map_or_default(|fs| fs
                 .iter()
                 .filter(|f| feature_id_by_path_value(f, key)
                     .is_none_or(|id| !excluded.contains(id.as_str())))
                 .cloned()
-                .collect::<Vec<_>>())
-            .unwrap_or_default(),
+                .collect::<Vec<_>>()),
     });
     let (lats, lons) = geojson_lat_lons(&kept);
     // never hand back an empty extent: if every feature somehow read as an outlier, framing to
@@ -6308,12 +6300,8 @@ fn distinct_geocode_queries(
         if name.is_empty() {
             continue;
         }
-        let country_cell = country_idx
-            .map(|i| cell_to_string(record.get(i)))
-            .unwrap_or_default();
-        let admin1_cell = admin1_idx
-            .map(|i| cell_to_string(record.get(i)))
-            .unwrap_or_default();
+        let country_cell = country_idx.map_or_default(|i| cell_to_string(record.get(i)));
+        let admin1_cell = admin1_idx.map_or_default(|i| cell_to_string(record.get(i)));
         if !seen.insert((name.to_string(), country_cell, admin1_cell)) {
             continue;
         }
@@ -6778,9 +6766,7 @@ fn distinct_county_name_queries(
         if name.is_empty() {
             continue;
         }
-        let state_cell = state_idx
-            .map(|i| cell_to_string(record.get(i)))
-            .unwrap_or_default();
+        let state_cell = state_idx.map_or_default(|i| cell_to_string(record.get(i)));
         if !seen.insert((name.to_string(), state_cell.clone())) {
             continue;
         }
@@ -7034,8 +7020,7 @@ fn distinct_name_state_pairs(
         }
         let state_cell = state_idx
             .and_then(|i| record.get(i))
-            .map(String::from_utf8_lossy)
-            .unwrap_or_default()
+            .map_or_default(String::from_utf8_lossy)
             .trim()
             .to_string();
         if !seen.insert((name.to_string(), state_cell.clone())) {
@@ -10834,8 +10819,7 @@ fn choropleth_literal_locations(
     // derives the SAME string the resolver did — `QualifierSpec::None` yields "" and costs nothing.
     let qualifier_spec = region_matcher
         .as_ref()
-        .map(RegionMatcher::qualifier_spec)
-        .unwrap_or_default();
+        .map_or_default(RegionMatcher::qualifier_spec);
     let mut record = csv::ByteRecord::new();
     while rdr.read_byte_record(&mut record)? {
         // trimmed here, not only in the matcher: the built-in iso3/usa-states modes have no
@@ -19522,8 +19506,7 @@ fn open_path(path: &str) -> CliResult<()> {
 // ----- small helpers -----
 
 fn cell_to_string(cell: Option<&[u8]>) -> String {
-    cell.map(|b| String::from_utf8_lossy(b).into_owned())
-        .unwrap_or_default()
+    cell.map_or_default(|b| String::from_utf8_lossy(b).into_owned())
 }
 
 /// Decode and normalize a categorical cell consistently across smart-chart builders.
@@ -19923,8 +19906,7 @@ fn panel_is_log(panel: &Panel, freq: &FreqMap, log_scale: LogScale) -> bool {
         PanelKind::FreqBar { idx } => {
             let counts: Vec<u64> = freq
                 .get(idx)
-                .map(|bars| bars.iter().map(|b| b.count).collect())
-                .unwrap_or_default();
+                .map_or_default(|bars| bars.iter().map(|b| b.count).collect());
             freq_panel_logs(log_scale, &counts)
         },
         PanelKind::MeasureByDim { values, .. } => measure_by_dim_logs(log_scale, values),
@@ -20532,8 +20514,7 @@ fn bivariate_csv_path(input: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::Path::new(""));
     let fstem = input_path
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| input.to_string());
+        .map_or_else(|| input.to_string(), |s| s.to_string_lossy().into_owned());
     parent.join(format!("{fstem}.stats.bivariate.csv"))
 }
 
@@ -20547,8 +20528,7 @@ fn dictionary_sidecar_path(input: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::Path::new(""));
     let fstem = input_path
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| input.to_string());
+        .map_or_else(|| input.to_string(), |s| s.to_string_lossy().into_owned());
     parent.join(format!("{fstem}.schema.json"))
 }
 
@@ -23034,7 +23014,7 @@ fn parse_tour_spec(v: &serde_json::Value) -> Option<TourSpec> {
     let prose_map = |k: &str| -> HashMap<String, String> {
         tour.get(k)
             .and_then(serde_json::Value::as_object)
-            .map(|m| {
+            .map_or_default(|m| {
                 m.iter()
                     .filter_map(|(key, val)| {
                         let text = val.as_str()?.trim();
@@ -23043,7 +23023,6 @@ fn parse_tour_spec(v: &serde_json::Value) -> Option<TourSpec> {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     };
     let panel_order = tour
         .get("panel_order")
@@ -24385,7 +24364,7 @@ fn xq_pipelines(v: &serde_json::Value) -> Vec<PipelineSpec> {
     let str_array = |o: &serde_json::Value, k: &str| -> Vec<String> {
         o.get(k)
             .and_then(serde_json::Value::as_array)
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(serde_json::Value::as_str)
                     .map(str::trim)
@@ -24393,7 +24372,6 @@ fn xq_pipelines(v: &serde_json::Value) -> Vec<PipelineSpec> {
                     .map(ToString::to_string)
                     .collect()
             })
-            .unwrap_or_default()
     };
 
     let mut out = Vec::new();
@@ -26891,8 +26869,8 @@ fn render_dict_page_html(
                 &lbl_range,
                 format!(
                     "{} \u{2013} {}",
-                    min.map(fmt_range).unwrap_or_default(),
-                    max.map(fmt_range).unwrap_or_default()
+                    min.map_or_default(fmt_range),
+                    max.map_or_default(fmt_range)
                 ),
             ));
         }
@@ -27000,18 +26978,14 @@ fn render_dict_page_html(
             html_escape(grain)
         ));
     }
-    let provenance = dict
-        .generated_by
-        .as_deref()
-        .map(|g| {
-            // Localize FIRST, escape once at the sink -- the page-wide "escaped exactly once per
-            // sink" rule. Escaping first would hand the localizer entity references to match on.
-            format!(
-                "<footer class=\"qsv-dict-prov\"><pre>{}</pre></footer>\n",
-                html_escape(&localize_dict_provenance(g))
-            )
-        })
-        .unwrap_or_default();
+    let provenance = dict.generated_by.as_deref().map_or_default(|g| {
+        // Localize FIRST, escape once at the sink -- the page-wide "escaped exactly once per
+        // sink" rule. Escaping first would hand the localizer entity references to match on.
+        format!(
+            "<footer class=\"qsv-dict-prov\"><pre>{}</pre></footer>\n",
+            html_escape(&localize_dict_provenance(g))
+        )
+    });
 
     let toc_nav = if toc.is_empty() {
         String::new()
@@ -27532,9 +27506,8 @@ fn load_dictionary_semantics(args: &Args) -> CliResult<Option<(DictData, String)
                 Ok(text) => {
                     // surface the model the reused dictionary was generated with, when it carries
                     // one (infer-generated files do; hand-written ones may not).
-                    let model_note = parse_dict_model(&text)
-                        .map(|m| format!(", model {m}"))
-                        .unwrap_or_default();
+                    let model_note =
+                        parse_dict_model(&text).map_or_default(|m| format!(", model {m}"));
                     viz_note(&format!(
                         "viz smart --dictionary infer: reusing existing dictionary \
                          '{}'{model_note} (delete it to re-infer).",
@@ -27664,10 +27637,10 @@ fn load_dictionary_semantics(args: &Args) -> CliResult<Option<(DictData, String)
     if let (Some((stderr, elapsed)), Some(path), Some(_)) =
         (infer_meta.as_ref(), persist_to.as_ref(), data.as_ref())
     {
-        let name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
         let mut summary = format!(
             "viz smart: inferred data dictionary '{name}' in {}",
             HumanDuration(*elapsed)
@@ -28154,7 +28127,7 @@ fn select_map_hover_fields(
                 })
                 .max_by(|(_, sa), (_, sb)| {
                     let score = |s: &crate::cmd::stats::StatsData| {
-                        s.cv.map(f64::abs).unwrap_or_else(|| stat_range(s))
+                        s.cv.map_or_else(|| stat_range(s), f64::abs)
                     };
                     score(sa)
                         .partial_cmp(&score(sb))
@@ -29401,8 +29374,7 @@ fn count_unit_from_grain(grain_unit: Option<&str>, grain: Option<&str>) -> Strin
     // the last " one ".
     let entity = g
         .rsplit_once(" one ")
-        .map(|(_, tail)| tail)
-        .unwrap_or("")
+        .map_or("", |(_, tail)| tail)
         .trim()
         .trim_end_matches('.')
         .trim();
@@ -33902,10 +33874,9 @@ fn build_map_panel(
                 let cell = |i: usize| -> String {
                     record
                         .get(i)
-                        .map(|b| String::from_utf8_lossy(b).into_owned())
-                        .unwrap_or_default()
+                        .map_or_default(|b| String::from_utf8_lossy(b).into_owned())
                 };
-                let id_val = id_idx.map(cell).unwrap_or_default();
+                let id_val = id_idx.map_or_default(cell);
                 let extra: Vec<(String, String)> = extra_idxs
                     .iter()
                     .zip(&extra_labels)
@@ -34114,8 +34085,7 @@ fn build_map_panel(
             labels
                 .get(i)
                 .and_then(Option::as_ref)
-                .map(|l| geocode_hover_place(l, sup, args.flag_smarter, dataset_line))
-                .unwrap_or_default()
+                .map_or_default(|l| geocode_hover_place(l, sup, args.flag_smarter, dataset_line))
         };
         let core: Vec<String> = core_lines
             .iter()
@@ -34881,7 +34851,7 @@ fn consolidate_geo(points: &[GeoPoint]) -> String {
     }
     // 0 or 1 distinct country
     let country = countries.first();
-    let suffix = country.map(|c| format!(", {c}")).unwrap_or_default();
+    let suffix = country.map_or_default(|c| format!(", {c}"));
 
     let admin1s = distinct_jurisdictions(labels.iter().map(|l| l.admin1.as_str()));
     if admin1s.is_empty() {
@@ -37363,9 +37333,10 @@ impl<'a> SmartCtx<'a> {
                             // "records".
                             let size_k = least_redundant_third(&matrix, i, j);
                             let size_idx = size_k.map(|k| kept_indices[k]);
-                            let size_label = size_k
-                                .map(|k| labels[k].clone())
-                                .unwrap_or_else(|| t!("viz.chart.records").into_owned());
+                            let size_label = size_k.map_or_else(
+                                || t!("viz.chart.records").into_owned(),
+                                |k| labels[k].clone(),
+                            );
                             let prefer_dmy = self.dmy_pref(date_idx);
                             // STRICT gates: this panel is AUTO-selected, so a sparse cell or an
                             // entity that flickers in and out reads as sampling noise rather than
@@ -39821,7 +39792,7 @@ fn panel_trace_box_outliers(
         // plotly — a column granted a log axis by box_log_skew_fallback can carry
         // zero/negative outliers, which are log-undefined exactly like the BoxRaw/Violin
         // case (issue #4219).
-        let pts = log_safe_values(log_y, stats.map(|o| o.outliers.clone()).unwrap_or_default());
+        let pts = log_safe_values(log_y, stats.map_or_default(|o| o.outliers.clone()));
         // clamp a non-positive lower whisker up to q1 on a log axis (issue #4219), else the
         // log-undefined fence breaks the box and only the outlier points survive
         let whisker_low = log_safe_lower_fence(log_y, stats.map_or(*q1, |o| o.whisker_low), *q1);
@@ -43080,8 +43051,7 @@ fn render_smart_inline(
         let drill = drill_cols
             .get(n)
             .and_then(Option::as_ref)
-            .map(DrillHook::cell_attrs)
-            .unwrap_or_default();
+            .map_or_default(DrillHook::cell_attrs);
         match &panel.dict_info {
             Some((anchor, _)) => cells.push_str(&format!(
                 "    <div class=\"qsv-viz-cell{fw}\" data-qsv-dict=\"{anchor}\"{drill}>\n"
@@ -43669,8 +43639,7 @@ fn accumulate_hierarchy_counts(
             Some(vi) => {
                 let cell = record
                     .get(vi)
-                    .map(crate::cmd::frequency::trim_bs_whitespace)
-                    .unwrap_or_default();
+                    .map_or_default(crate::cmd::frequency::trim_bs_whitespace);
                 if cell.is_empty() {
                     continue;
                 }

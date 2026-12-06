@@ -147,8 +147,7 @@ pub(crate) fn build_emit_schedule(
         }
         let freqs = freq_by_field
             .get(sr.field.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         let content_type = params
             .content_types
             .get(&sr.field)

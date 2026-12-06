@@ -6144,8 +6144,7 @@ fn finalize_structured_output(
                 .get(PromptType::Description.to_string())
                 .and_then(|v| v.get("response"))
                 .and_then(|v| v.as_str())
-                .map(strip_attribution_block)
-                .unwrap_or_default();
+                .map_or_default(strip_attribution_block);
             doc = doc.replace("{DATASET_DESCRIPTION}", &description);
 
             // Substitute the frontmatter tags block from the Tags phase (if it ran).
@@ -6185,8 +6184,7 @@ fn finalize_structured_output(
                 .get(PromptType::Description.to_string())
                 .and_then(|v| v.get("response"))
                 .and_then(|v| v.as_str())
-                .map(strip_attribution_block)
-                .unwrap_or_default();
+                .map_or_default(strip_attribution_block);
             // OKF's spec wants `description` to be a single-sentence summary, so the
             // frontmatter key gets just the first sentence of the prose (the body keeps
             // the full description). yaml_scalar quotes/escapes it for the YAML frontmatter.

@@ -1339,8 +1339,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         let on_set: HashSet<&str> = oc.iter().map(std::string::String::as_str).collect();
         let value_set: HashSet<&str> = value_cols
             .as_ref()
-            .map(|cols| cols.iter().map(std::string::String::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|cols| cols.iter().map(std::string::String::as_str).collect());
 
         all_cols
             .iter()

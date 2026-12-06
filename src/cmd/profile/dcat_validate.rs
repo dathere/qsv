@@ -449,8 +449,7 @@ fn declared_properties(def_name: &str) -> Option<&'static HashSet<String>> {
                 let mut names: HashSet<String> = schema
                     .get("properties")
                     .and_then(Value::as_object)
-                    .map(|p| p.keys().cloned().collect())
-                    .unwrap_or_default();
+                    .map_or_default(|p| p.keys().cloned().collect());
                 names.insert("@id".to_string());
                 names.insert("@type".to_string());
                 idx.insert(e.name.to_string(), names);

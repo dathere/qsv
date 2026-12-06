@@ -676,16 +676,13 @@ impl StatsArgs {
                 .unwrap_or_default()
         };
         let get_hash = || -> FileHash {
-            value
-                .get("hash")
-                .map(|h| FileHash {
-                    blake3: h
-                        .get("BLAKE3")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                })
-                .unwrap_or_default()
+            value.get("hash").map_or_default(|h| FileHash {
+                blake3: h
+                    .get("BLAKE3")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            })
         };
 
         Ok(Self {
@@ -1859,15 +1856,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         flag_delimiter: args
             .flag_delimiter
             .as_ref()
-            .map(|d| (d.as_byte() as char).to_string())
-            .unwrap_or_default(),
+            .map_or_default(|d| (d.as_byte() as char).to_string()),
         flag_flexible: args.flag_flexible,
         flag_quote: (args.flag_quote.as_byte() as char).to_string(),
         flag_escape: args
             .flag_escape
             .as_ref()
-            .map(|d| (d.as_byte() as char).to_string())
-            .unwrap_or_default(),
+            .map_or_default(|d| (d.as_byte() as char).to_string()),
         flag_no_quoting: args.flag_no_quoting,
         // set from the resolved rconfig below
         preamble_rows: 0,

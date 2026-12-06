@@ -3815,14 +3815,11 @@ fn viz_static_hover_rendering_contract() {
     // Join with newline so a `%` ending one line and a `%` starting the next can never read as a
     // doubled `%`. The first draft of this test asserted on `textContent` and failed exactly that
     // way -- on output that was in fact rendering perfectly.
-    let lines: Vec<String> = res["lines"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let lines: Vec<String> = res["lines"].as_array().map_or_default(|a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    });
     let text = lines.join("\n");
     assert!(count >= 1, "no hover label rendered (count={count})");
 
@@ -10289,16 +10286,14 @@ fn viz_cdn_replaces_embedded_bundle() {
             .split(r#"<script src="https://cdn.plot.ly/"#)
             .nth(1)
             .and_then(|rest| rest.split_once("</script>"))
-            .map(|(tag, _)| tag.to_string())
-            .unwrap_or_default();
+            .map_or_default(|(tag, _)| tag.to_string());
         // a non-empty, well-formed digest — `sha384-` alone would satisfy a prefix check while
         // the browser blocks the script. NOT the literal value: pinning it here would force a
         // test edit on every plotly.rs bump, and the value itself is asserted at its source.
         let digest = cdn_tag
             .split_once(r#"integrity="sha384-"#)
             .and_then(|(_, rest)| rest.split_once('"'))
-            .map(|(d, _)| d)
-            .unwrap_or_default();
+            .map_or_default(|(d, _)| d);
         assert_eq!(
             digest.len(),
             64,
@@ -14163,8 +14158,7 @@ monterrey,25.69,-100.32
     // would be the silent drop wearing a note.
     let clause = stderr
         .split_once("could not be loaded (")
-        .map(|(_, rest)| rest.split(')').next().unwrap_or_default().trim())
-        .unwrap_or_default();
+        .map_or_default(|(_, rest)| rest.split(')').next().unwrap_or_default().trim());
     assert!(
         !clause.is_empty(),
         "the engine's own error text was not carried through: {stderr}"
@@ -19934,8 +19928,7 @@ fn year_axis_line_traces(html: &str) -> Vec<(serde_json::Value, String)> {
         for t in fig["data"].as_array().into_iter().flatten() {
             let xs: Vec<&str> = t["x"]
                 .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
-                .unwrap_or_default();
+                .map_or_default(|a| a.iter().filter_map(|v| v.as_str()).collect());
             if t["mode"] == "lines"
                 && !xs.is_empty()
                 && xs

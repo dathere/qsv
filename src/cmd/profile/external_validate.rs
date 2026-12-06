@@ -179,8 +179,7 @@ pub fn validate(profile: &ProfileSpec, block: &Value) -> Vec<ProjectionWarning> 
             let hint = cfg
                 .install_hint
                 .as_deref()
-                .map(|h| format!(" Install: {h}"))
-                .unwrap_or_default();
+                .map_or_default(|h| format!(" Install: {h}"));
             return vec![ProjectionWarning {
                 field:    "external_validate".to_string(),
                 severity: Severity::Info,

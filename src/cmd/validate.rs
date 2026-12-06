@@ -1874,8 +1874,7 @@ fn warn_unknown_formats<F: Json>(
         if !options.is_known_format(draft, name) {
             let known = known.get_or_insert_with(|| known_format_candidates(options, draft));
             let hint = format_suggestion(name, known)
-                .map(|s| format!(" (did you mean \"{s}\"?)"))
-                .unwrap_or_default();
+                .map_or_default(|s| format!(" (did you mean \"{s}\"?)"));
             wwarn!(
                 "Unknown format \"{name}\" is not checked{hint}. Run `qsv validate schema` to \
                  check the JSON Schema, or use --no-format-validation to ignore formats."
@@ -1938,8 +1937,7 @@ fn unknown_format_hint<F: Json>(
         return String::new();
     }
     format_suggestion(name, &known_format_candidates(options, draft))
-        .map(|s| format!(". Did you mean \"{s}\"?"))
-        .unwrap_or_default()
+        .map_or_default(|s| format!(". Did you mean \"{s}\"?"))
 }
 
 /// Optimal string alignment distance: Levenshtein plus adjacent transpositions as one edit, so

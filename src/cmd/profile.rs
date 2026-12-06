@@ -686,8 +686,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             }
             stats
                 .as_object()
-                .map(|o| o.keys().cloned().collect())
-                .unwrap_or_default()
+                .map_or_default(|o| o.keys().cloned().collect())
         } else {
             analysis.headers.clone()
         };

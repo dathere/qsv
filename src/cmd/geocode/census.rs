@@ -336,11 +336,10 @@ fn prepare_request(
                 sources
                     .iter()
                     .find(|(n, _)| n == name)
-                    .map(|(_, source)| match source {
+                    .map_or_default(|(_, source)| match source {
                         ParamSource::Literal(lit) => squish(lit),
                         ParamSource::Column(idx) => squish(record.get(*idx).unwrap_or_default()),
                     })
-                    .unwrap_or_default()
             };
             let parts: Vec<String> = PARAM_NAMES.iter().map(|n| value(n)).collect();
             let has = |name: &str| {
@@ -693,18 +692,14 @@ fn format_census_result(obj: &Value, formatstr: &str) -> String {
     };
     if formatstr.starts_with('%') {
         match formatstr {
-            "%location" => lat_long()
-                .map(|(lat, lng)| format!("({lat}, {lng})"))
-                .unwrap_or_default(),
+            "%location" => lat_long().map_or_default(|(lat, lng)| format!("({lat}, {lng})")),
             "%matched-address" => field("matchedAddress"),
             "%json" => serde_json::to_string(obj).unwrap_or_else(|_| "null".to_string()),
             "%pretty-json" => {
                 serde_json::to_string_pretty(obj).unwrap_or_else(|_| "null".to_string())
             },
             // "%+", "%lat-long" and any unknown %-format
-            _ => lat_long()
-                .map(|(lat, lng)| format!("{lat}, {lng}"))
-                .unwrap_or_default(),
+            _ => lat_long().map_or_default(|(lat, lng)| format!("{lat}, {lng}")),
         }
     } else {
         OPENCAGE_FORMATSTR_REGEX()

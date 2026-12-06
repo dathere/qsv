@@ -278,10 +278,7 @@ fn discover_via_html_jsonld(client: &Client, url: &str) -> Option<Value> {
     // PDF or binary blob that happened to be served with no Content-Type.
     let body_starts_html = {
         let head = body.trim_start();
-        let lower = head
-            .get(..16)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+        let lower = head.get(..16).map_or_default(str::to_ascii_lowercase);
         lower.starts_with("<!doctype html") || lower.starts_with("<html")
     };
     if !content_type_is_html && !body_starts_html {

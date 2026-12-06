@@ -110,8 +110,7 @@ pub fn extract_required_options_from_usage(usage_text: &str) -> HashSet<String> 
         .map(|l| required_tokens_in_usage_line(l, &pairs));
 
     iter.next()
-        .map(|first| iter.fold(first, |acc, s| acc.intersection(&s).cloned().collect()))
-        .unwrap_or_default()
+        .map_or_default(|first| iter.fold(first, |acc, s| acc.intersection(&s).cloned().collect()))
 }
 
 /// Collect the non-`--help` Usage variants from a docopt USAGE string.

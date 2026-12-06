@@ -384,8 +384,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         None => {
             let ext = out_path
                 .extension()
-                .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
             if ext == "zsav" {
                 return fail_incorrectusage_clierror!(
                     "Compressed SPSS .zsav files can't be written. Write a .sav, with --compress \
@@ -1673,9 +1672,10 @@ fn write(
                 .clone()
                 .or_else(|| dict.table_name.clone())
                 .unwrap_or_else(|| {
-                    path.file_stem()
-                        .map(|s| s.to_string_lossy().to_ascii_uppercase())
-                        .unwrap_or_else(|| "DATASET".to_string())
+                    path.file_stem().map_or_else(
+                        || "DATASET".to_string(),
+                        |s| s.to_string_lossy().to_ascii_uppercase(),
+                    )
                 });
             let max = if version == 5 { 8 } else { 32 };
             if table.len() > max {

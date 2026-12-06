@@ -1138,20 +1138,17 @@ pub(crate) fn parse_stats_csv(stats_csv: &str) -> CliResult<(Vec<StatsRecord>, V
 
         let min = min_idx
             .and_then(|idx| record.get(idx))
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default();
+            .map_or_default(std::string::ToString::to_string);
 
         let max = max_idx
             .and_then(|idx| record.get(idx))
-            .map(std::string::ToString::to_string)
-            .unwrap_or_default();
+            .map_or_default(std::string::ToString::to_string);
 
         let mut addl_cols = IndexMap::new();
         for (idx, col_name) in &addl_col_indices {
             let value = record
                 .get(*idx)
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default();
+                .map_or_default(std::string::ToString::to_string);
             addl_cols.insert(col_name.clone(), value);
         }
 
@@ -1446,8 +1443,7 @@ pub(super) fn generate_code_based_dictionary(
         // `combine_dictionary_entries`.
         let (concept, role) = if infer_content_type {
             let concept = concept_from_content_type(content_type_base(&content_type))
-                .map(ToString::to_string)
-                .unwrap_or_default();
+                .map_or_default(ToString::to_string);
             let role = if is_all_unique {
                 "identifier".to_string()
             } else {
@@ -2744,15 +2740,14 @@ pub(super) fn parse_llm_dictionary_response_quiet(
                 let null_values = field_map
                     .get("null_values")
                     .and_then(|v| v.as_array())
-                    .map(|arr| {
+                    .map_or_default(|arr| {
                         arr.iter()
                             .filter_map(|v| v.as_str())
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(ToString::to_string)
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
 
                 // `gauge_range` rides the same `infer_content_type` gate as role/concept
                 // (a gauge only makes sense once the field is classed as a measure). We
@@ -2981,18 +2976,17 @@ pub(super) fn parse_llm_relationships(
             if !in_fields(&stage_column) {
                 continue;
             }
-            let stages: Vec<String> = obj
-                .get("stages")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|s| s.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let stages: Vec<String> =
+                obj.get("stages")
+                    .and_then(|v| v.as_array())
+                    .map_or_default(|arr| {
+                        arr.iter()
+                            .filter_map(|s| s.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string)
+                            .collect()
+                    });
             let mut seen_stages = std::collections::HashSet::new();
             if stages.len() < 2
                 || stages.len() > MAX_DECLARED_STAGES
@@ -3034,13 +3028,12 @@ pub(super) fn parse_llm_relationships(
         let members: Vec<String> = obj
             .get("members")
             .and_then(|v| v.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|m| m.as_str())
                     .map(ToString::to_string)
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         if members.len() < 2 || !members.iter().all(|m| in_fields(m)) {
             continue;
         }

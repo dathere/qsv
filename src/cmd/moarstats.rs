@@ -6555,8 +6555,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 .reader()
                 .ok()
                 .and_then(|mut r| r.headers().ok().cloned())
-                .map(|h| h.iter().map(std::string::ToString::to_string).collect())
-                .unwrap_or_default();
+                .map_or_default(|h| h.iter().map(std::string::ToString::to_string).collect());
 
             // Name -> first-occurrence position in csv_headers. O(1)
             // lookups replace the linear `csv_headers.iter().position()`
@@ -6699,8 +6698,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             let additional_inputs_for_guard: Vec<String> = args
                 .flag_join_inputs
                 .as_ref()
-                .map(|s| s.split(',').map(|p| p.trim().to_string()).collect())
-                .unwrap_or_default();
+                .map_or_default(|s| s.split(',').map(|p| p.trim().to_string()).collect());
             let mut pairable_secondary_only: Vec<(String, String, usize)> = Vec::new();
             for add_path in &additional_inputs_for_guard {
                 // via `Config` so a special-format secondary is decompressed first; a raw

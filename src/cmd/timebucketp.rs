@@ -723,16 +723,12 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
     let Some(index) = args.flag_index.clone() else {
         return fail_incorrectusage_clierror!("--index <col> is required.");
     };
-    let by_cols: Vec<String> = args
-        .flag_by
-        .as_deref()
-        .map(|s| {
-            s.split(',')
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let by_cols: Vec<String> = args.flag_by.as_deref().map_or_default(|s| {
+        s.split(',')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect()
+    });
     if by_cols.contains(&index) {
         return fail_incorrectusage_clierror!("--by cannot include the --index column.");
     }

@@ -283,8 +283,7 @@ pub(super) fn extract_all_zip_entries(
         let ext = file_path
             .extension()
             .and_then(std::ffi::OsStr::to_str)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+            .map_or_default(str::to_ascii_lowercase);
         if ZIP_TABULAR_EXTS.contains(&ext.as_str()) {
             tabular.push(file_path);
         } else if is_supported_file(&file_path) {

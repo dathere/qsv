@@ -200,8 +200,7 @@ pub(super) fn build_score_refinement_prompt(
     let rating = report["rating"].as_str().unwrap_or("Unknown");
     let suggestions: Vec<&str> = report["suggestions"]
         .as_array()
-        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|arr| arr.iter().filter_map(|v| v.as_str()).collect());
     let suggestions_text = suggestions
         .iter()
         .enumerate()

@@ -388,8 +388,7 @@ fn labeled_enum(
 fn missing_values(var: &Value) -> Option<Value> {
     let strings: Vec<&Value> = var["missing_strings"]
         .as_array()
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().collect());
     if !strings.is_empty() {
         return Some(json!({ "strings": strings }));
     }

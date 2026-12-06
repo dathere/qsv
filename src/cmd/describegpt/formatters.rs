@@ -19,8 +19,7 @@ use super::dictionary::{DictionaryEntry, FreqDetail, is_linkable_concept};
 pub(super) fn extract_ordered_addl_cols(entries: &[DictionaryEntry]) -> Vec<String> {
     entries
         .first()
-        .map(|e| e.addl_cols.keys().cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|e| e.addl_cols.keys().cloned().collect())
 }
 
 /// Format dictionary entries as JSON.
@@ -1256,17 +1255,13 @@ pub(super) fn format_dictionary_tsv(
         );
 
         for col_name in &addl_col_names {
-            let value = entry
-                .addl_cols
-                .get(col_name)
-                .map(|v| {
-                    if col_name == "percentiles" {
-                        v.replace(['|', '\n'], "; ").replace(['\t', '\r'], " ")
-                    } else {
-                        v.replace(['\t', '\n', '\r'], " ")
-                    }
-                })
-                .unwrap_or_default();
+            let value = entry.addl_cols.get(col_name).map_or_default(|v| {
+                if col_name == "percentiles" {
+                    v.replace(['|', '\n'], "; ").replace(['\t', '\r'], " ")
+                } else {
+                    v.replace(['\t', '\n', '\r'], " ")
+                }
+            });
             let _ = write!(output, "\t{value}");
         }
 

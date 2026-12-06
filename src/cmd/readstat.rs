@@ -2110,8 +2110,7 @@ fn write_data<W: Write>(
         );
         let ext = path
             .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
         let family = match format {
             Format::Sas => "SAS",
             Format::SasXpt => "SAS transport",

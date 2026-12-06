@@ -706,9 +706,7 @@ fn format_geoclient_result(obj: &Value, formatstr: &str) -> String {
     };
     if formatstr.starts_with('%') {
         match formatstr {
-            "%location" => lat_long()
-                .map(|(lat, lng)| format!("({lat}, {lng})"))
-                .unwrap_or_default(),
+            "%location" => lat_long().map_or_default(|(lat, lng)| format!("({lat}, {lng})")),
             "%bbl" => field("bbl"),
             "%bin" => field("buildingIdentificationNumber"),
             "%normalized-address" => normalized_address(&field),
@@ -717,9 +715,7 @@ fn format_geoclient_result(obj: &Value, formatstr: &str) -> String {
                 serde_json::to_string_pretty(obj).unwrap_or_else(|_| "null".to_string())
             },
             // "%+", "%lat-long" and any unknown %-format
-            _ => lat_long()
-                .map(|(lat, lng)| format!("{lat}, {lng}"))
-                .unwrap_or_default(),
+            _ => lat_long().map_or_default(|(lat, lng)| format!("{lat}, {lng}")),
         }
     } else {
         OPENCAGE_FORMATSTR_REGEX()

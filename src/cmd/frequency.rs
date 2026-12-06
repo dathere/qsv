@@ -2245,8 +2245,7 @@ impl Args {
                 .arg_input
                 .as_ref()
                 .and_then(|p| fs::canonicalize(p).ok())
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+                .map_or_default(|p| p.to_string_lossy().into_owned()),
         };
         let num_cache_columns = entries.len();
 
@@ -4108,23 +4107,19 @@ impl Args {
         // Parse exception columns from flag value
         // If value is "*", exclude ALL Float columns (empty exception list)
         // Otherwise, parse as comma-separated list of Float columns to INCLUDE
-        let exception_cols: HashSet<String> = self
-            .flag_no_float
-            .as_ref()
-            .map(|cols| {
-                let trimmed = cols.trim();
-                // "*" means exclude all floats (no exceptions)
-                if trimmed == "*" {
-                    HashSet::new()
-                } else {
-                    trimmed
-                        .split(',')
-                        .map(|s| s.trim().to_lowercase())
-                        .filter(|s| !s.is_empty() && s != "*")
-                        .collect()
-                }
-            })
-            .unwrap_or_default();
+        let exception_cols: HashSet<String> = self.flag_no_float.as_ref().map_or_default(|cols| {
+            let trimmed = cols.trim();
+            // "*" means exclude all floats (no exceptions)
+            if trimmed == "*" {
+                HashSet::new()
+            } else {
+                trimmed
+                    .split(',')
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty() && s != "*")
+                    .collect()
+            }
+        });
 
         let mut float_columns_to_skip = Vec::new();
 

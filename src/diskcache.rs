@@ -631,8 +631,7 @@ mod rich {
     fn unix_now() -> i64 {
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or_default()
+            .map_or_default(|d| d.as_secs() as i64)
     }
 
     fn keyhash(cache_key: &str) -> String {
@@ -3337,15 +3336,13 @@ mod rich {
         let ext = Path::new(&temp_name)
             .extension()
             .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_else(|| "csv".to_string());
+            .map_or_else(|| "csv".to_string(), str::to_ascii_lowercase);
         let dir = dc_scratch_dir()?.join(&entry.meta.blake3).join(&ext);
         super::create_private_dir_all(&dir)?;
         let csv_path = dir.join(&temp_name);
 
         let need_write = !csv_path.exists()
-            || fs::metadata(&csv_path).map(|m| m.len()).unwrap_or(0)
-                != entry.meta.size_uncompressed;
+            || fs::metadata(&csv_path).map_or(0, |m| m.len()) != entry.meta.size_uncompressed;
         if need_write {
             // Existing content-addressed materializations already contain the
             // exact blob bytes; avoid decoding the full CSV on every dc use.

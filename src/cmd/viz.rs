@@ -45318,7 +45318,7 @@ mod tests {
         assert_eq!(document_lines(&html), document_lines(&plot.to_html()));
     }
 
-    /// Issue #4645: both region-filter maps must serialize in key order, not `HashMap` order, or a
+    /// Issue #4645: both region-filter maps must serialize in key order, not HashMap order, or a
     /// regenerated choropleth page is not byte-stable. 64 keys make an accidental pass under hash
     /// order effectively impossible.
     #[test]
@@ -48127,7 +48127,7 @@ mod tests {
             .decode_to_vec(v["bdata"].as_str().unwrap())
             .unwrap();
         assert_eq!(bytes.len(), vals.len() * 4);
-        for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        for (i, chunk) in bytes.chunks_exact(4).enumerate() {
             let f = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
             assert!(
                 (f64::from(f) - vals[i]).abs() < 1e-4,
@@ -49332,7 +49332,7 @@ mod tests {
         viz_i18n::set_active(viz_i18n::parse_lang("en").unwrap());
     }
 
-    /// A `FeatureCollection` of 1-degree squares at the given (lon, lat) origins.
+    /// A FeatureCollection of 1-degree squares at the given (lon, lat) origins.
     fn squares_at(points: &[(f64, f64)]) -> serde_json::Value {
         let features: Vec<serde_json::Value> = points
             .iter()
@@ -52367,7 +52367,7 @@ mod tests {
     /// The count guard is a VETO, so every marker it admits costs an intensive reading. Bare
     /// `number` is too broad to pay that: it is the ordinary English word for a scale point, and
     /// an `index_number` is an index (CPI, a price index number), not a tally. Only the adjacent
-    /// pair `number of` -- the `snake_case/camelCase` shape the `hay` substring test cannot see --
+    /// pair `number of` -- the snake_case/camelCase shape the `hay` substring test cannot see --
     /// is a count marker (roborev 4596).
     #[test]
     fn count_guard_does_not_veto_on_bare_number() {

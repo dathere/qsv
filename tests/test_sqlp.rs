@@ -9120,7 +9120,7 @@ fn sqlp_bounded_reads_with_embedded_newlines() {
     // quoted multi-line field every 7th row.
     let wrk = Workdir::new("sqlp_bounded_reads_with_embedded_newlines");
     let txt = |i: usize| {
-        if i.is_multiple_of(7) {
+        if i % 7 == 0 {
             format!("line1\nline2, \"q\" {i}")
         } else {
             format!("plain {i}")

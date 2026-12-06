@@ -8733,7 +8733,7 @@ mod tests {
             .suffix(".toml")
             .tempfile()
             .expect("create prompt tmpfile");
-        writeln!(tmp, "# not the shipped defaults at all").expect("write custom");
+        write!(tmp, "# not the shipped defaults at all\n").expect("write custom");
         tmp.flush().expect("flush custom");
         let mut args_custom = default_args_for_test();
         args_custom.flag_prompt_file = Some(tmp.path().to_string_lossy().into_owned());

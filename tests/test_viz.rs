@@ -3521,9 +3521,9 @@ fn viz_smart_hover_contract_fixture_reaches_the_bubble_template() {
     assert!(!tpl.contains("%%"), "a literal % was doubled: {tpl}");
 }
 
-/// A chromedriver child process plus its `WebDriver` session, spoken to over the W3C HTTP protocol.
+/// A chromedriver child process plus its WebDriver session, spoken to over the W3C HTTP protocol.
 ///
-/// Deliberately NOT a `WebDriver` client crate. `fantoccini` is already in the tree transitively
+/// Deliberately NOT a WebDriver client crate. `fantoccini` is already in the tree transitively
 /// under `viz_static`, so naming it looked free — but its default features are `native-tls`, which
 /// pulls `openssl` UNCONDITIONALLY (unlike `native-tls` itself, which target-gates it off).
 /// Measured: adding it as a dev-dependency puts `openssl-sys` into the
@@ -16956,17 +16956,18 @@ fn viz_smart_funnel_denominator_covers_only_the_declared_stages() {
         };
         rows.push_str(&format!("{planned},{commit},{spent},{other}\n"));
     }
-    let dict = r#"{
-          "properties": {
-            "totalplannedcommit": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
-            "commitamt": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
-            "spentamt": {"type":"integer","x-qsv":{"qsv_type":"Integer"}},
-            "othermeasure": {"type":"integer","x-qsv":{"qsv_type":"Integer"}}
-          },
-          "x-qsv": { "relationships": [{"kind":"pipeline",
-             "members":["totalplannedcommit","commitamt","spentamt"]}] }
-        }"#
-    .to_string();
+    let dict = format!(
+        r#"{{
+          "properties": {{
+            "totalplannedcommit": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
+            "commitamt": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
+            "spentamt": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}},
+            "othermeasure": {{"type":"integer","x-qsv":{{"qsv_type":"Integer"}}}}
+          }},
+          "x-qsv": {{ "relationships": [{{"kind":"pipeline",
+             "members":["totalplannedcommit","commitamt","spentamt"]}}] }}
+        }}"#
+    );
     let html = smart_with_dict(&wrk, &rows, &dict);
     assert!(
         html.contains("complete cases (100% of rows)"),
@@ -17847,7 +17848,7 @@ fn viz_slider_escapes_rendered_labels_but_keeps_frame_identity_raw() {
 /// NAME -- which plotly renders as markup in the legend and hover box -- was left raw at 19
 /// sites. This covers one `panel.name` site (viz smart) and one `y_label` site (viz box); a
 /// single-site test would pass while the other 18 stayed wrong. NOTE it pins two MEMBERS, not
-/// the whole class -- notably the `TimeSeries` `y_label` (the site carrying LLM-derived grain
+/// the whole class -- notably the TimeSeries `y_label` (the site carrying LLM-derived grain
 /// text) takes the count path here, which interpolates a localized unit rather than a header,
 /// so it is not directly exercised. All 19 sites share the identical one-line sink.
 #[test]
@@ -18739,7 +18740,7 @@ fn drawer_ready(drv: &ChromeDriver, path: &std::path::Path) {
     panic!("DataTables never initialised on #qsv-data-table");
 }
 
-/// The CSV export must not carry `ColumnControl`'s search row into the file.
+/// The CSV export must not carry ColumnControl's search row into the file.
 ///
 /// Asserted through `dt.buttons.exportData()` rather than by clicking the button: a real click
 /// downloads a file, and the session sets no download-behaviour prefs. More importantly the
@@ -19321,7 +19322,7 @@ fn viz_smart_data_viewer_has_no_select_extension() {
 
 /// A dictionary carrying the top-level `x-qsv` language block describegpt emits when
 /// whatlang's verdict holds across the full detection sample AND all 3 of its sub-samples.
-/// Mirrors the producer-side shape pinned by `tests/test_describegpt.rs`.
+/// Mirrors the producer-side shape pinned by tests/test_describegpt.rs.
 fn spanish_dictionary() -> &'static str {
     r#"{
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -20364,10 +20365,10 @@ fn viz_smart_trend_multidecade_coarsens_to_year() {
 
 /// Four columns skipped for four DIFFERENT recorded reasons, plus charted columns so the
 /// Data Schematic is never empty:
-///   `cust_ref`     dictionary role=identifier          -> `DictionaryExcluded`
+///   `cust_ref`     dictionary role=identifier          -> DictionaryExcluded
 ///   `borough_code` redundant twin of `borough`         -> TwinOf("borough")
 ///   `notes`        high-cardinality free text, and DELIBERATELY absent from the dictionary
-///   `when`         dictionary role=timestamp           -> `RoutedTemporal`
+///   `when`         dictionary role=timestamp           -> RoutedTemporal
 fn skip_notes_fixture(wrk: &Workdir) {
     let boroughs = ["Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island"];
     let mut rows = String::from("cust_ref,borough,borough_code,notes,amount,status,when\n");

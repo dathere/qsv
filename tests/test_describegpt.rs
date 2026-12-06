@@ -2521,7 +2521,7 @@ fn process_response_phase_stdout(
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The default description/tags prompts ask the LLM to end with {`GENERATED_BY_SIGNATURE`}. The
+/// The default description/tags prompts ask the LLM to end with {GENERATED_BY_SIGNATURE}. The
 /// live path substitutes it right after the LLM call; --process-response (MCP sampling) must
 /// too, or the placeholder leaks verbatim into the final output.
 #[test]
@@ -3239,7 +3239,7 @@ fn describegpt_language_custom_threshold_honored() {
 }
 
 /// The attribution block reports the output language. It must NOT show a bare detection
-/// threshold there either — `--process-response` returns before `run()`'s language-resolution
+/// threshold there either — `--process-response` returns before run()'s language-resolution
 /// block, so the raw `--language` value is still a float on that path.
 ///
 /// Ungated: with or without whatlang, a float must never surface as a language.
@@ -3292,7 +3292,7 @@ fn describegpt_process_response_attribution_uses_detected_language() {
 }
 
 /// An explicit --language must not be annotated as dataset-detected, and must SUPPRESS the
-/// recorded detection entirely (#4406). The `detected_language_code` field is what `viz smart`
+/// recorded detection entirely (#4406). The detected_language_code field is what `viz smart`
 /// localizes the Data Schematic from, so recording a detection alongside a pinned language
 /// would let viz render in the detected language instead of the pinned one - which made
 /// `--language English` only a partial workaround for the original bug.
@@ -3359,17 +3359,17 @@ fn describegpt_explicit_language_suppresses_detection_in_jsonschema() {
 }
 
 /// Detection now happens in `run()` rather than in `run_dictionary_phase`, so this pins the
-/// seam between the two: a LIVE inference run must still emit the `detected_language` fields,
-/// which are injected at output time from the `DATASET_LANGUAGE` `OnceLock` that `run()` sets.
+/// seam between the two: a LIVE inference run must still emit the detected_language fields,
+/// which are injected at output time from the `DATASET_LANGUAGE` OnceLock that `run()` sets.
 /// The other language tests cover the halves separately — `--prepare-context` proves `run()`
-/// populates the `OnceLock`, and the `--process-response` tests cover the injection — but only
+/// populates the OnceLock, and the `--process-response` tests cover the injection — but only
 /// a live run exercises both together.
 ///
 /// The asserted fields are computed locally by whatlang, not by the LLM, so they are
 /// deterministic even though the surrounding dictionary content is not.
 ///
-/// NOTE: like every other live-LLM test in this file, this SKIPS unless `QSV_TEST_DESCRIBEGPT`
-/// is set and a local LLM answers on `QSV_LLM_BASE_URL`. It does not run in CI.
+/// NOTE: like every other live-LLM test in this file, this SKIPS unless QSV_TEST_DESCRIBEGPT
+/// is set and a local LLM answers on QSV_LLM_BASE_URL. It does not run in CI.
 #[test]
 #[serial]
 #[cfg(feature = "whatlang")]

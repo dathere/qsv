@@ -6626,7 +6626,7 @@ fn stats_jsonl_stdout() {
     let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
     assert_eq!(first.get("type").unwrap().as_str().unwrap(), "Integer");
     let name_obj: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
-    assert!(name_obj.get("is_ascii").unwrap().as_bool().unwrap());
+    assert_eq!(name_obj.get("is_ascii").unwrap().as_bool().unwrap(), true);
 }
 
 #[test]

@@ -1389,7 +1389,7 @@ mod tests {
         );
         // Whole numbers round exactly all the way to 2^53, so an Integer
         // member's cap and value stay whole above the decimal cutoff.
-        let big = 1_125_899_906_842_624.8;
+        let big = 1_125_899_906_842_624.75;
         assert_eq!(floor_to(big, Some(0)), 1_125_899_906_842_624.0);
         assert_eq!(round_at_least(big, big, Some(0)), 1_125_899_906_842_625.0);
 

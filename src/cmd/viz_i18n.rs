@@ -578,9 +578,9 @@ mod tests {
     /// nothing caught it before this test.
     ///
     /// MEMBERSHIP, not order: a translation may legitimately reorder its arguments (`ja.yml`'s
-    /// `trend_raw` renders "%{`q_date`} ごとの %{`q_y`}" against English's "%{`q_y`} over
-    /// %{`q_date`}"), so only the multiset is compared. Repetition counts, so dropping one of two
-    /// identical tokens is still caught.
+    /// `trend_raw` renders "%{q_date} ごとの %{q_y}" against English's "%{q_y} over %{q_date}"),
+    /// so only the multiset is compared. Repetition counts, so dropping one of two identical
+    /// tokens is still caught.
     #[test]
     fn every_translated_value_keeps_the_arguments_of_its_english_original() {
         /// key -> value, for the leaf entries of one catalog. Mirrors the line scanner in
@@ -614,13 +614,12 @@ mod tests {
             let bytes = value.as_bytes();
             let mut i = 0;
             while i + 1 < bytes.len() {
-                if bytes[i] == b'%'
-                    && bytes[i + 1] == b'{'
-                    && let Some(end) = value[i + 2..].find('}')
-                {
-                    out.push(&value[i + 2..i + 2 + end]);
-                    i += 2 + end + 1;
-                    continue;
+                if bytes[i] == b'%' && bytes[i + 1] == b'{' {
+                    if let Some(end) = value[i + 2..].find('}') {
+                        out.push(&value[i + 2..i + 2 + end]);
+                        i += 2 + end + 1;
+                        continue;
+                    }
                 }
                 i += 1;
             }
@@ -680,12 +679,7 @@ mod tests {
                 _ => {},
             }
         }
-        positions
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| pair[0])
-            .collect()
+        positions.chunks_exact(2).map(|pair| pair[0]).collect()
     }
 
     /// The `%{q_*}` argument tokens in `value` that `replace_patterns` would silently skip. Matched

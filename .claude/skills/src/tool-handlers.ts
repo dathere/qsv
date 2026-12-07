@@ -25,7 +25,6 @@ import {
   PIPELINE_METADATA,
   FINAL_OUTPUT_FILE,
   COMMON_COMMANDS,
-  NON_TABULAR_COMMANDS,
   FILE_PATH_OUTPUT_OPTIONS,
   MAX_LOG_MESSAGE_LEN,
   LOG_ENTRY_TYPES,
@@ -46,6 +45,7 @@ import {
   resolveParamAliases,
   shouldUseTempFile,
   skillTakesOutputFile,
+  textOutputExt,
   canonicalFlag,
   isSqlScriptArg,
 } from "./file-operations.js";
@@ -765,7 +765,14 @@ export async function handleToolCall(
       delete params["--help"];
     }
 
-    if (!inputFile && !isHelpRequest) {
+    // synthesize --model generates from a saved model; qsv refuses an input with it
+    const generatesFromModel =
+      commandName === "synthesize" &&
+      Object.entries(params).some(
+        ([key, value]) => canonicalFlag(key, commandName) === "--model" && typeof value === "string" && value !== "",
+      );
+
+    if (!inputFile && !isHelpRequest && !generatesFromModel) {
       return errorResult("Error: input_file parameter is required (unless using help=true to view command documentation)");
     }
 
@@ -807,6 +814,13 @@ export async function handleToolCall(
           filesystemProvider,
         );
         return errorResult(errorMessage);
+      }
+    } else if (filesystemProvider && outputFile && !isHelpRequest) {
+      // No input (synthesize --model): the output still has to pass path validation
+      try {
+        outputFile = await filesystemProvider.resolvePath(outputFile);
+      } catch (error: unknown) {
+        return errorResult(`Error: ${maybeSanitize(getErrorMessage(error))}`);
       }
     }
 
@@ -860,7 +874,7 @@ export async function handleToolCall(
     }
 
     // Binary results can't come back as text, so they need a validated destination
-    if (commandName === "sqlp" && !isHelpRequest && !outputFile && isBinaryOutputFormat(commandName, params)) {
+    if (!isHelpRequest && !outputFile && isBinaryOutputFormat(commandName, params)) {
       return errorResult(
         "Error: output_file is required for parquet, arrow and avro output (binary results can't be returned as text).",
       );
@@ -903,20 +917,15 @@ export async function handleToolCall(
     if (
       !outputFile &&
       !isHelpRequest &&
-      inputFile &&
+      (inputFile || generatesFromModel) &&
       commandName !== "describegpt" &&
       !isBinaryOutputFormat(commandName, params) &&
       skillTakesOutputFile(skill) &&
-      (await shouldUseTempFile(commandName, inputFile))
+      (await shouldUseTempFile(commandName, inputFile ?? ""))
     ) {
       // viz emits a self-contained interactive HTML artifact; its output format is
       // inferred from the -o extension, so the temp file must be named .html.
-      const tempExt =
-        commandName === "viz"
-          ? "html"
-          : config.outputFormat === "tsv" && !NON_TABULAR_COMMANDS.has(commandName)
-            ? "tsv"
-            : "csv";
+      const tempExt = commandName === "viz" ? "html" : textOutputExt(commandName, params);
       const tempFileName = `qsv-output-${randomUUID()}.${tempExt}`;
       outputFile = join(tmpdir(), tempFileName);
       autoCreatedTempFile = true;

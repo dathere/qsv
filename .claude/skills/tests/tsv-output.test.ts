@@ -13,6 +13,7 @@ import assert from "node:assert";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { handleToolCall, handleConfigTool, isBinaryOutputFormat } from "../src/mcp-tools.js";
+import { textOutputExt } from "../src/file-operations.js";
 import { config } from "../src/config.js";
 import { SkillLoader } from "../src/loader.js";
 import { SkillExecutor } from "../src/executor.js";
@@ -562,3 +563,120 @@ test("isBinaryOutputFormat handles non-string format safely", () => {
     "null format should not throw and should return false",
   );
 });
+
+// ============================================================================
+// synthesize output formats and --model (no input)
+// ============================================================================
+
+test("isBinaryOutputFormat returns true for synthesize Parquet, not JSONL/CSV", () => {
+  assert.strictEqual(isBinaryOutputFormat("synthesize", { format: "parquet" }), true);
+  assert.strictEqual(isBinaryOutputFormat("synthesize", { format: "jsonl" }), false);
+  assert.strictEqual(isBinaryOutputFormat("synthesize", {}), false);
+});
+
+test("textOutputExt names synthesize JSONL output .jsonl", () => {
+  assert.strictEqual(textOutputExt("synthesize", { format: "jsonl" }), "jsonl");
+  assert.strictEqual(textOutputExt("synthesize", { format: "JSONL" }), "jsonl");
+  assert.strictEqual(textOutputExt("synthesize", {}), config.outputFormat);
+  assert.strictEqual(textOutputExt("tojsonl", {}), "csv");
+});
+
+const SYNTH_CSV = "id,name\n" + Array.from({ length: 30 }, (_, i) => `${i},n${i % 5}`).join("\n") + "\n";
+
+test(
+  "synthesize Parquet without output_file is refused, not written to a text temp file",
+  { skip: !QSV_AVAILABLE },
+  async () => {
+    const testDir = await createTestDir("qsv-synth-parquet");
+    const loader = new SkillLoader();
+    const executor = new SkillExecutor();
+    try {
+      await loader.loadAll();
+      const csvPath = await createTestCSV(testDir, "in.csv", SYNTH_CSV);
+      const result = await handleToolCall(
+        "qsv_synthesize",
+        { input_file: csvPath, format: "parquet", rows: 5, seed: 1 },
+        executor,
+        loader,
+      );
+      assert.ok(result.isError, "Parquet without output_file should error");
+      const text = result.content?.[0]?.text ?? "";
+      assert.ok(
+        /output_file is required for parquet/.test(text),
+        `Error should be the MCP output_file guard, got: ${text}`,
+      );
+    } finally {
+      await cleanupTestDir(testDir);
+    }
+  },
+);
+
+test(
+  "synthesize --model runs without input_file",
+  { skip: !QSV_AVAILABLE },
+  async () => {
+    const testDir = await createTestDir("qsv-synth-model");
+    const loader = new SkillLoader();
+    const executor = new SkillExecutor();
+    try {
+      await loader.loadAll();
+      const csvPath = await createTestCSV(testDir, "in.csv", SYNTH_CSV);
+      const modelPath = join(testDir, "model.json");
+      const fit = await handleToolCall(
+        "qsv_synthesize",
+        { input_file: csvPath, rows: 2, seed: 1, save_model: modelPath, output_file: join(testDir, "fit.csv") },
+        executor,
+        loader,
+      );
+      assert.ok(!fit.isError, `fitting should succeed: ${fit.content?.[0]?.text}`);
+
+      const outPath = join(testDir, "from-model.csv");
+      const result = await handleToolCall(
+        "qsv_synthesize",
+        { model: modelPath, rows: 4, seed: 2, output_file: outPath },
+        executor,
+        loader,
+      );
+      assert.ok(!result.isError, `--model without input_file should run: ${result.content?.[0]?.text}`);
+      const rows = (await readFile(outPath, "utf8")).trim().split("\n");
+      assert.strictEqual(rows.length, 5, `header + 4 rows expected, got: ${rows.join(" | ")}`);
+    } finally {
+      await cleanupTestDir(testDir);
+    }
+  },
+);
+
+test(
+  "synthesize --model still validates output_file through the filesystem provider",
+  { skip: !QSV_AVAILABLE },
+  async () => {
+    const loader = new SkillLoader();
+    const executor = new SkillExecutor();
+    await loader.loadAll();
+    const resolved: string[] = [];
+    const provider = {
+      resolvePath: async (p: string) => {
+        resolved.push(p);
+        if (p.startsWith("/outside/")) throw new Error(`Access denied: ${p} is outside allowed directories`);
+        return p;
+      },
+      needsConversion: () => false,
+      getConversionCommand: () => null,
+      getWorkingDirectory: () => "/data",
+    } as unknown as Parameters<typeof handleToolCall>[4];
+
+    const result = await handleToolCall(
+      "qsv_synthesize",
+      { model: "/data/model.json", rows: 4, output_file: "/outside/out.csv" },
+      executor,
+      loader,
+      provider,
+    );
+    assert.ok(result.isError, "an out-of-bounds output_file must be refused");
+    assert.ok(resolved.includes("/outside/out.csv"), `output_file should be resolved, got: ${resolved}`);
+    assert.ok(
+      /Access denied/.test(result.content?.[0]?.text ?? ""),
+      `Error should come from path validation, got: ${result.content?.[0]?.text}`,
+    );
+  },
+);

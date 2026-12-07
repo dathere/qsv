@@ -240,6 +240,22 @@ export function skillTakesOutputFile(skill: QsvSkill): boolean {
   );
 }
 
+/**
+ * Extension for an output file the server names (auto temp file, saved
+ * artifact) for a text result: .jsonl for synthesize's JSONL, else .tsv in TSV
+ * mode for tabular commands, else .csv.
+ */
+export function textOutputExt(commandName: string, params: Record<string, unknown>): string {
+  if (commandName === "synthesize" && String(params.format ?? "").toLowerCase() === "jsonl") {
+    return "jsonl";
+  }
+  return config.outputFormat === "tsv" &&
+    !NON_TABULAR_COMMANDS.has(commandName) &&
+    !isBinaryOutputFormat(commandName, params)
+    ? "tsv"
+    : "csv";
+}
+
 export async function shouldUseTempFile(
   command: string,
   inputFile: string,
@@ -875,7 +891,7 @@ export async function formatToolResult(
             .split(".")[0];
           const savedExt = forceFileArtifact
             ? "html"
-            : config.outputFormat === "tsv" && !NON_TABULAR_COMMANDS.has(commandName) && !isBinaryOutputFormat(commandName, params) ? "tsv" : "csv";
+            : textOutputExt(commandName, params);
           // Append a short random suffix so two saves in the same second (the
           // timestamp is second-resolution) don't rename onto the same path and
           // clobber the earlier artifact.

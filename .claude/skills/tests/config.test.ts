@@ -16,8 +16,14 @@ import {
   hasExplicitAllowedDirs,
   isPluginAutoAddDirs,
   applySqlFileWritePolicy,
+  pickFirstValidBinary,
 } from '../src/config.js';
 import { QSV_AVAILABLE } from './test-helpers.js';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 test('config has all required properties', () => {
   assert.ok(typeof config.operationTimeoutMs === 'number');
@@ -652,3 +658,72 @@ test('plugin mode auto-adds dirs only when QSV_MCP_ALLOWED_DIRS is unset', () =>
     }
   }
 });
+
+// ============================================================================
+// Binary auto-detection: an outdated candidate must not shadow a valid one
+// ============================================================================
+
+test('pickFirstValidBinary skips an outdated qsvmcp for a valid qsv found later', () => {
+  const validity: Record<string, boolean> = {
+    '/usr/local/bin/qsvmcp': false, // e.g. 29.0.0, below the minimum
+    '/usr/local/bin/qsv': true,
+  };
+  const picked = pickFirstValidBinary(Object.keys(validity), (p) => ({
+    valid: validity[p],
+    error: validity[p] ? undefined : `${p} is too old`,
+  }));
+  assert.deepStrictEqual(picked, { path: '/usr/local/bin/qsv', validation: { valid: true, error: undefined } });
+});
+
+test('pickFirstValidBinary reports the first candidate when none validate', () => {
+  const picked = pickFirstValidBinary(['/a/qsvmcp', '/b/qsv'], (p) => ({ valid: false, error: `bad ${p}` }));
+  assert.deepStrictEqual(picked, { path: '/a/qsvmcp', validation: { valid: false, error: 'bad /a/qsvmcp' } });
+});
+
+test('pickFirstValidBinary returns null with no candidates', () => {
+  assert.strictEqual(pickFirstValidBinary([], () => ({ valid: true })), null);
+});
+
+test('pickFirstValidBinary stops probing at the first valid candidate', () => {
+  const probed: string[] = [];
+  function* candidates() {
+    for (const p of ['/a', '/b', '/c']) {
+      probed.push(p);
+      yield p;
+    }
+  }
+  const picked = pickFirstValidBinary(candidates(), (p) => ({ valid: p === '/b' }));
+  assert.strictEqual(picked?.path, '/b');
+  assert.deepStrictEqual(probed, ['/a', '/b']);
+});
+
+test(
+  'auto-detection in extension mode falls through an outdated qsvmcp on PATH to a valid qsv',
+  { skip: !QSV_AVAILABLE || process.platform === 'win32' },
+  () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'qsv-detect-'));
+    try {
+      const fakeMcp = join(binDir, 'qsvmcp');
+      writeFileSync(fakeMcp, '#!/bin/sh\necho "qsvmcp 1.0.0-mimalloc-polars-0.1.0"\n');
+      chmodSync(fakeMcp, 0o755);
+      symlinkSync(config.qsvBinPath, join(binDir, 'qsv'));
+
+      const configUrl = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../src/config.js')).href;
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        PATH: `${binDir}:/bin:/usr/bin`,
+        MCPB_EXTENSION_MODE: 'true',
+      };
+      delete env.QSV_MCP_BIN_PATH;
+      const out = execFileSync(
+        process.execPath,
+        ['--input-type=module', '-e', `const { config } = await import(${JSON.stringify(configUrl)}); console.log(JSON.stringify({ path: config.qsvBinPath, valid: config.qsvValidation.valid }));`],
+        { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      const result = JSON.parse(out.trim().split('\n').pop() ?? '{}');
+      assert.deepStrictEqual(result, { path: join(binDir, 'qsv'), valid: true });
+    } finally {
+      rmSync(binDir, { recursive: true, force: true });
+    }
+  },
+);

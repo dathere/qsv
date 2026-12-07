@@ -71,6 +71,8 @@ export const ALWAYS_FILE_COMMANDS = new Set([
   "pragmastat",
   "tojsonl",
   "viz",
+  // output size follows -n, not the input's size (and --model has no input)
+  "synthesize",
 ]);
 
 /**
@@ -89,7 +91,7 @@ export const NON_TABULAR_COMMANDS = new Set([
   "viz",                 // Interactive HTML chart/Data Schematic artifact
 ]);
 
-/** Binary output formats from sqlp that should never get a .tsv extension */
+/** Binary output formats (sqlp, synthesize) that should never get a .tsv extension */
 export const BINARY_OUTPUT_FORMATS = new Set(["parquet", "arrow", "avro"]);
 
 /**
@@ -202,7 +204,7 @@ export const DIRECTORY_PATH_ARGS = new Set(["outdir"]);
  */
 export function isBinaryOutputFormat(commandName: string, params: Record<string, unknown>): boolean {
   if (commandName === "writestat") return true;
-  return commandName === "sqlp" &&
+  return (commandName === "sqlp" || commandName === "synthesize") &&
     BINARY_OUTPUT_FORMATS.has(String(params.format ?? "").toLowerCase());
 }
 

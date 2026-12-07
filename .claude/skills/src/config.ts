@@ -233,36 +233,39 @@ export function getDetectionDiagnostics() {
 }
 
 /**
- * Auto-detect absolute path to qsv binary
- * 1. Uses 'which' on Unix/macOS or 'where' on Windows
- * 2. If that fails, checks common installation locations
+ * Yield candidate absolute paths to a qsv binary, in preference order:
+ * 1. 'which' ('where' on Windows) for qsvmcp, then qsv
+ * 2. Common installation locations that run `--version`
  */
-function detectQsvBinaryPath(): string | null {
+function* qsvBinaryCandidates(): Generator<string> {
   // Reset diagnostics
   lastDetectionDiagnostics = {
     whichAttempted: true,
     locationsChecked: [],
   };
+  const seen = new Set<string>();
 
   // Try using which/where first — prefer qsvmcp, then fall back to qsv
   const command = process.platform === "win32" ? "where" : "which";
   for (const binName of ["qsvmcp", "qsv"]) {
+    let path: string | undefined;
     try {
       const result = execFileSync(command, [binName], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       });
-      const path = result.trim().split(/\r?\n/)[0]; // Trim full output first, then split for Windows \r\n
-      if (path) {
-        lastDetectionDiagnostics.whichResult = path;
-        return path;
-      }
+      path = result.trim().split(/\r?\n/)[0]; // Trim full output first, then split for Windows \r\n
     } catch (error: unknown) {
       // Preserve errors from all attempts for diagnostics
       const errMsg = getErrorMessage(error);
       lastDetectionDiagnostics.whichError = lastDetectionDiagnostics.whichError
         ? `${lastDetectionDiagnostics.whichError}; ${binName}: ${errMsg}`
         : `${binName}: ${errMsg}`;
+    }
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      lastDetectionDiagnostics.whichResult ??= path;
+      yield path;
     }
   }
 
@@ -295,6 +298,7 @@ function detectQsvBinaryPath(): string | null {
 
   // Try each common location
   for (const location of commonLocations) {
+    if (seen.has(location)) continue;
     const diagnostic: {
       path: string;
       exists: boolean;
@@ -303,6 +307,7 @@ function detectQsvBinaryPath(): string | null {
       error?: string;
       version?: string;
     } = { path: location, exists: false };
+    let runs = false;
 
     try {
       // Check if file exists and is executable
@@ -320,8 +325,7 @@ function detectQsvBinaryPath(): string | null {
           });
           diagnostic.executable = true;
           diagnostic.version = versionOutput.split(/\r?\n/)[0]?.trim();
-          lastDetectionDiagnostics.locationsChecked.push(diagnostic);
-          return location; // Found it!
+          runs = true;
         } catch (execError) {
           diagnostic.executable = false;
           diagnostic.error =
@@ -334,9 +338,31 @@ function detectQsvBinaryPath(): string | null {
     }
 
     lastDetectionDiagnostics.locationsChecked.push(diagnostic);
+    if (runs) {
+      seen.add(location);
+      yield location;
+    }
   }
+}
 
-  return null;
+/**
+ * Pick the first candidate that validates, so an outdated binary found first
+ * (e.g. an old qsvmcp on PATH) doesn't shadow a compatible one found later.
+ * With none valid, returns the first candidate and its failed validation, so the
+ * error names the binary the user most likely meant; null when there are none.
+ * Candidates are consumed lazily: nothing after the first valid one is probed.
+ */
+export function pickFirstValidBinary(
+  candidates: Iterable<string>,
+  validate: (path: string) => QsvValidationResult,
+): { path: string; validation: QsvValidationResult } | null {
+  let first: { path: string; validation: QsvValidationResult } | null = null;
+  for (const path of candidates) {
+    const validation = validate(path);
+    if (validation.valid) return { path, validation };
+    first ??= { path, validation };
+  }
+  return first;
 }
 
 /**
@@ -598,15 +624,12 @@ function initializeQsvBinaryPath(): {
   }
 
   // Try to auto-detect from PATH
-  const detectedPath = detectQsvBinaryPath();
-  if (detectedPath) {
-    const validation = validateQsvBinary(detectedPath);
-    if (validation.valid) {
-      // In extension mode, ensure path is fully qualified
-      return { path: detectedPath, validation };
-    }
-    // Detected but invalid version - continue to fallback
+  const detected = pickFirstValidBinary(qsvBinaryCandidates(), validateQsvBinary);
+  if (detected?.validation.valid) {
+    return detected;
   }
+  // Detected but invalid version - continue to fallback
+  const detectedPath = detected?.path ?? null;
 
   // Extension mode requires fully qualified, valid qsv binary
   if (inExtensionMode) {

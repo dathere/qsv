@@ -274,6 +274,8 @@ jsonschema = { version = "0.64", features = [
     "tls-aws-lc-rs",
 ], default-features = false }
 libc = "0.2"
+# mimalloc v3 option setters (mi_option_set) for init_allocator_runtime; same version mimalloc pulls in
+libmimalloc-sys = { version = "0.1.49", features = ["extended"], optional = true }
 log = "0.4"
 magika = { version = "1.1", optional = true }
 memchr = "2"
@@ -834,6 +836,7 @@ datapusher_plus = [
 ]
 ui = ["clipboard", "color", "prompt", "lens"]
 jemallocator = ["tikv-jemallocator", "tikv-jemalloc-ctl"]
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 self_update = ["dep:self_update", "semver"]
 # feature_capable backs the always-compiled commands that consume lookup tables
 # (validate/template/describegpt). Pull flate2 + zstd so their remote lookups

@@ -180,7 +180,7 @@ bytecount = "0.6"
 byteorder = "1.5"
 bytes = "1"
 cached = { version = "4.2", features = ["ahash", "redb_store", "redis_store"] }
-calamine = { version = "0.39", features = ["chrono"] }
+calamine = { version = "0.40", features = ["chrono"] }
 censor = { version = "0.3", optional = true }
 chrono = { version = "0.4", default-features = false }
 chrono-tz = "0.10"

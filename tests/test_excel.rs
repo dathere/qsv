@@ -1924,6 +1924,75 @@ fn excel_table_error_format_both() {
 }
 
 #[test]
+fn excel_ods_error_format() {
+    // calamine 0.40 reads ODS error cells as errors rather than strings, so --error-format
+    // formula|both now apply to ODS. The fixtures are calamine's ods_error_values_en.ods
+    // (saved by LibreOffice, which writes its own "Err:5xx" codes) and
+    // ods_error_values_excel.ods (saved by Excel, which marks error cells differently).
+    let wrk = Workdir::new("excel_ods_error_format");
+    let libreoffice = wrk.load_test_file("excel-ods-errors-libreoffice.ods");
+    let excel = wrk.load_test_file("excel-ods-errors-excel.ods");
+
+    // the LibreOffice file has no header, so its first error cell (=1/0) is the header
+    for (format, rows) in [
+        (
+            "code",
+            vec![
+                svec!["#N/A"],
+                svec!["#NAME?"],
+                svec!["Err:509"],
+                svec!["#NUM!"],
+                svec!["Err:502"],
+                svec!["#VALUE!"],
+            ],
+        ),
+        (
+            "formula",
+            vec![
+                svec!["#=NA()"],
+                svec!["#=xyz/3"],
+                svec!["#=SUM([.B1] [.C1])"],
+                svec!["#=ASIN(123)"],
+                svec!["#=OFFSET([.A1];0;20000)"],
+                svec!["#=1+\"ABC\""],
+            ],
+        ),
+        (
+            "both",
+            vec![
+                svec!["#N/A: =NA()"],
+                svec!["#NAME?: =xyz/3"],
+                svec!["Err:509: =SUM([.B1] [.C1])"],
+                svec!["#NUM!: =ASIN(123)"],
+                svec!["Err:502: =OFFSET([.A1];0;20000)"],
+                svec!["#VALUE!: =1+\"ABC\""],
+            ],
+        ),
+    ] {
+        let mut cmd = wrk.command("excel");
+        cmd.args(["--error-format", format]).arg(&libreoffice);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got[1..], rows, "LibreOffice --error-format {format}");
+    }
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--error-format", "both", "--range", "A1:B5"])
+        .arg(&excel);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["case", "formula"],
+            svec!["div0", "#DIV/0!: =1/0"],
+            svec!["na", "#N/A: =NA()"],
+            svec!["num", "#NUM!: =SQRT(-1)"],
+            svec!["value", "#VALUE!: =\"a\"+1"],
+        ],
+        "Excel --error-format both"
+    );
+}
+
+#[test]
 fn excel_range_error_formula_uses_the_sheet_column() {
     // with --range starting at column B, an error cell's formula must come from its own cell,
     // not from the cell at the same offset from column A

@@ -6,7 +6,8 @@ name: Bench jemalloc A/B (allocator tuning)
 #
 # Current A/B: tikv-jemallocator 0.7 (jemalloc 5.3.1) vs 0.8 (jemalloc 5.4.0, adaptive
 # per-bin tcache), PR #5175. Builds two release binaries: "base" from the
-# Cargo.toml/Cargo.lock at the merge base with master, "new" from the dispatched ref.
+# Cargo.toml/Cargo.lock at the `base_ref` input (default: the merge base with
+# master), "new" from the dispatched ref. On master, pass base_ref explicitly.
 # Runs the 2x2 matrix {base,new} x {alloc tuning ON, OFF} on `frequency` and
 # `stats -E` over the canonical NYC311 1M-row sample, and records peak RSS.
 #
@@ -27,6 +28,10 @@ on:
         description: "hyperfine warmup runs"
         required: false
         default: "3"
+      base_ref:
+        description: "baseline commit/ref for Cargo.toml + Cargo.lock (default: merge base with master; set this when dispatching on master)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -42,6 +47,7 @@ jobs:
       # Inputs go through env (not ${{ }} in run:) to avoid shell injection.
       BENCH_RUNS: ${{ github.event.inputs.runs }}
       BENCH_WARMUP: ${{ github.event.inputs.warmup }}
+      BASE_REF: ${{ github.event.inputs.base_ref }}
 
     steps:
       - uses: actions/checkout@v7
@@ -83,10 +89,18 @@ jobs:
           cargo build --release --locked --bin qsv -F feature_capable
           cp target/release/qsv /tmp/qsv-new
 
-      - name: Build base binary (manifest + lockfile at merge base with master)
+      - name: Build base binary (manifest + lockfile at base_ref, or merge base with master)
         run: |
-          BASE=$(git merge-base HEAD origin/master)
-          echo "merge base: $BASE"
+          if [ -n "$BASE_REF" ]; then
+            BASE=$(git rev-parse --verify --end-of-options "${BASE_REF}^{commit}")
+          else
+            BASE=$(git merge-base HEAD origin/master)
+          fi
+          if [ "$BASE" = "$(git rev-parse HEAD)" ]; then
+            echo "::error::baseline $BASE is the dispatched commit itself — pass a pre-change base_ref (e.g. the commit before the allocator bump)"
+            exit 1
+          fi
+          echo "baseline: $BASE"
           git checkout "$BASE" -- Cargo.toml Cargo.lock
           grep -n '^tikv-jemalloc' Cargo.toml
           cargo build --release --locked --bin qsv -F feature_capable

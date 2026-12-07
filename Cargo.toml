@@ -506,8 +506,8 @@ terminal-colorsaurus = { version = "1.0", optional = true }
 textwrap = { version = "0.16", features = ["terminal_size"] }
 thousands = { version = "0.2", optional = true }
 threadpool = "1.8"
-tikv-jemalloc-ctl = { version = "0.7", optional = true }
-tikv-jemallocator = { version = "0.7", optional = true }
+tikv-jemalloc-ctl = { version = "0.8", optional = true }
+tikv-jemallocator = { version = "0.8", optional = true }
 time = { version = "0.3.55", optional = true }
 titlecase = { version = "3", optional = true }
 tokio = { version = "1", features = ["parking_lot", "rt-multi-thread", "time"] }

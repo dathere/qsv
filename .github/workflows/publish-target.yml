@@ -231,6 +231,12 @@ jobs:
       run: |
         sudo apt-get install musl-tools musl-dev
         sudo ln -s /usr/bin/g++ /usr/bin/musl-g++
+        # aarch64 musl: Ubuntu's musl-gcc links the glibc-built libgcc, whose outline-atomics
+        # helper needs glibc's __getauxval. Every atomics link test then fails, and jemalloc's
+        # configure aborts with "Don't have atomics implemented on this platform". Inline the
+        # atomics instead (ARMv8.0-compatible, unlike -march=armv8.1-a). The variable only
+        # affects the aarch64-unknown-linux-musl target.
+        echo "CFLAGS_aarch64_unknown_linux_musl=-mno-outline-atomics" >> "$GITHUB_ENV"
     # PGO-optimized qsv build for native-runner targets (issue #1448). build-pgo.sh
     # runs the instrument -> train -> optimize cycle and leaves the binary in the same
     # target/<target>/<profile>/ path the "Collect binaries" step globs. QSV_KIND is set to

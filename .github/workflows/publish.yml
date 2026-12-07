@@ -232,8 +232,9 @@ jobs:
             musl-prep: true
             # Keep the reduced feature set used by the existing x86_64 musl release.
             addl-build-args: --features=apply,fetch,foreach,self_update,lens,color,synthesize,get
-            # tikv-jemalloc does not build with the native ARM64 musl toolchain.
-            default-features: --no-default-features
+            # jemalloc builds here via CFLAGS_aarch64_unknown_linux_musl=-mno-outline-atomics,
+            # set in publish-target.yml's musl prep step.
+            default-features:
             addl-qsvlite-features:
             addl-qsvdp-features:
             addl-rustflags:

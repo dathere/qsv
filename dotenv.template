@@ -229,6 +229,8 @@ QSV_MEMORY_CHECK = False
 # at no extra memory cost, and otherwise (e.g. macOS) retains freed pages during
 # parallel, hashmap-heavy commands (stats, frequency, schema, moarstats) to cut
 # madvise syscall overhead, trading higher peak RSS (~+16%) for speed (~3-9%).
+# In mimalloc builds (Windows MSVC prebuilts), qsv instead sets mimalloc's purge_delay
+# to 0 so freed memory returns to the OS immediately; MIMALLOC_PURGE_DELAY overrides it.
 # Set to opt out (RSS-constrained environments or diagnostics).
 # QSV_NO_ALLOC_TUNING = False
 

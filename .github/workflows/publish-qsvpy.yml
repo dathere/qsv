@@ -60,7 +60,8 @@ jobs:
             architecture: x86_64
             # viz_static deliberately absent on Windows - it does not finish a release
             # build inside the 6h job cap. See Cargo.toml's viz_static note.
-            addl-build-args: --features=apply,luau,fetch,self_update,polars,readstat,geocode,to,python,lens,foreach,prompt,magika,color,viz
+            addl-build-args: --features=apply,luau,fetch,self_update,polars,readstat,geocode,to,python,lens,foreach,prompt,magika,color,viz,mimalloc
+            # Windows MSVC: tikv-jemallocator does not support MSVC, so use mimalloc, as in publish.yml.
             default-features: --no-default-features
             addl-qsvlite-features:
             addl-qsvdp-features:

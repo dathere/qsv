@@ -48,11 +48,12 @@ jobs:
             os-name: windows
             target: x86_64-pc-windows-msvc
             architecture: x86_64
-            addl-build-args: --features=apply,fetch,nightly,self_update,polars,geocode,to,lens,prompt,nightly-polars
-            # Windows: jemallocator is not supported on Windows, so we use the system allocator.
+            addl-build-args: --features=apply,fetch,nightly,self_update,polars,geocode,to,lens,prompt,nightly-polars,mimalloc
+            # Windows MSVC: tikv-jemallocator does not support MSVC, so use mimalloc (purge_delay
+            # is set at startup by init_allocator_runtime). Each binary gets it via its feature list.
             default-features: --no-default-features
-            addl-qsvlite-features:
-            addl-qsvdp-features:
+            addl-qsvlite-features: mimalloc
+            addl-qsvdp-features: mimalloc
             addl-rustflags: -C target-cpu=x86-64-v3 -Z unstable-options -C panic=immediate-abort
 
     steps:

@@ -7027,6 +7027,7 @@ dependencies = [
  "jiff 0.2.46",
  "jsonschema",
  "libc",
+ "libmimalloc-sys",
  "log",
  "magika",
  "memchr",

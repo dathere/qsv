@@ -292,9 +292,19 @@ pub fn init_allocator_runtime() {
         },
         Err(_) => 0,
     };
-    // safety: mi_option_get/mi_option_set take the option index and value by value; no
-    // pointers are involved, and mimalloc reads the option on each purge decision.
+    // safety: mi_option_get takes the option index by value and returns a c_long; no pointers
+    // cross the FFI boundary. mimalloc bounds-checks the index (out of range returns 0), so a
+    // wrong index cannot read outside its option table; test_alloc_tuning checks that index 15
+    // really is purge_delay (it must read back the documented 1000 ms default).
     let before = unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) };
+    // safety: mi_option_set takes the index and value by value and is bounds-checked like
+    // mi_option_get (out of range is a no-op). It is documented as not thread safe because it
+    // does a plain store of an aligned `long` into mimalloc's global option table. It runs once,
+    // from main() before any qsv worker threads start; the only other threads that may be alive
+    // are flexi_logger's flush/cleanup threads, whose allocations can read purge_delay
+    // concurrently and see either the old or the new value, both valid. The option is already
+    // initialized (by mimalloc at startup and by the read above), so a concurrent reader cannot
+    // re-initialize it from the environment and undo this store.
     unsafe { libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, value) };
     log::info!("mimalloc purge_delay: {before} -> {value}");
 }

@@ -62,3 +62,41 @@ jobs:
     # `viz` on the musl publish targets.
     - name: Run viz tests (base tier)
       run: cargo test --target x86_64-unknown-linux-musl --verbose --locked --features=apply,fetch,foreach,feature_capable,viz viz
+
+  # aarch64 musl builds jemalloc only with the -mno-outline-atomics workaround that
+  # publish-target.yml's musl prep step applies (see the comment there). Without this job,
+  # a runner-image or toolchain change that breaks the workaround would surface only when
+  # a release build fails.
+  build-aarch64:
+    if: |
+      github.event_name != 'push' ||
+      !contains(github.event.head_commit.message, '(mcp):')
+
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
+
+    steps:
+    - name: build prep for aarch64-unknown-linux-musl
+      run: |
+        sudo apt-get update
+        sudo apt-get install musl-tools musl-dev
+        sudo ln -s /usr/bin/g++ /usr/bin/musl-g++
+    - uses: actions/checkout@v7
+    - name: Installing Rust toolchain
+      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master @ 2026-10-29
+      with:
+        toolchain: stable
+        targets: aarch64-unknown-linux-musl
+    - name: Setup Rust-cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: qsv-aarch64-unknown-linux-musl-cache
+    - name: Run tests (jemalloc on, as in the release)
+      run: cargo test --target aarch64-unknown-linux-musl --verbose --locked --features=lite
+    - name: Check jemalloc is the allocator
+      run: |
+        bin=$(find target/aarch64-unknown-linux-musl/debug -maxdepth 1 -type f -name qsvlite | head -1)
+        "$bin" --version
+        "$bin" --version | grep -q 'jemalloc'

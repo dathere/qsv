@@ -138,6 +138,7 @@ Excel options:
                                There are 3 formats:
                                  * "code": return the error code.
                                     (#DIV/0!; #N/A; #NAME?; #NULL!; #NUM!; #REF!; #VALUE!; #DATA!)
+                                    ODS files may also have their own error text (e.g. Err:502).
                                  * "formula": return the formula, prefixed with '#'.
                                     (e.g. #=A1/B1 where B1 is 0; #=100/0)
                                  * "both": return both error code and the formula.
@@ -1305,9 +1306,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                             if error_format == ErrorFormat::Code {
                                 write!(error_buffer, "{e}").unwrap();
                             } else {
+                                // ODS formulas carry the OpenFormula namespace ("of:=1/0");
+                                // drop it, as qsv adds its own "=" below
                                 cell_formula = sheet_formulas
                                     .get_value((*row_idx, range_start.1 + col_idx as u32))
-                                    .unwrap_or(&formula_get_value_error);
+                                    .map_or(formula_get_value_error.as_str(), |f| {
+                                        f.strip_prefix("of:=").unwrap_or(f)
+                                    });
                                 if error_format == ErrorFormat::Formula {
                                     write!(error_buffer, "#={cell_formula}").unwrap();
                                 } else {

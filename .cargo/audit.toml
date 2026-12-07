@@ -19,11 +19,6 @@ ignore = [
     # Pulled in transitively by polars; clears when polars updates.
     "RUSTSEC-2025-0141",
 
-    # RUSTSEC-2024-0436: paste is unmaintained.
-    #   qsv -> tikv-jemalloc-ctl -> paste
-    # Clears when tikv-jemalloc-ctl updates.
-    "RUSTSEC-2024-0436",
-
     # RUSTSEC-2026-0374: basic-toml is unmaintained.
     #   qsv -> plotly -> askama (default `config` feature) -> askama_macros
     #       -> askama_derive -> basic-toml

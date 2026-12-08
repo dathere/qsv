@@ -729,7 +729,7 @@ describe("path confinement", () => {
     // Options/args whose description mentions files or paths but whose value isn't one
     const NOT_A_PATH = new Set([
       "--agg", "--align", "--cities-url", "--compression", "--delimiter", "--denominator-key",
-      "--denominator-unit", "--feature-id-key", "--feature-name-key", "--filter",
+      "--denominator-unit", "--error-format", "--feature-id-key", "--feature-name-key", "--filter",
       "--group", "--languages", "--quote", "--rnull-values", "--select", "--sentinels-as", "--shard",
       "--table-name", "--template",
       // handled elsewhere: the output_file alias, and luau's inline-or-path scripts

@@ -29,7 +29,7 @@ This directory contains:
 Each skill file provides:
 - **Command specification**: Binary, subcommand, arguments, and options (parsed with qsv-docopt)
 - **Rich descriptions**: Extracted from usage text
-- **Usage examples**: Real usage examples from documentation (263 total)
+- **Usage examples**: Real usage examples from documentation (287 total)
 - **Type information**: Inferred parameter types and validation
 - **Performance hints**: Memory usage, streaming capability, indexing benefits
 - **Links to tests**: For additional context and validation
@@ -141,7 +141,7 @@ npm run mcpb:package
 
 **Total Statistics:**
 - **Skills**: 58 commands
-- **Usage Examples**: 286 from documentation
+- **Usage Examples**: 287 from documentation
 - **Options**: 824 command-line options
 - **Arguments**: 99 positional arguments
 
@@ -471,7 +471,7 @@ MIT
 **Version**: 30.0.0
 **Generator**: `qsv --update-mcp-skills`
 **Skills**: 58 commands
-**Usage Examples**: 263 from documentation
+**Usage Examples**: 287 from documentation
 **Parsing**: qsv-docopt (robust, accurate)
 **Features**: MCP server, filesystem access, type-safe execution
 **Status**: ✅ Production Ready

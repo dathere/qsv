@@ -697,31 +697,76 @@ test('pickFirstValidBinary stops probing at the first valid candidate', () => {
   assert.deepStrictEqual(probed, ['/a', '/b']);
 });
 
+/** Load config in a child process with this PATH (and env), as the Desktop extension does. */
+function detectInChild(pathDirs: string[], extraEnv: NodeJS.ProcessEnv = {}): { path: string; valid: boolean } {
+  const configUrl = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../src/config.js')).href;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: [...pathDirs, '/bin', '/usr/bin'].join(':'),
+    MCPB_EXTENSION_MODE: 'true',
+  };
+  delete env.QSV_MCP_BIN_PATH;
+  Object.assign(env, extraEnv);
+  const out = execFileSync(
+    process.execPath,
+    ['--input-type=module', '-e', `const { config } = await import(${JSON.stringify(configUrl)}); console.log(JSON.stringify({ path: config.qsvBinPath, valid: config.qsvValidation.valid }));`],
+    { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  return JSON.parse(out.trim().split('\n').pop() ?? '{}');
+}
+
+/** A fake binary reporting a version below the minimum. */
+function writeOutdatedBinary(dir: string, name: string): string {
+  const path = join(dir, name);
+  writeFileSync(path, `#!/bin/sh\necho "${name} 1.0.0-mimalloc-polars-0.1.0"\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
 test(
   'auto-detection in extension mode falls through an outdated qsvmcp on PATH to a valid qsv',
   { skip: !QSV_AVAILABLE || process.platform === 'win32' },
   () => {
     const binDir = mkdtempSync(join(tmpdir(), 'qsv-detect-'));
     try {
-      const fakeMcp = join(binDir, 'qsvmcp');
-      writeFileSync(fakeMcp, '#!/bin/sh\necho "qsvmcp 1.0.0-mimalloc-polars-0.1.0"\n');
-      chmodSync(fakeMcp, 0o755);
+      writeOutdatedBinary(binDir, 'qsvmcp');
       symlinkSync(config.qsvBinPath, join(binDir, 'qsv'));
+      assert.deepStrictEqual(detectInChild([binDir]), { path: join(binDir, 'qsv'), valid: true });
+    } finally {
+      rmSync(binDir, { recursive: true, force: true });
+    }
+  },
+);
 
-      const configUrl = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../src/config.js')).href;
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        PATH: `${binDir}:/bin:/usr/bin`,
-        MCPB_EXTENSION_MODE: 'true',
-      };
-      delete env.QSV_MCP_BIN_PATH;
-      const out = execFileSync(
-        process.execPath,
-        ['--input-type=module', '-e', `const { config } = await import(${JSON.stringify(configUrl)}); console.log(JSON.stringify({ path: config.qsvBinPath, valid: config.qsvValidation.valid }));`],
-        { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+test(
+  'auto-detection tries every PATH match of the same name, not just the first',
+  { skip: !QSV_AVAILABLE || process.platform === 'win32' },
+  () => {
+    const oldDir = mkdtempSync(join(tmpdir(), 'qsv-detect-old-'));
+    const newDir = mkdtempSync(join(tmpdir(), 'qsv-detect-new-'));
+    try {
+      writeOutdatedBinary(oldDir, 'qsvmcp');
+      symlinkSync(config.qsvBinPath, join(newDir, 'qsvmcp'));
+      assert.deepStrictEqual(detectInChild([oldDir, newDir]), { path: join(newDir, 'qsvmcp'), valid: true });
+    } finally {
+      rmSync(oldDir, { recursive: true, force: true });
+      rmSync(newDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'an explicit QSV_MCP_BIN_PATH is used as is, with no fallback to a valid binary on PATH',
+  { skip: !QSV_AVAILABLE || process.platform === 'win32' },
+  () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'qsv-detect-explicit-'));
+    try {
+      const outdated = writeOutdatedBinary(binDir, 'qsvmcp-old');
+      symlinkSync(config.qsvBinPath, join(binDir, 'qsv'));
+      assert.deepStrictEqual(
+        detectInChild([binDir], { QSV_MCP_BIN_PATH: outdated }),
+        { path: outdated, valid: false },
       );
-      const result = JSON.parse(out.trim().split('\n').pop() ?? '{}');
-      assert.deepStrictEqual(result, { path: join(binDir, 'qsv'), valid: true });
     } finally {
       rmSync(binDir, { recursive: true, force: true });
     }

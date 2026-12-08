@@ -581,7 +581,7 @@ test("textOutputExt names synthesize JSONL output .jsonl", () => {
   assert.strictEqual(textOutputExt("tojsonl", {}), "csv");
 });
 
-const SYNTH_CSV = "id,name\n" + Array.from({ length: 30 }, (_, i) => `${i},n${i % 5}`).join("\n") + "\n";
+const SYNTH_CSV = `id,name\n${Array.from({ length: 30 }, (_, i) => `${i},n${i % 5}`).join("\n")}\n`;
 
 test(
   "synthesize Parquet without output_file is refused, not written to a text temp file",

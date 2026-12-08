@@ -234,7 +234,7 @@ export function getDetectionDiagnostics() {
 
 /**
  * Yield candidate absolute paths to a qsv binary, in preference order:
- * 1. 'which' ('where' on Windows) for qsvmcp, then qsv
+ * 1. Every PATH match from 'which -a' ('where' on Windows) for qsvmcp, then qsv
  * 2. Common installation locations that run `--version`
  */
 function* qsvBinaryCandidates(): Generator<string> {
@@ -245,16 +245,18 @@ function* qsvBinaryCandidates(): Generator<string> {
   };
   const seen = new Set<string>();
 
-  // Try using which/where first — prefer qsvmcp, then fall back to qsv
-  const command = process.platform === "win32" ? "where" : "which";
+  // Try using which/where first — prefer qsvmcp, then fall back to qsv. Every
+  // PATH match is a candidate (`where` lists them all; `which` needs -a), so an
+  // outdated copy earlier on PATH doesn't hide a compatible one of the same name.
+  const isWindows = process.platform === "win32";
   for (const binName of ["qsvmcp", "qsv"]) {
-    let path: string | undefined;
+    let paths: string[] = [];
     try {
-      const result = execFileSync(command, [binName], {
+      const result = execFileSync(isWindows ? "where" : "which", isWindows ? [binName] : ["-a", binName], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       });
-      path = result.trim().split(/\r?\n/)[0]; // Trim full output first, then split for Windows \r\n
+      paths = result.trim().split(/\r?\n/); // Trim full output first, then split for Windows \r\n
     } catch (error: unknown) {
       // Preserve errors from all attempts for diagnostics
       const errMsg = getErrorMessage(error);
@@ -262,10 +264,12 @@ function* qsvBinaryCandidates(): Generator<string> {
         ? `${lastDetectionDiagnostics.whichError}; ${binName}: ${errMsg}`
         : `${binName}: ${errMsg}`;
     }
-    if (path && !seen.has(path)) {
-      seen.add(path);
-      lastDetectionDiagnostics.whichResult ??= path;
-      yield path;
+    for (const path of paths) {
+      if (path && !seen.has(path)) {
+        seen.add(path);
+        lastDetectionDiagnostics.whichResult ??= path;
+        yield path;
+      }
     }
   }
 

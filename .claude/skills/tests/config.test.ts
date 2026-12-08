@@ -22,7 +22,7 @@ import { QSV_AVAILABLE } from './test-helpers.js';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 test('config has all required properties', () => {
@@ -715,6 +715,12 @@ function detectInChild(pathDirs: string[], extraEnv: NodeJS.ProcessEnv = {}): { 
   return JSON.parse(out.trim().split('\n').pop() ?? '{}');
 }
 
+/** The real qsv as an absolute path: CI sets QSV_MCP_BIN_PATH to a bare `qsv`. */
+function realQsvPath(): string {
+  const p = config.qsvBinPath;
+  return isAbsolute(p) ? p : execFileSync('which', [p], { encoding: 'utf8' }).trim().split('\n')[0];
+}
+
 /** A fake binary reporting a version below the minimum. */
 function writeOutdatedBinary(dir: string, name: string): string {
   const path = join(dir, name);
@@ -730,7 +736,7 @@ test(
     const binDir = mkdtempSync(join(tmpdir(), 'qsv-detect-'));
     try {
       writeOutdatedBinary(binDir, 'qsvmcp');
-      symlinkSync(config.qsvBinPath, join(binDir, 'qsv'));
+      symlinkSync(realQsvPath(), join(binDir, 'qsv'));
       assert.deepStrictEqual(detectInChild([binDir]), { path: join(binDir, 'qsv'), valid: true });
     } finally {
       rmSync(binDir, { recursive: true, force: true });
@@ -746,7 +752,7 @@ test(
     const newDir = mkdtempSync(join(tmpdir(), 'qsv-detect-new-'));
     try {
       writeOutdatedBinary(oldDir, 'qsvmcp');
-      symlinkSync(config.qsvBinPath, join(newDir, 'qsvmcp'));
+      symlinkSync(realQsvPath(), join(newDir, 'qsvmcp'));
       assert.deepStrictEqual(detectInChild([oldDir, newDir]), { path: join(newDir, 'qsvmcp'), valid: true });
     } finally {
       rmSync(oldDir, { recursive: true, force: true });
@@ -762,7 +768,7 @@ test(
     const binDir = mkdtempSync(join(tmpdir(), 'qsv-detect-explicit-'));
     try {
       const outdated = writeOutdatedBinary(binDir, 'qsvmcp-old');
-      symlinkSync(config.qsvBinPath, join(binDir, 'qsv'));
+      symlinkSync(realQsvPath(), join(binDir, 'qsv'));
       assert.deepStrictEqual(
         detectInChild([binDir], { QSV_MCP_BIN_PATH: outdated }),
         { path: outdated, valid: false },

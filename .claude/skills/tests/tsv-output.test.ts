@@ -613,7 +613,8 @@ test(
 
 test(
   "synthesize --model runs without input_file",
-  { skip: !QSV_AVAILABLE },
+  // the released Windows x86_64 qsv is built without synthesize
+  { skip: !QSV_AVAILABLE || !config.qsvValidation.availableCommands?.includes("synthesize") },
   async () => {
     const testDir = await createTestDir("qsv-synth-model");
     const loader = new SkillLoader();

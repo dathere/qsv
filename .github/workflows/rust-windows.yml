@@ -56,4 +56,4 @@ jobs:
       # publish targets ship base `viz` too, so this matches what we release. The viz_static
       # tier still has no Windows coverage; it would need its own paths-filtered job (like
       # rust-viz-static.yml does for Linux), not a bolt-on here.
-      run: cargo test --verbose --locked --no-default-features --features=apply,fetch,foreach,geocode,luau,python,polars,feature_capable,ui,viz,mimalloc
+      run: cargo test --verbose --locked --no-default-features --features=apply,fetch,foreach,geocode,luau,python,polars,feature_capable,ui,viz,mimalloc,synthesize

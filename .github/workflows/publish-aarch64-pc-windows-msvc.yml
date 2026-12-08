@@ -45,7 +45,7 @@ jobs:
             target: aarch64-pc-windows-msvc
             architecture: aarch64
             use-cross: false
-            addl-build-args: --features=apply,fetch,foreach,luau,polars,readstat,self_update,ui,get
+            addl-build-args: --features=apply,fetch,foreach,luau,polars,readstat,self_update,ui,get,synthesize
             # Windows: jemallocator is not supported on Windows, so we use the system allocator.
             default-features: --no-default-features
             addl-qsvlite-features:
@@ -56,7 +56,7 @@ jobs:
             target: aarch64-pc-windows-gnullvm
             architecture: aarch64
             use-cross: false
-            addl-build-args: --features=apply,fetch,foreach,luau,polars,readstat,self_update,ui,get
+            addl-build-args: --features=apply,fetch,foreach,luau,polars,readstat,self_update,ui,get,synthesize
             # Windows: jemallocator is not supported on Windows, so we use the system allocator.
             default-features: --no-default-features
             addl-qsvlite-features:

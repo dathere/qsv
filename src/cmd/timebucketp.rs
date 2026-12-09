@@ -941,7 +941,7 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
                     .into_iter()
                     .flatten(),
             )
-            .chain(std::iter::once(index.clone()))
+            .chain(std::iter::once(index))
             .chain(aggs.iter().map(|a| a.output.clone()));
         let mut empty = DataFrame::new_infer_height(
             names
@@ -971,7 +971,7 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
     match index_dtype {
         DataType::Datetime(unit, tz) if nanos && unit != TimeUnit::Nanoseconds => {
             lf = lf.with_column(
-                col(index.as_str()).cast(DataType::Datetime(TimeUnit::Nanoseconds, tz.clone())),
+                col(index.as_str()).cast(DataType::Datetime(TimeUnit::Nanoseconds, tz)),
             );
         },
         DataType::Date | DataType::Datetime(..) => {},
@@ -1167,8 +1167,7 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
                 by_cols
                     .iter()
                     .map(String::as_str)
-                    .chain(std::iter::once(index.as_str()))
-                    .collect::<Vec<_>>(),
+                    .chain(std::iter::once(index.as_str())),
                 SortMultipleOptions::default(),
             )?
             .upsample_stable(by, index.as_str(), every)?;
@@ -1195,8 +1194,7 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
             by_cols
                 .iter()
                 .map(String::as_str)
-                .chain(std::iter::once(index.as_str()))
-                .collect::<Vec<_>>(),
+                .chain(std::iter::once(index.as_str())),
             SortMultipleOptions::default().with_maintain_order(true),
         )?;
     }

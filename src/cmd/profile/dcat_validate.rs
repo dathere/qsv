@@ -338,12 +338,10 @@ pub fn validate(profile: &ProfileSpec, block: &Value) -> Vec<ProjectionWarning> 
                             .map_or_else(|| property.to_string(), str::to_string)
                             .replace('~', "~0")
                             .replace('/', "~1");
-                        format!("{path}/{prop}")
+                        format!("{path}/{prop}").trim_start_matches('/').to_string()
                     },
-                    _ => path.clone(),
-                }
-                .trim_start_matches('/')
-                .to_string();
+                    _ => path.trim_start_matches('/').to_string(),
+                };
                 let kind = format!("{:?}", err.kind());
                 ProjectionWarning {
                     field,

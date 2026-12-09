@@ -2024,7 +2024,7 @@ dependencies = [
  "petgraph",
  "postgres",
  "qsv-stats",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "regex",
  "rusqlite",
@@ -2609,7 +2609,7 @@ dependencies = [
  "deunicode",
  "dummy",
  "either",
- "rand 0.10.4",
+ "rand 0.10.5",
  "random_color",
  "time",
  "uuid",
@@ -2792,7 +2792,7 @@ dependencies = [
  "crossbeam-channel",
  "crossbeam-queue",
  "flate2",
- "jiff 1.1.0",
+ "jiff 1.1.1",
  "log",
  "thiserror 2.0.21",
 ]
@@ -3428,9 +3428,9 @@ dependencies = [
 
 [[package]]
 name = "hashlink"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
 dependencies = [
  "hashbrown 0.17.1",
 ]
@@ -4063,12 +4063,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
- "jiff-core 1.1.0",
- "jiff-static 1.1.0",
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -4088,9 +4088,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -4109,11 +4109,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core 1.1.0",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -5421,7 +5421,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "percent-encoding",
  "quick-xml 0.41.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "rustls-pki-types",
  "serde",
@@ -5969,7 +5969,7 @@ dependencies = [
  "erased-serde",
  "plotly_derive",
  "plotly_static",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -6001,7 +6001,7 @@ dependencies = [
  "dirs",
  "fantoccini",
  "log",
- "rand 0.10.4",
+ "rand 0.10.5",
  "reqwest",
  "serde",
  "serde_json",
@@ -6092,7 +6092,7 @@ dependencies = [
  "polars-config",
  "polars-error",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "slotmap",
  "tokio",
 ]
@@ -6126,7 +6126,7 @@ dependencies = [
  "polars-buffer",
  "polars-error",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "serde",
  "strength_reduce",
@@ -6173,7 +6173,7 @@ dependencies = [
  "polars-row",
  "polars-schema",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_distr",
  "rayon",
  "regex",
@@ -6259,7 +6259,7 @@ dependencies = [
  "polars-row",
  "polars-time",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "recursive",
  "regex",
@@ -6305,7 +6305,7 @@ dependencies = [
  "polars-parquet",
  "polars-schema",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "regex",
  "reqwest",
@@ -6416,7 +6416,7 @@ dependencies = [
  "polars-error",
  "polars-io",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_distr",
  "thread_local",
  "tokio",
@@ -6449,7 +6449,7 @@ dependencies = [
  "polars-json",
  "polars-schema",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "regex",
  "regex-syntax",
@@ -6656,7 +6656,7 @@ dependencies = [
  "polars-row",
  "polars-time",
  "polars-utils",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rayon",
  "recursive",
  "serde_json",
@@ -6712,7 +6712,7 @@ dependencies = [
  "num-traits",
  "polars-config",
  "polars-error",
- "rand 0.10.4",
+ "rand 0.10.5",
  "raw-cpuid",
  "rayon",
  "regex",
@@ -6778,7 +6778,7 @@ dependencies = [
  "hmac",
  "md-5 0.11.0",
  "memchr",
- "rand 0.10.4",
+ "rand 0.10.5",
  "sha2 0.11.3",
  "stringprep",
 ]
@@ -7073,7 +7073,7 @@ dependencies = [
  "qsv_docopt",
  "qsv_vader_sentiment_analysis",
  "quickcheck",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_hc",
  "rand_xoshiro",
  "rayon",
@@ -7235,7 +7235,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95c589f335db0f6aaa168a7cd27b1fc6920f5e1470c804f814d9cd6e62a0f70b"
 dependencies = [
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -7268,7 +7268,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.4",
  "lru-slab",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -7397,9 +7397,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.4",
@@ -7457,7 +7457,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d431c2703ccf129de4d45253c03f49ebb22b97d6ad79ee3ecfc7e3f4862c1d8"
 dependencies = [
  "num-traits",
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -8496,7 +8496,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.1.0",
+ "jiff 1.1.1",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -9446,7 +9446,7 @@ dependencies = [
  "pin-project-lite",
  "postgres-protocol",
  "postgres-types",
- "rand 0.10.4",
+ "rand 0.10.5",
  "socket2",
  "tokio",
  "tokio-util",

@@ -12852,7 +12852,7 @@ fn strongest_pair(matrix: &[Vec<f64>]) -> Option<(usize, usize, f64)> {
 fn corr_heatmap_trace(
     labels: Vec<String>,
     matrix: Vec<Vec<f64>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     show_scale: bool,
     spearman: bool,
 ) -> Box<dyn Trace> {
@@ -12883,7 +12883,7 @@ fn assoc_heatmap_trace(
     labels: Vec<String>,
     matrix: Vec<Vec<f64>>,
     hover_suffix: Vec<Vec<String>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     show_scale: bool,
 ) -> Box<dyn Trace> {
     heatmap_trace_with_range(
@@ -12911,7 +12911,7 @@ fn assoc_heatmap_trace(
 fn heatmap_trace_with_range(
     labels: Vec<String>,
     matrix: Vec<Vec<f64>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     show_scale: bool,
     zmin: f64,
     zmax: f64,
@@ -39302,7 +39302,7 @@ fn build_smart(
 /// `axes` is `Some`). A perfectly equal distribution would trace this diagonal; the gap below it is
 /// the inequality the Gini measures. `HoverInfo::Skip` keeps it out of the hover, and the global
 /// `show_legend(false)` keeps it off the legend.
-fn lorenz_diagonal_trace(axes: Option<(String, String)>) -> Box<dyn Trace> {
+fn lorenz_diagonal_trace(axes: Option<(&str, &str)>) -> Box<dyn Trace> {
     let mut d = Scatter::new(vec![0.0_f64, 1.0], vec![0.0_f64, 1.0])
         .mode(Mode::Lines)
         .name("equality")
@@ -39313,7 +39313,7 @@ fn lorenz_diagonal_trace(axes: Option<(String, String)>) -> Box<dyn Trace> {
         )
         .hover_info(HoverInfo::Skip);
     if let Some((x, y)) = &axes {
-        d = d.x_axis(x.clone()).y_axis(y.clone());
+        d = d.x_axis(*x).y_axis(*y);
     }
     d
 }
@@ -39321,7 +39321,7 @@ fn lorenz_diagonal_trace(axes: Option<(String, String)>) -> Box<dyn Trace> {
 /// The Hoover marker for a Lorenz panel: a muted dashed vertical segment spanning the curve's
 /// largest gap below the equality diagonal (see `LorenzGap`), from the curve up to the diagonal.
 /// `None` for a panel that isn't a Lorenz curve or has no gap (all values equal).
-fn lorenz_hoover_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<Box<dyn Trace>> {
+fn lorenz_hoover_trace(panel: &Panel, axes: Option<(&str, &str)>) -> Option<Box<dyn Trace>> {
     let PanelKind::Lorenz { hoover, .. } = &panel.kind else {
         return None;
     };
@@ -39344,14 +39344,14 @@ fn lorenz_hoover_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<
         )
         .hover_template(hover);
     if let Some((x, y)) = &axes {
-        h = h.x_axis(x.clone()).y_axis(y.clone());
+        h = h.x_axis(*x).y_axis(*y);
     }
     Some(h)
 }
 
 /// The expected-share line for a `Benford` panel: Benford's `log10(1 + 1/d)` per first digit, a
 /// muted dotted line with markers over the observed bars. `None` for any other panel kind.
-fn benford_expected_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<Box<dyn Trace>> {
+fn benford_expected_trace(panel: &Panel, axes: Option<(&str, &str)>) -> Option<Box<dyn Trace>> {
     let PanelKind::Benford { expected, .. } = &panel.kind else {
         return None;
     };
@@ -39366,7 +39366,7 @@ fn benford_expected_trace(panel: &Panel, axes: Option<(String, String)>) -> Opti
         .marker(Marker::new().color(MUTED_COLOR).size(5))
         .hover_info(HoverInfo::Skip);
     if let Some((x, y)) = &axes {
-        t = t.x_axis(x.clone()).y_axis(y.clone());
+        t = t.x_axis(*x).y_axis(*y);
     }
     Some(t)
 }
@@ -39434,7 +39434,7 @@ fn fmt_coef(v: f64) -> String {
 /// statistic — so it is identical with and without `--smarter`. `None` for any other panel kind,
 /// for a degenerate fit (see `ols_fit`), or when either axis is logarithmic: a straight line in
 /// linear space would render as a curve there and misrepresent the fit.
-fn scatter_fit_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<Box<dyn Trace>> {
+fn scatter_fit_trace(panel: &Panel, axes: Option<(&str, &str)>) -> Option<Box<dyn Trace>> {
     let PanelKind::ScatterPair { xs, ys, .. } = &panel.kind else {
         return None;
     };
@@ -39469,7 +39469,7 @@ fn scatter_fit_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<Bo
     )
     .hover_template(hover);
     if let Some((x, y)) = &axes {
-        t = t.x_axis(x.clone()).y_axis(y.clone());
+        t = t.x_axis(*x).y_axis(*y);
     }
     Some(t)
 }
@@ -39478,7 +39478,7 @@ fn scatter_fit_trace(panel: &Panel, axes: Option<(String, String)>) -> Option<Bo
 fn panel_trace_benford(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::Benford {
         observed, expected, ..
@@ -39507,7 +39507,7 @@ fn panel_trace_benford(
         .hover_text_array(hover)
         .hover_info(HoverInfo::Text);
     if let Some((x, y)) = &axes {
-        t = t.x_axis(x.clone()).y_axis(y.clone());
+        t = t.x_axis(*x).y_axis(*y);
     }
     (t, None, false)
 }
@@ -39528,7 +39528,7 @@ fn panel_trace(
     freq: &FreqMap,
     hist: &HashMap<usize, Vec<f64>>,
     outliers: &HashMap<usize, OutlierStats>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     theme: Option<BuiltinTheme>,
     log_scale: LogScale,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
@@ -39588,7 +39588,7 @@ fn panel_trace(
 fn panel_trace_box_stats(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let log_y;
     let PanelKind::BoxStats {
@@ -39618,7 +39618,7 @@ fn panel_trace_box_stats(
             // statistic line — the column name is already the panel title.
             .hover_info(HoverInfo::Y);
         if let Some((x, y)) = &axes {
-            b = b.x_axis(x.clone()).y_axis(y.clone());
+            b = b.x_axis(*x).y_axis(*y);
         }
         if let Some(l) = lower {
             // clamp a non-positive lower whisker up to q1 on a log axis (issue #4219)
@@ -39643,7 +39643,7 @@ fn panel_trace_box_raw(
     panel: &Panel,
     color: &'static str,
     hist: &HashMap<usize, Vec<f64>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let log_y;
     let PanelKind::BoxRaw { idx, points } = &panel.kind else {
@@ -39666,7 +39666,7 @@ fn panel_trace_box_raw(
             // statistic line — the column name is already the panel title.
             .hover_info(HoverInfo::Y);
         if let Some((x, y)) = &axes {
-            b = b.x_axis(x.clone()).y_axis(y.clone());
+            b = b.x_axis(*x).y_axis(*y);
         }
         if let Some((fill, outline)) = log_distribution_body_cue(log_y) {
             b = b.fill_color(fill).line(Line::new().color(outline));
@@ -39681,7 +39681,7 @@ fn panel_trace_violin(
     panel: &Panel,
     color: &'static str,
     hist: &HashMap<usize, Vec<f64>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let log_y;
     let PanelKind::Violin { idx, points, .. } = &panel.kind else {
@@ -39713,7 +39713,7 @@ fn panel_trace_violin(
             // ...)" which repeats the (long) column name — it's already the panel title.
             .hover_info(HoverInfo::Y);
         if let Some((x, y)) = &axes {
-            v = v.x_axis(x.clone()).y_axis(y.clone());
+            v = v.x_axis(*x).y_axis(*y);
         }
         if let Some((fill, outline)) = log_distribution_body_cue(log_y) {
             v = v.fill_color(fill).line(Line::new().color(outline));
@@ -39727,7 +39727,7 @@ fn panel_trace_violin(
 fn panel_trace_grouped_violin(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::GroupedViolin {
         groups,
@@ -39754,7 +39754,7 @@ fn panel_trace_grouped_violin(
             // above) so a bounded/discrete measure can't render density past a natural limit.
             .span_mode(SpanMode::Hard);
         if let Some((x, y)) = &axes {
-            v = v.x_axis(x.clone()).y_axis(y.clone());
+            v = v.x_axis(*x).y_axis(*y);
         }
         v
     };
@@ -39766,7 +39766,7 @@ fn panel_trace_box_outliers(
     panel: &Panel,
     color: &'static str,
     outliers: &HashMap<usize, OutlierStats>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let log_y;
     let PanelKind::BoxOutliers {
@@ -39813,7 +39813,7 @@ fn panel_trace_box_outliers(
             b = b.mean(vec![*m]);
         }
         if let Some((x, y)) = &axes {
-            b = b.x_axis(x.clone()).y_axis(y.clone());
+            b = b.x_axis(*x).y_axis(*y);
         }
         if let Some((fill, outline)) = log_distribution_body_cue(log_y) {
             b = b.fill_color(fill).line(Line::new().color(outline));
@@ -39828,7 +39828,7 @@ fn panel_trace_freq_bar(
     panel: &Panel,
     color: &'static str,
     freq: &FreqMap,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     theme: Option<BuiltinTheme>,
     log_scale: LogScale,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
@@ -39898,7 +39898,7 @@ fn panel_trace_freq_bar(
             .clip_on_axis(false)
             .text_font(label_font);
         if let Some((x, y)) = &axes {
-            bar = bar.x_axis(x.clone()).y_axis(y.clone());
+            bar = bar.x_axis(*x).y_axis(*y);
         }
         bar
     };
@@ -39910,7 +39910,7 @@ fn panel_trace_histogram(
     panel: &Panel,
     color: &'static str,
     hist: &HashMap<usize, Vec<f64>>,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::Histogram { idx } = &panel.kind else {
         unreachable!("panel_trace dispatches on panel.kind")
@@ -39937,7 +39937,7 @@ fn panel_trace_histogram(
             .marker(Marker::new().color(color))
             .hover_template(hover);
         if let Some((x, y)) = &axes {
-            h = h.x_axis(x.clone()).y_axis(y.clone());
+            h = h.x_axis(*x).y_axis(*y);
         }
         h
     };
@@ -39948,7 +39948,7 @@ fn panel_trace_histogram(
 fn panel_trace_time_series(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::TimeSeries {
         y_label,
@@ -39965,7 +39965,7 @@ fn panel_trace_time_series(
             .name(escape_hover(y_label.as_str()))
             .line(Line::new().color(color));
         if let Some((x, y)) = &axes {
-            t = t.x_axis(x.clone()).y_axis(y.clone());
+            t = t.x_axis(*x).y_axis(*y);
         }
         t
     };
@@ -39976,7 +39976,7 @@ fn panel_trace_time_series(
 fn panel_trace_scatter_pair(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::ScatterPair {
         xs,
@@ -40034,7 +40034,7 @@ fn panel_trace_scatter_pair(
             .hover_text_array(hover)
             .hover_info(HoverInfo::Text);
         if let Some((x, y)) = &axes {
-            t = t.x_axis(x.clone()).y_axis(y.clone());
+            t = t.x_axis(*x).y_axis(*y);
         }
         t
     };
@@ -40045,7 +40045,7 @@ fn panel_trace_scatter_pair(
 fn panel_trace_lorenz(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::Lorenz {
         pop,
@@ -40067,7 +40067,7 @@ fn panel_trace_lorenz(
             .line(Line::new().color(color))
             .hover_template(hover);
         if let Some((x, y)) = &axes {
-            t = t.x_axis(x.clone()).y_axis(y.clone());
+            t = t.x_axis(*x).y_axis(*y);
         }
         t
     };
@@ -40078,7 +40078,7 @@ fn panel_trace_lorenz(
 fn panel_trace_funnel_bridge(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let bar_max: Option<f64>;
     let PanelKind::Funnel {
@@ -40223,7 +40223,7 @@ fn panel_trace_funnel_bridge(
             .hover_text_array(hover)
             .hover_template("%{hovertext}<extra></extra>");
         if let Some((x, y)) = &axes {
-            w = w.x_axis(x.clone()).y_axis(y.clone());
+            w = w.x_axis(*x).y_axis(*y);
         }
         w
     };
@@ -40234,7 +40234,7 @@ fn panel_trace_funnel_bridge(
 fn panel_trace_funnel(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::Funnel {
         stages,
@@ -40324,7 +40324,7 @@ fn panel_trace_funnel(
             .hover_text_array(hover)
             .hover_template("%{hovertext}<extra></extra>");
         if let Some((x, y)) = &axes {
-            f = f.x_axis(x.clone()).y_axis(y.clone());
+            f = f.x_axis(*x).y_axis(*y);
         }
         f
     };
@@ -40334,7 +40334,7 @@ fn panel_trace_funnel(
 #[inline(never)]
 fn panel_trace_contour_pair(
     panel: &Panel,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::ContourPair {
         x,
@@ -40356,7 +40356,7 @@ fn panel_trace_contour_pair(
             .name(&escape_hover(&panel.name))
             .hover_template(&hover);
         if let Some((xa, ya)) = &axes {
-            c = c.x_axis(xa.as_str()).y_axis(ya.as_str());
+            c = c.x_axis(*xa).y_axis(*ya);
         }
         c
     };
@@ -40366,7 +40366,7 @@ fn panel_trace_contour_pair(
 #[inline(never)]
 fn panel_trace_corr_heatmap(
     panel: &Panel,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::CorrHeatmap {
         labels,
@@ -40379,7 +40379,7 @@ fn panel_trace_corr_heatmap(
     let trace: Box<dyn Trace> = corr_heatmap_trace(
         truncate_labels_unique(labels, CORR_LABEL_MAX_CHARS),
         matrix.clone(),
-        axes.clone(),
+        axes,
         // standalone (inline) panels show the colorbar; grid panels use in-cell labels
         axes.is_none(),
         *spearman,
@@ -40390,7 +40390,7 @@ fn panel_trace_corr_heatmap(
 #[inline(never)]
 fn panel_trace_assoc_heatmap(
     panel: &Panel,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::AssocHeatmap {
         labels,
@@ -40404,7 +40404,7 @@ fn panel_trace_assoc_heatmap(
         truncate_labels_unique(labels, CORR_LABEL_MAX_CHARS),
         matrix.clone(),
         hover_suffix.clone(),
-        axes.clone(),
+        axes,
         // standalone (inline) panels show the colorbar; grid panels use in-cell labels
         axes.is_none(),
     );
@@ -40414,7 +40414,7 @@ fn panel_trace_assoc_heatmap(
 #[inline(never)]
 fn panel_trace_top_relationships(
     panel: &Panel,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
     let PanelKind::TopRelationships {
         labels,
@@ -40495,7 +40495,7 @@ fn panel_trace_top_relationships(
             )
             .hover_template_array(templates);
         if let Some((x, y)) = &axes {
-            sc = sc.x_axis(x.clone()).y_axis(y.clone());
+            sc = sc.x_axis(*x).y_axis(*y);
         }
         sc
     };
@@ -40506,7 +40506,7 @@ fn panel_trace_top_relationships(
 fn panel_trace_measure_by_dim(
     panel: &Panel,
     color: &'static str,
-    axes: Option<(String, String)>,
+    axes: Option<(&str, &str)>,
     theme: Option<BuiltinTheme>,
     log_scale: LogScale,
 ) -> (Box<dyn Trace>, Option<f64>, bool) {
@@ -40552,7 +40552,7 @@ fn panel_trace_measure_by_dim(
             .clip_on_axis(false)
             .text_font(label_font);
         if let Some((x, y)) = &axes {
-            bar = bar.x_axis(x.clone()).y_axis(y.clone());
+            bar = bar.x_axis(*x).y_axis(*y);
         }
         bar
     };
@@ -40999,31 +40999,25 @@ fn smart_grid_parts(
             PanelKind::TimeSeries { categorical, .. } => (!*categorical, *categorical),
             _ => (false, false),
         };
+        let cell_axes = Some((xref.as_str(), yref.as_str()));
         let (trace, bar_max, log_y) = panel_trace(
-            panel,
-            color,
-            freq,
-            hist,
-            outliers,
-            Some((xref.clone(), yref.clone())),
-            theme,
-            log_scale,
+            panel, color, freq, hist, outliers, cell_axes, theme, log_scale,
         );
         traces.push(trace);
         // a Lorenz panel needs its equality-diagonal reference line as a second trace, bound to
         // this cell's axes.
         if matches!(panel.kind, PanelKind::Lorenz { .. }) {
-            traces.push(lorenz_diagonal_trace(Some((xref.clone(), yref.clone()))));
-            if let Some(h) = lorenz_hoover_trace(panel, Some((xref.clone(), yref.clone()))) {
+            traces.push(lorenz_diagonal_trace(cell_axes));
+            if let Some(h) = lorenz_hoover_trace(panel, cell_axes) {
                 traces.push(h);
             }
         }
         // the Benford panel's expected-share line and the ScatterPair fit line are second traces
         // bound to this cell's axes too.
-        if let Some(t) = benford_expected_trace(panel, Some((xref.clone(), yref.clone()))) {
+        if let Some(t) = benford_expected_trace(panel, cell_axes) {
             traces.push(t);
         }
-        if let Some(t) = scatter_fit_trace(panel, Some((xref.clone(), yref.clone()))) {
+        if let Some(t) = scatter_fit_trace(panel, cell_axes) {
             traces.push(t);
         }
 

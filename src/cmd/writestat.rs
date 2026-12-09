@@ -831,6 +831,7 @@ fn has_nanoseconds(cell: &str) -> bool {
         .is_some_and(|(_, fraction)| fraction.len() > 6 && fraction[6..].bytes().any(|b| b != b'0'))
 }
 
+#[derive(Clone, Copy)]
 enum Temporal {
     Date,
     DateTime,

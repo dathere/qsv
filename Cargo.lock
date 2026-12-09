@@ -1987,7 +1987,7 @@ dependencies = [
 [[package]]
 name = "csvlens"
 version = "0.15.1"
-source = "git+https://github.com/jqnatividad/csvlens?branch=deps-bump-2026-11#8e2e429967a4b1f9b2f3b9796149d1cf4c442b22"
+source = "git+https://github.com/YS-L/csvlens?rev=beaa0e92947aaa9cefaae0b47f315f5f1ee2488c#beaa0e92947aaa9cefaae0b47f315f5f1ee2488c"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -2784,9 +2784,9 @@ dependencies = [
 
 [[package]]
 name = "flexi_logger"
-version = "0.32.0"
+version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e87b74024da93123949cca26cb6e366744234fdd4d7914eb3dfeab0baa82d51"
+checksum = "9f16bd8e493545103b4a179ab70c982156be0da3247bac92cc0e3d2a4416b3ae"
 dependencies = [
  "core_affinity",
  "crossbeam-channel",

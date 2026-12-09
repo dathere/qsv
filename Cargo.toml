@@ -574,10 +574,8 @@ csv-index = { git = "https://github.com/dathere/rust-csv", branch = "qsv-tuned" 
 # csv-core = { path = "../rust-csv/csv-core" }
 # csv-index = { path = "../rust-csv/csv-index" }
 
-# use our patched fork of csvlens until our PR is merged and released
-# https://github.com/YS-L/csvlens/pull/213 (arrow 60, clap-cargo 0.19). #196 and #202 are merged
-# but unreleased since 0.15.1; release ETA asked in https://github.com/YS-L/csvlens/issues/206
-csvlens = { git = "https://github.com/jqnatividad/csvlens", branch = "deps-bump-2026-11" }
+# use upstream csvlens now that our PR has been merged until the next release
+csvlens = { git = "https://github.com/YS-L/csvlens", rev = "beaa0e92947aaa9cefaae0b47f315f5f1ee2488c" }
 
 # use our patched fork of csvs_convert to bump dependencies until our PR is merged
 # https://github.com/kindly/csvs_convert/pull/23 (qsv-stats instead of streaming-stats, zip 9)

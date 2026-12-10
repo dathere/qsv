@@ -230,8 +230,10 @@ stats options:
                                          is used instead: bounded relative value error,
                                          ~250KB per numeric column, and identical results
                                          for any --jobs value on the same file. Weights
-                                         below ~5e-7 x the median weight of the first
-                                         10,000 rows are ignored with a warning.
+                                         are scaled by the median of a 10,000-row sample
+                                         (the first rows, or rows spread over the whole
+                                         file if it is indexed); weights below ~5e-7 x
+                                         that median are ignored with a warning.
                                          Restrictions:
                                            * --mad is disabled with a warning under approx.
                                            * Unweighted results may differ slightly across
@@ -2439,38 +2441,69 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             // output is written; tiny dropped weights are negligible and only warn.
             #[cfg(not(target_endian = "big"))]
             {
+                let auto = UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed);
+                let sample_kind = UDD_SAMPLE_KIND.load(std::sync::atomic::Ordering::Relaxed);
+                // only a first-rows sample of a larger file can be improved by indexing it
+                let can_index = sample_kind == UDD_SAMPLE_FIRST_ROWS;
+                let sample = match sample_kind {
+                    UDD_SAMPLE_SPREAD => {
+                        format!("{UDD_SCALE_SAMPLE_ROWS} rows sampled across the indexed file")
+                    },
+                    UDD_SAMPLE_WHOLE_FILE => "all its rows".to_string(),
+                    _ => format!("its first {UDD_SCALE_SAMPLE_ROWS} rows"),
+                };
+                // exact is the path that just ran out of memory when approx was auto-enabled,
+                // and indexing only helps when the sample was not already spread over the file
+                let auto_note = if auto {
+                    " --quantile-method approx was auto-enabled because exact quantiles would not \
+                     fit in memory."
+                } else {
+                    ""
+                };
                 let overflowed = UDD_WEIGHTS_OVERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
                 if overflowed > 0 {
-                    let advice = if UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-                        "--quantile-method approx was auto-enabled because exact quantiles would \
-                         not fit in memory. Shuffle the rows so the first rows are representative \
-                         of the weights, or drop the quantile statistics."
+                    let fallback = if auto {
+                        "drop the quantile statistics"
                     } else {
-                        "Use --quantile-method exact, or shuffle the rows so the first rows are \
-                         representative of the weights."
+                        "use --quantile-method exact"
+                    };
+                    let advice = if !can_index {
+                        let mut f = fallback.to_string();
+                        f[..1].make_ascii_uppercase();
+                        format!(" {f}.")
+                    } else {
+                        format!(
+                            " Index the file (qsv index) so the sample spans the whole file, or \
+                             {fallback}."
+                        )
                     };
                     return fail_clierror!(
                         "--quantile-method approx: {overflowed} weight value(s) (counted per \
                          column) would overflow the weighted quantile sketch, because a column's \
-                         total weight is too large relative to the typical weight of its first \
-                         {UDD_SCALE_SAMPLE_ROWS} rows. {advice}"
+                         total weight is too large relative to the median weight of \
+                         {sample}.{auto_note}{advice}"
                     );
                 }
                 let underflowed =
                     UDD_WEIGHTS_UNDERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
                 if underflowed > 0 {
-                    let advice = if UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-                        "(--quantile-method approx was auto-enabled because exact quantiles would \
-                         not fit in memory.) Shuffle the rows so the first rows are representative \
-                         of the weights to include them."
-                    } else {
-                        "Use --quantile-method exact, or shuffle the rows so the first rows are \
-                         representative of the weights, to include them."
+                    let advice = match (!can_index, auto) {
+                        (true, true) => String::new(),
+                        (true, false) => {
+                            " Use --quantile-method exact to include them.".to_string()
+                        },
+                        (false, true) => " Index the file (qsv index) so the sample spans the \
+                                          whole file."
+                            .to_string(),
+                        (false, false) => " Index the file (qsv index) so the sample spans the \
+                                           whole file, or use --quantile-method exact to include \
+                                           them."
+                            .to_string(),
                     };
                     wwarn!(
                         "--quantile-method approx: ignored {underflowed} weight value(s) (counted \
-                         per column) smaller than ~5e-7 x the median weight of the first \
-                         {UDD_SCALE_SAMPLE_ROWS} rows. {advice}"
+                         per column) smaller than ~5e-7 x the median weight of \
+                         {sample}.{auto_note}{advice}"
                     );
                 }
             }
@@ -4564,10 +4597,11 @@ const UDD_MAX_BUCKETS: u32 = 4096;
 /// uniform scaling of all weights, so only the RANGE matters, and u64 gives ~2^64 of it: a
 /// fixed scale would have to trade tiny weights (weights normalized to sum to 1 rounded to 0,
 /// leaving blank quantiles) against huge ones. Instead the scale is chosen from the data: the
-/// median positive weight among the first `UDD_SCALE_SAMPLE_ROWS` rows is mapped to
-/// ~2^`UDD_MEDIAN_WEIGHT_LOG2`. Every chunk of a run reads the same first rows (stdin is spooled
-/// to a file first), so every chunk gets the same scale and their sketches merge. That keeps
-/// weights down to ~2^-21 (~5e-7) x the median and a column total of up to ~2^43 x the median.
+/// median positive weight of a `UDD_SCALE_SAMPLE_ROWS`-row sample (see `init_udd_weight_scale`)
+/// is mapped to ~2^`UDD_MEDIAN_WEIGHT_LOG2`. The scale is computed once per run (stdin is
+/// spooled to a file first), so every chunk gets the same scale and their sketches merge. That
+/// keeps weights down to ~2^-21 (~5e-7) x the median and a column total of up to ~2^43 x the
+/// median.
 #[cfg(not(target_endian = "big"))]
 const UDD_SCALE_SAMPLE_ROWS: usize = 10_000;
 #[cfg(not(target_endian = "big"))]
@@ -4588,6 +4622,16 @@ static UDD_WEIGHTS_OVERFLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// memory.
 #[cfg(not(target_endian = "big"))]
 static UDD_AUTO_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which rows the weight-scale sample came from, for the overflow/underflow messages: only a
+/// first-rows sample of a larger file is worth suggesting `qsv index` for.
+#[cfg(not(target_endian = "big"))]
+static UDD_SAMPLE_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_FIRST_ROWS: u8 = 0;
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_SPREAD: u8 = 1;
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_WHOLE_FILE: u8 = 2;
 
 /// Power-of-two scale mapping the median of `weights` (positive, finite) to
 /// ~2^`UDD_MEDIAN_WEIGHT_LOG2`. Falls back to that scale for a unit median when empty.
@@ -4604,21 +4648,57 @@ fn udd_scale_for(weights: &mut [f64]) -> f64 {
     2f64.powi((UDD_MEDIAN_WEIGHT_LOG2 - median_log2).clamp(-1000, 1000))
 }
 
-/// Samples the weight column of the first `UDD_SCALE_SAMPLE_ROWS` rows and sets
-/// `UDD_WEIGHT_SCALE`. Only needed for `--quantile-method approx` with `--weight`.
+/// Samples `UDD_SCALE_SAMPLE_ROWS` weights and sets `UDD_WEIGHT_SCALE`. Only needed for
+/// `--quantile-method approx` with `--weight`.
+///
+/// With an index, the sample is evenly spaced over the whole file, so a file sorted by
+/// weight still yields its typical weight. Evenly spaced (not random) rows keep the scale,
+/// and so the output, reproducible run to run. Without an index, the first rows are used.
+/// Either way the scale is computed once per run, so every chunk shares it. Because the scale
+/// is a power of two of the median's rounded log2, both samples usually pick the same scale;
+/// they differ only when the first rows are unrepresentative.
 #[cfg(not(target_endian = "big"))]
 fn init_udd_weight_scale(rconfig: &Config, weight_idx: usize) -> CliResult<()> {
-    let mut rdr = rconfig.reader()?;
     let mut record = csv::ByteRecord::new();
     let mut weights = Vec::with_capacity(UDD_SCALE_SAMPLE_ROWS);
-    let mut rows = 0;
-    while rows < UDD_SCALE_SAMPLE_ROWS && rdr.read_byte_record(&mut record)? {
-        rows += 1;
-        // same parse as add_row, and the same `> 0.0` filter as the sketch itself
-        let w = parse_weight(&record, weight_idx);
+    // same parse as add_row, and the same `> 0.0` filter as the sketch itself
+    let mut sample = |record: &csv::ByteRecord| {
+        let w = parse_weight(record, weight_idx);
         if w > 0.0 {
             weights.push(w);
         }
+    };
+
+    let sample_rows = UDD_SCALE_SAMPLE_ROWS as u64;
+    if let Some(mut idx) = rconfig.indexed()?
+        && idx.count() > sample_rows
+    {
+        let count = idx.count();
+        UDD_SAMPLE_KIND.store(UDD_SAMPLE_SPREAD, std::sync::atomic::Ordering::Relaxed);
+        for k in 0..sample_rows {
+            // k * count / sample_rows < count; u128 rules out overflow of the product
+            #[allow(clippy::cast_possible_truncation)]
+            let row = (u128::from(k) * u128::from(count) / u128::from(sample_rows)) as u64;
+            idx.seek(row)?;
+            if !idx.read_byte_record(&mut record)? {
+                break;
+            }
+            sample(&record);
+        }
+    } else {
+        let mut rdr = rconfig.reader()?;
+        let mut rows = 0;
+        while rows < UDD_SCALE_SAMPLE_ROWS && rdr.read_byte_record(&mut record)? {
+            rows += 1;
+            sample(&record);
+        }
+        let more_rows = rows == UDD_SCALE_SAMPLE_ROWS && rdr.read_byte_record(&mut record)?;
+        let kind = if more_rows {
+            UDD_SAMPLE_FIRST_ROWS
+        } else {
+            UDD_SAMPLE_WHOLE_FILE
+        };
+        UDD_SAMPLE_KIND.store(kind, std::sync::atomic::Ordering::Relaxed);
     }
     let _ = UDD_WEIGHT_SCALE.set(udd_scale_for(&mut weights));
     Ok(())

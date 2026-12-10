@@ -7098,6 +7098,52 @@ fn stats_quantile_method_approx_with_weight_overflow_fails() {
 }
 
 #[test]
+fn stats_quantile_method_approx_with_weight_samples_indexed_file() {
+    // Weights rise log-uniformly from 1e-6 to 1e8, sorted ascending. The first 10,000 rows
+    // suggest a tiny typical weight, so the scale overflows on the heavy tail. With an index,
+    // the scale sample is spread over the whole file and finds the true typical weight.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_samples_indexed_file");
+    let n = 30_000_u32;
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 0..n {
+        let w = 10f64.powf(-6.0 + 14.0 * f64::from(i) / f64::from(n - 1));
+        rows.push(vec![((i * 7919) % 30_011).to_string(), format!("{w:e}")]);
+    }
+    wrk.create("data.csv", rows);
+
+    let unindexed = udd_weighted_quartiles_cmd(&wrk).output().unwrap();
+    assert!(
+        !unindexed.status.success(),
+        "an unindexed weight-sorted file should overflow"
+    );
+    let stderr = String::from_utf8_lossy(&unindexed.stderr);
+    assert!(
+        stderr.contains("qsv index"),
+        "overflow error should suggest indexing, got: {stderr}"
+    );
+
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+
+    let mut exact = wrk.command("stats");
+    exact
+        .arg("--quartiles")
+        .args(["--quantile-method", "exact"])
+        .args(["--weight", "w"])
+        .arg("data.csv");
+    let (eh, er) = udd_stats_row(&mut exact);
+    let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+    for name in ["q1", "q2_median", "q3"] {
+        let (est, ex) = (udd_stat(&h, &r, name), udd_stat(&eh, &er, name));
+        assert!(
+            (est - ex).abs() / ex < 0.01,
+            "indexed weighted approx {name} = {est} not within 1% of exact {ex}"
+        );
+    }
+}
+
+#[test]
 fn stats_quantile_method_approx_with_weight_warns_on_dropped_tiny_weights() {
     // Weights below ~5e-7 x the median weight round to zero. They are negligible, so the
     // run succeeds, but it must say so.

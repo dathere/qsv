@@ -5226,21 +5226,6 @@ fn float_decimal_places(value: f64) -> u16 {
 ///   Tukey fences of a wide-spread date column can reach
 /// * **`TDateTime`**: Returns full RFC3339 format with time and timezone
 /// * **Invalid Timestamps**: Returns default RFC3339 format for invalid timestamps
-/// Snaps an approx-quantile estimate for a `Date` column to the nearest day.
-///
-/// Date values are UTC-midnight epoch-ms, but the t-digest returns an interpolated estimate,
-/// not an observed value. One that landed hours before midnight was truncated by the date
-/// formatting to the PREVIOUS day. Snapping before the fences, IQR and skewness are derived
-/// keeps them consistent with the dates shown.
-#[inline]
-fn snap_approx_date(estimate: f64, typ: FieldType) -> f64 {
-    if typ == TDate {
-        (estimate / MS_IN_DAY).round() * MS_IN_DAY
-    } else {
-        estimate
-    }
-}
-
 #[inline]
 fn timestamp_ms_to_rfc3339(timestamp: i64, typ: FieldType) -> String {
     let date_val = chrono::DateTime::from_timestamp_millis(timestamp)
@@ -5258,6 +5243,21 @@ fn timestamp_ms_to_rfc3339(timestamp: i64, typ: FieldType) -> String {
         return date_val.split('T').next().unwrap_or(&date_val).to_string();
     }
     date_val
+}
+
+/// Snaps an approx-quantile estimate for a `Date` column to the nearest day.
+///
+/// Date values are UTC-midnight epoch-ms, but the t-digest returns an interpolated estimate,
+/// not an observed value. One that landed hours before midnight was truncated by the date
+/// formatting to the PREVIOUS day. Snapping before the fences, IQR and skewness are derived
+/// keeps them consistent with the dates shown.
+#[inline]
+fn snap_approx_date(estimate: f64, typ: FieldType) -> f64 {
+    if typ == TDate {
+        (estimate / MS_IN_DAY).round() * MS_IN_DAY
+    } else {
+        estimate
+    }
 }
 
 impl Stats {

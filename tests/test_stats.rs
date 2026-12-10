@@ -7315,6 +7315,43 @@ fn stats_quantile_method_approx_with_weight_unindexed_pipeline() {
 }
 
 #[test]
+fn stats_quantile_method_approx_unindexed_pipeline() {
+    // Unweighted approx (t-digest) on the unindexed --jobs >= 2 path also applies its updates on
+    // the QuantileOffload helper thread. t-digest state is ORDER-DEPENDENT, so this matching
+    // --jobs 1 exactly shows the helper applies each column's values in file order.
+    let wrk = Workdir::new("stats_quantile_method_approx_unindexed_pipeline");
+    let mut rows = vec![svec!["a", "b", "c"]];
+    for i in 1..=50_500_u32 {
+        rows.push(vec![
+            format!("{}.{}", (i * 7919) % 50_021, i % 89),
+            ((u64::from(i) * 104_729) % 1_000_003).to_string(),
+            format!("{}", f64::from(i % 777).sqrt()),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let run = |jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--quartiles")
+            .arg("--percentiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--jobs", jobs])
+            .arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats --jobs {jobs} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(
+        run("1"),
+        run("2"),
+        "pipelined (offloaded) t-digest output differs from --jobs 1"
+    );
+}
+
+#[test]
 fn stats_quantile_method_approx_with_weight_pipeline_overflow_and_underflow() {
     // The offloaded updates still count overflow/underflow: run() must fail / warn exactly
     // as with inline updates.

@@ -3610,11 +3610,12 @@ impl Args {
         let sel_len = sel.len();
         let mut stats = self.new_stats(sel_len, expected_rows);
 
-        // weighted approx quantiles: apply the UDDSketch updates on a helper thread, so they
-        // overlap this (bottleneck) consumer thread instead of adding to it. See UddOffload.
-        let udd_offload = UddOffload::take(&mut stats, BATCH_SIZE);
-        let udd_cols = udd_offload.cols.clone();
-        let (udd_tx, udd_rx) = crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
+        // approx quantiles: apply the sketch updates on a helper thread, so they overlap this
+        // (bottleneck) consumer thread instead of adding to it. See QuantileOffload.
+        let quantile_offload = QuantileOffload::take(&mut stats, BATCH_SIZE);
+        let quantile_cols = quantile_offload.cols.clone();
+        let (quantile_tx, quantile_rx) =
+            crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
 
         // safety: we know INFER_DATE_FLAGS is Some because we called init_date_inference
         let infer_date_flags = INFER_DATE_FLAGS.get().unwrap();
@@ -3674,8 +3675,8 @@ impl Args {
                 None
             });
 
-            let udd_helper =
-                (!udd_offload.is_empty()).then(|| s.spawn(move || udd_offload.apply(udd_rx)));
+            let quantile_helper = (!quantile_offload.is_empty())
+                .then(|| s.spawn(move || quantile_offload.apply(quantile_rx)));
 
             // consumer (this thread): the same per-row hot loop as compute()
             for (batch, n) in &full_rx {
@@ -3693,16 +3694,16 @@ impl Args {
                 }
                 // recycle the batch; fails only after the reader exited at EOF
                 let _ = empty_tx.send(batch);
-                if udd_helper.is_some() {
+                if quantile_helper.is_some() {
                     // fails only if the helper panicked; its join below re-raises the panic
-                    let _ = udd_tx.send(UddOffload::drain(&udd_cols, &mut stats));
+                    let _ = quantile_tx.send(QuantileOffload::drain(&quantile_cols, &mut stats));
                 }
             }
 
             // every batch, including the last, was drained above. Dropping the sender ends the
             // helper's loop, so this join cannot block; then put the real sketches back.
-            drop(udd_tx);
-            if let Some(helper) = udd_helper {
+            drop(quantile_tx);
+            if let Some(helper) = quantile_helper {
                 match helper.join() {
                     Ok(offload) => offload.restore(&mut stats),
                     Err(panic_payload) => std::panic::resume_unwind(panic_payload),
@@ -4788,9 +4789,9 @@ fn parse_weight(row: &csv::ByteRecord, widx: usize) -> f64 {
 ///   `UDDSketch` does, and its state is identical regardless of input order, partitioning or merge
 ///   order, so parallel runs are reproducible.
 /// * `Deferred` - a placeholder that only buffers `(value, weight)` updates while the column's real
-///   `Udd` sketch is applied on a helper thread. It exists only inside `compute_pipelined` (see
-///   `UddOffload`), which restores the real sketch before returning, so it is never read, merged or
-///   cloned.
+///   `TDigest`/`Udd` sketch is applied on a helper thread. It exists only inside
+///   `compute_pipelined` (see `QuantileOffload`), which restores the real sketch before returning,
+///   so it is never read, merged or cloned.
 #[cfg(not(target_endian = "big"))]
 #[derive(Clone)]
 enum QuantileSketch {
@@ -4805,7 +4806,7 @@ impl QuantileSketch {
     fn update(&mut self, value: f64, weight: f64) {
         match self {
             Self::TDigest(td) => td.update(value),
-            // the helper thread applies these through the `Udd` arm below, in the same order
+            // the helper thread applies these through the real sketch's arm, in the same order
             Self::Deferred(buf) => buf.push((value, weight)),
             Self::Udd(udd) => {
                 // Same `weight > 0.0` gate as the exact weighted buffer (it also rejects NaN).
@@ -4844,7 +4845,7 @@ impl QuantileSketch {
         match self {
             Self::TDigest(td) => td.quantile(rank),
             Self::Udd(udd) => udd.quantile(rank),
-            Self::Deferred(_) => unreachable!("UddOffload restores sketches before any read"),
+            Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
         }
     }
 
@@ -4853,7 +4854,7 @@ impl QuantileSketch {
         match self {
             Self::TDigest(td) => td.quantiles(ranks),
             Self::Udd(udd) => udd.quantiles(ranks),
-            Self::Deferred(_) => unreachable!("UddOffload restores sketches before any read"),
+            Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
         }
     }
 
@@ -4874,32 +4875,37 @@ impl QuantileSketch {
     }
 }
 
-/// Moves weighted approx-quantile (`UDDSketch`) updates off `compute_pipelined`'s consumer
-/// thread, which is the unindexed path's bottleneck (the reader thread mostly waits on it).
+/// Moves approx-quantile sketch updates (t-digest, or `UDDSketch` under `--weight`) off
+/// `compute_pipelined`'s consumer thread, which is the unindexed path's bottleneck (the reader
+/// thread mostly waits on it).
 ///
-/// `take` swaps each `Udd` column's sketch for a `Deferred` buffer. After every batch, the
-/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them in
-/// order through the normal `Udd` update (scaling, overflow/underflow counting). `restore`
-/// puts the real sketches back before `compute_pipelined` returns, so nothing is in flight
-/// outside it. A single FIFO helper applies every update in file order, and `UDDSketch` state
-/// is order-independent anyway, so the result is identical to updating inline.
+/// `take` swaps each sketch column's real sketch for a `Deferred` buffer. After every batch, the
+/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them through
+/// the normal update (for `Udd`: scaling, overflow/underflow counting). `restore` puts the real
+/// sketches back before `compute_pipelined` returns, so nothing is in flight outside it.
+///
+/// The result is identical to updating inline, even for the ORDER-DEPENDENT t-digest: each
+/// column's sketch is independent, and the single FIFO helper applies that column's values in
+/// exactly their file order (batches in arrival order, values within a buffer in push order).
 #[cfg(not(target_endian = "big"))]
-struct UddOffload {
+struct QuantileOffload {
     cols:     Vec<usize>,
     sketches: Vec<QuantileSketch>,
 }
 
 #[cfg(not(target_endian = "big"))]
-impl UddOffload {
+impl QuantileOffload {
     fn take(stats: &mut [Stats], buf_capacity: usize) -> Self {
         let mut cols = Vec::new();
         let mut sketches = Vec::new();
         for (i, s) in stats.iter_mut().enumerate() {
-            if matches!(s.tdigest.0, Some(QuantileSketch::Udd(_)))
-                && let Some(real) = s
-                    .tdigest
-                    .0
-                    .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
+            if matches!(
+                s.tdigest.0,
+                Some(QuantileSketch::TDigest(_) | QuantileSketch::Udd(_))
+            ) && let Some(real) = s
+                .tdigest
+                .0
+                .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
             {
                 cols.push(i);
                 sketches.push(real);
@@ -4943,15 +4949,15 @@ impl UddOffload {
     }
 }
 
-/// Big-endian no-op twin of `UddOffload` (`UDDSketch` is unavailable there), so the shared
+/// Big-endian no-op twin of `QuantileOffload` (DataSketches is unavailable there), so the shared
 /// `compute_pipelined` code compiles unchanged and never spawns the helper.
 #[cfg(target_endian = "big")]
-struct UddOffload {
+struct QuantileOffload {
     cols: Vec<usize>,
 }
 
 #[cfg(target_endian = "big")]
-impl UddOffload {
+impl QuantileOffload {
     fn take(_stats: &mut [Stats], _buf_capacity: usize) -> Self {
         Self { cols: Vec::new() }
     }

@@ -1260,8 +1260,8 @@ fn pschema_write_read_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("data.csv.pschema.json");
     let mut schema = Schema::with_capacity(2);
-    schema.insert(PlSmallStr::from_static("id"), DataType::Int64);
-    schema.insert(
+    schema.with_column(PlSmallStr::from_static("id"), DataType::Int64);
+    schema.with_column(
         PlSmallStr::from_static("ts"),
         DataType::Datetime(TimeUnit::Milliseconds, None),
     );
@@ -1287,7 +1287,7 @@ fn load_valid_pschema_honors_freshness() {
         std::ffi::OsStr::new("data.csv.pschema.json")
     );
     let mut schema = Schema::with_capacity(1);
-    schema.insert(PlSmallStr::from_static("id"), DataType::Int64);
+    schema.with_column(PlSmallStr::from_static("id"), DataType::Int64);
     super::write_pschema(&schema_file, &schema).unwrap();
     let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     set_mtime(&input, old);

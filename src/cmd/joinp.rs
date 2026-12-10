@@ -1084,7 +1084,7 @@ impl Args {
 
             let mut schema = Schema::with_capacity(csv_stats.len());
             for (idx, stat) in csv_stats.iter().enumerate() {
-                schema.insert(
+                schema.with_column(
                     PlSmallStr::from_str(
                         simdutf8::basic::from_utf8(csv_fields.get(idx).unwrap()).unwrap(),
                     ),
@@ -1232,7 +1232,7 @@ impl Args {
 
                     let mut schema = Schema::with_capacity(csv_fields.len());
                     for field in &csv_fields {
-                        schema.insert(
+                        schema.with_column(
                             PlSmallStr::from_str(simdutf8::basic::from_utf8(field).unwrap()),
                             polars::datatypes::DataType::String,
                         );

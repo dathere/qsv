@@ -6985,6 +6985,52 @@ fn stats_quantile_method_approx_with_weight_is_rejected() {
 }
 
 #[test]
+fn stats_quantile_method_approx_unindexed_pipeline() {
+    // Unindexed with --jobs >= 2 runs compute_pipelined, which applies the t-digest updates on a
+    // helper thread (QuantileOffload). t-digest state is ORDER-DEPENDENT, so this matching
+    // --jobs 1 (inline updates) exactly shows the helper applies each column's values in file
+    // order, including the final partial batch: 50,500 rows is not a multiple of the
+    // 1,024-row batch.
+    let wrk = Workdir::new("stats_quantile_method_approx_unindexed_pipeline");
+    let mut rows = vec![svec!["a", "b", "c"]];
+    for i in 1..=50_500_u32 {
+        rows.push(vec![
+            format!("{}.{}", (i * 7919) % 50_021, i % 89),
+            ((u64::from(i) * 104_729) % 1_000_003).to_string(),
+            format!("{}", f64::from(i % 777).sqrt()),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let run = |file: &str, jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let --jobs 2 skip compute_pipelined entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
+            .arg("--percentiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--jobs", jobs])
+            .arg(file);
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats {file} --jobs {jobs} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(
+        run("data.csv", "1"),
+        run("data.csv", "2"),
+        "pipelined (offloaded) t-digest output differs from --jobs 1"
+    );
+
+    // a header-only file has no rows: the restored sketches are empty, no panic
+    wrk.create("empty.csv", vec![svec!["a", "b"]]);
+    run("empty.csv", "2");
+}
+
+#[test]
 fn stats_quantile_method_approx_disables_mad() {
     // --mad with --quantile-method approx should print a warning and drop the MAD column
     // from the output (MAD is not computable from a t-digest).

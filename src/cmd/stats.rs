@@ -3507,8 +3507,9 @@ impl Args {
     /// Records are processed strictly in arrival (file) order, so the `add()`
     /// sequence - and therefore every Stats result, including order-dependent
     /// sortiness and t-digest state - is bit-identical to the single-threaded
-    /// `compute`. Batches are recycled through a return channel, so
-    /// steady-state processing does no per-record or per-batch allocation.
+    /// `compute`. Batches - and the approx-quantile buffers `QuantileOffload` hands to
+    /// its helper thread - are recycled through return channels, so steady-state
+    /// processing does no per-record or per-batch allocation.
     ///
     /// Returns the accumulated `Stats` together with the number of records read,
     /// counted on the consumer side so it matches `compute`'s count exactly, and the first CSV
@@ -3527,6 +3528,13 @@ impl Args {
 
         let sel_len = sel.len();
         let mut stats = self.new_stats(sel_len, expected_rows);
+
+        // approx quantiles: apply the t-digest updates on a helper thread, so they overlap this
+        // (bottleneck) consumer thread instead of adding to it. See QuantileOffload.
+        let quantile_offload = QuantileOffload::take(&mut stats, BATCH_SIZE);
+        let quantile_cols = quantile_offload.cols.clone();
+        let (quantile_tx, quantile_rx) = crossbeam_channel::bounded::<Vec<Vec<f64>>>(NBATCHES);
+        let (recycle_tx, recycle_rx) = crossbeam_channel::bounded::<Vec<Vec<f64>>>(NBATCHES);
 
         // safety: we know INFER_DATE_FLAGS is Some because we called init_date_inference
         let infer_date_flags = INFER_DATE_FLAGS.get().unwrap();
@@ -3586,6 +3594,9 @@ impl Args {
                 None
             });
 
+            let quantile_helper = (!quantile_offload.is_empty())
+                .then(|| s.spawn(move || quantile_offload.apply(quantile_rx, recycle_tx)));
+
             // consumer (this thread): the same per-row hot loop as compute()
             for (batch, n) in &full_rx {
                 records_read += n;
@@ -3602,6 +3613,26 @@ impl Args {
                 }
                 // recycle the batch; fails only after the reader exited at EOF
                 let _ = empty_tx.send(batch);
+                if quantile_helper.is_some() {
+                    // fails only if the helper panicked; its join below re-raises the panic
+                    let bufs = QuantileOffload::drain(
+                        &quantile_cols,
+                        &mut stats,
+                        recycle_rx.try_recv().ok(),
+                        BATCH_SIZE,
+                    );
+                    let _ = quantile_tx.send(bufs);
+                }
+            }
+
+            // every batch, including the last, was drained above. Dropping the sender ends the
+            // helper's loop, so this join cannot block; then put the real sketches back.
+            drop(quantile_tx);
+            if let Some(helper) = quantile_helper {
+                match helper.join() {
+                    Ok(offload) => offload.restore(&mut stats),
+                    Err(panic_payload) => std::panic::resume_unwind(panic_payload),
+                }
             }
 
             // the consumer loop above ended because the reader dropped full_tx, so the reader
@@ -4519,7 +4550,182 @@ impl WhichStats {
 /// change rides on `StatsArgs` serialization instead.
 #[cfg(not(target_endian = "big"))]
 #[derive(Default)]
-struct TDigestSlot(Option<datasketches::tdigest::TDigestMut>);
+struct TDigestSlot(Option<QuantileSketch>);
+
+/// The approx-quantile engine for one column.
+///
+/// * `TDigest` - the real t-digest.
+/// * `Deferred` - a placeholder that only buffers values while the column's real t-digest is
+///   updated on a helper thread. It exists only inside `compute_pipelined` (see `QuantileOffload`),
+///   which restores the real sketch before returning, so it is never read, merged or cloned.
+#[cfg(not(target_endian = "big"))]
+#[derive(Clone)]
+enum QuantileSketch {
+    TDigest(datasketches::tdigest::TDigestMut),
+    Deferred(Vec<f64>),
+}
+
+#[cfg(not(target_endian = "big"))]
+impl QuantileSketch {
+    #[inline]
+    fn update(&mut self, value: f64) {
+        match self {
+            Self::TDigest(td) => td.update(value),
+            // the helper thread applies these to the real t-digest, in the same order
+            Self::Deferred(buf) => buf.push(value),
+        }
+    }
+
+    #[inline]
+    fn quantile(&mut self, rank: f64) -> Result<Option<f64>, datasketches::error::Error> {
+        match self {
+            Self::TDigest(td) => td.quantile(rank),
+            Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
+        }
+    }
+
+    #[inline]
+    fn quantiles(&mut self, ranks: &[f64]) -> Result<Option<Vec<f64>>, datasketches::error::Error> {
+        match self {
+            Self::TDigest(td) => td.quantiles(ranks),
+            Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
+        }
+    }
+
+    fn merge(&mut self, other: &Self) {
+        match (self, other) {
+            (Self::TDigest(s), Self::TDigest(o)) => s.merge(o),
+            _ => unreachable!("QuantileOffload restores sketches before any merge"),
+        }
+    }
+}
+
+/// Moves approx-quantile t-digest updates off `compute_pipelined`'s consumer thread, which is
+/// the unindexed path's bottleneck (the reader thread mostly waits on it).
+///
+/// `take` swaps each column's real t-digest for a `Deferred` buffer. After every batch, the
+/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them to the
+/// real t-digests. `restore` puts the real sketches back before `compute_pipelined` returns, so
+/// nothing is in flight outside it.
+///
+/// The result is identical to updating inline, even though t-digest state is ORDER-DEPENDENT:
+/// each column's t-digest is independent, and the single FIFO helper applies that column's
+/// values in exactly their file order (batches in arrival order, values within a buffer in push
+/// order).
+#[cfg(not(target_endian = "big"))]
+struct QuantileOffload {
+    cols:     Vec<usize>,
+    sketches: Vec<QuantileSketch>,
+}
+
+#[cfg(not(target_endian = "big"))]
+impl QuantileOffload {
+    fn take(stats: &mut [Stats], buf_capacity: usize) -> Self {
+        let mut cols = Vec::new();
+        let mut sketches = Vec::new();
+        for (i, s) in stats.iter_mut().enumerate() {
+            if matches!(s.tdigest.0, Some(QuantileSketch::TDigest(_)))
+                && let Some(real) = s
+                    .tdigest
+                    .0
+                    .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
+            {
+                cols.push(i);
+                sketches.push(real);
+            }
+        }
+        Self { cols, sketches }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.cols.is_empty()
+    }
+
+    /// Swaps out the buffered values of the offloaded `cols`, in `cols` order, swapping in the
+    /// emptied buffers of a set the helper has `spare`d (recycled), so steady-state processing
+    /// allocates nothing. Only the first few sets, before any is recycled, are allocated.
+    fn drain(
+        cols: &[usize],
+        stats: &mut [Stats],
+        spare: Option<Vec<Vec<f64>>>,
+        buf_capacity: usize,
+    ) -> Vec<Vec<f64>> {
+        let mut bufs = spare.unwrap_or_else(|| {
+            cols.iter()
+                .map(|_| Vec::with_capacity(buf_capacity))
+                .collect()
+        });
+        for (&i, slot) in cols.iter().zip(bufs.iter_mut()) {
+            match &mut stats[i].tdigest.0 {
+                Some(QuantileSketch::Deferred(buf)) => std::mem::swap(buf, slot),
+                _ => unreachable!("an offloaded column always holds a Deferred buffer"),
+            }
+        }
+        bufs
+    }
+
+    /// Helper-thread body: applies each drained set of buffers, in arrival order, then sends
+    /// the emptied set back on `recycle` for `drain` to reuse.
+    fn apply(
+        mut self,
+        rx: crossbeam_channel::Receiver<Vec<Vec<f64>>>,
+        recycle: crossbeam_channel::Sender<Vec<Vec<f64>>>,
+    ) -> Self {
+        for mut bufs in rx {
+            for (sketch, buf) in self.sketches.iter_mut().zip(bufs.iter_mut()) {
+                for value in buf.drain(..) {
+                    sketch.update(value);
+                }
+            }
+            // a full recycle channel just drops the set: drain allocates a new one
+            let _ = recycle.try_send(bufs);
+        }
+        self
+    }
+
+    fn restore(self, stats: &mut [Stats]) {
+        for (i, sketch) in self.cols.into_iter().zip(self.sketches) {
+            stats[i].tdigest.0 = Some(sketch);
+        }
+    }
+}
+
+/// Big-endian no-op twin of `QuantileOffload` (DataSketches is unavailable there), so the shared
+/// `compute_pipelined` code compiles unchanged and never spawns the helper.
+#[cfg(target_endian = "big")]
+struct QuantileOffload {
+    cols: Vec<usize>,
+}
+
+#[cfg(target_endian = "big")]
+impl QuantileOffload {
+    fn take(_stats: &mut [Stats], _buf_capacity: usize) -> Self {
+        Self { cols: Vec::new() }
+    }
+
+    fn is_empty(&self) -> bool {
+        true
+    }
+
+    fn drain(
+        _cols: &[usize],
+        _stats: &mut [Stats],
+        _spare: Option<Vec<Vec<f64>>>,
+        _buf_capacity: usize,
+    ) -> Vec<Vec<f64>> {
+        Vec::new()
+    }
+
+    fn apply(
+        self,
+        _rx: crossbeam_channel::Receiver<Vec<Vec<f64>>>,
+        _recycle: crossbeam_channel::Sender<Vec<Vec<f64>>>,
+    ) -> Self {
+        self
+    }
+
+    fn restore(self, _stats: &mut [Stats]) {}
+}
 
 #[cfg(not(target_endian = "big"))]
 impl Clone for TDigestSlot {
@@ -5373,10 +5579,10 @@ impl Stats {
             #[cfg(not(target_endian = "big"))]
             if which.approx_quantiles {
                 // k=200 is the upstream default; ~1% rank error, more accurate at the tails.
-                tdigest = TDigestSlot(Some(
+                tdigest = TDigestSlot(Some(QuantileSketch::TDigest(
                     datasketches::tdigest::TDigestMut::new(200)
                         .expect("t-digest k=200 is >= the minimum of 10"),
-                ));
+                )));
             } else {
                 // one buffer, not both: a weighted run reads its quantiles from the weighted
                 // buffer only, and rows with a zero or negative weight are in neither

@@ -7161,6 +7161,49 @@ fn stats_quantile_method_approx_with_weight_is_jobs_invariant() {
 }
 
 #[test]
+fn stats_quantile_method_approx_dates_not_a_day_early() {
+    // Date values are UTC-midnight epoch-ms, but a sketch returns an estimate: one a hair below
+    // midnight (UDDSketch) or hours off it (t-digest) was truncated to the PREVIOUS day when
+    // formatted. Approx date quartiles/percentiles must match exact, weighted and unweighted.
+    let wrk = Workdir::new("stats_quantile_method_approx_dates_not_a_day_early");
+    let base = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let mut rows = vec![svec!["day", "w"]];
+    for i in 0..20_000_i64 {
+        let day = base + chrono::Duration::days((i * 7919) % 366);
+        rows.push(vec![day.to_string(), (1 + i % 5).to_string()]);
+    }
+    wrk.create("data.csv", rows);
+
+    let run = |method: &str, weighted: bool| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--quartiles")
+            .arg("--percentiles")
+            .arg("--infer-dates")
+            .args(["--dates-whitelist", "day"])
+            .args(["--quantile-method", method])
+            .args(["--jobs", "1"]);
+        if weighted {
+            cmd.args(["--weight", "w"]);
+        } else {
+            cmd.args(["--select", "day"]);
+        }
+        cmd.arg("data.csv");
+        let (h, r) = udd_stats_row(&mut cmd);
+        ["q1", "q2_median", "q3", "percentiles"]
+            .iter()
+            .map(|name| r[h.iter().position(|x| x == name).unwrap()].clone())
+            .collect::<Vec<_>>()
+    };
+    for weighted in [true, false] {
+        assert_eq!(
+            run("approx", weighted),
+            run("exact", weighted),
+            "approx date quantiles differ from exact (weighted: {weighted})"
+        );
+    }
+}
+
+#[test]
 fn stats_quantile_method_approx_disables_mad() {
     // --mad with --quantile-method approx should print a warning and drop the MAD column
     // from the output (MAD is not computable from a t-digest).

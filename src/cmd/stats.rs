@@ -5440,6 +5440,21 @@ fn float_decimal_places(value: f64) -> u16 {
 ///   Tukey fences of a wide-spread date column can reach
 /// * **`TDateTime`**: Returns full RFC3339 format with time and timezone
 /// * **Invalid Timestamps**: Returns default RFC3339 format for invalid timestamps
+/// Snaps an approx-quantile estimate for a `Date` column to the nearest day.
+///
+/// Date values are UTC-midnight epoch-ms, but a sketch returns an estimate, not an observed
+/// value: one a hair below midnight (`UDDSketch`) or hours off it (t-digest interpolation)
+/// was truncated by the date formatting to the PREVIOUS day. Snapping before the fences,
+/// IQR and skewness are derived keeps them consistent with the dates shown.
+#[inline]
+fn snap_approx_date(estimate: f64, typ: FieldType) -> f64 {
+    if typ == TDate {
+        (estimate / MS_IN_DAY).round() * MS_IN_DAY
+    } else {
+        estimate
+    }
+}
+
 #[inline]
 fn timestamp_ms_to_rfc3339(timestamp: i64, typ: FieldType) -> String {
     let date_val = chrono::DateTime::from_timestamp_millis(timestamp)
@@ -6708,7 +6723,11 @@ impl Stats {
                     // One centroid scan for all three ranks. The ranks are constants in [0, 1],
                     // so `Err` (invalid rank) is unreachable; `Ok(None)` means an empty digest.
                     match td.quantiles(&[0.25, 0.50, 0.75]).ok().flatten().as_deref() {
-                        Some(&[q1, q2, q3]) => Some((q1, q2, q3)),
+                        Some(&[q1, q2, q3]) => Some((
+                            snap_approx_date(q1, typ),
+                            snap_approx_date(q2, typ),
+                            snap_approx_date(q3, typ),
+                        )),
                         _ => None,
                     }
                 },
@@ -6814,7 +6833,10 @@ impl Stats {
                 if let TNull | TString = typ {
                     None
                 } else {
-                    td.quantile(0.50).ok().flatten()
+                    td.quantile(0.50)
+                        .ok()
+                        .flatten()
+                        .map(|v| snap_approx_date(v, typ))
                 }
             } else {
                 // Use unweighted exact median
@@ -6940,7 +6962,9 @@ impl Stats {
                                 .iter()
                                 .map(|p| f64::from(*p) / 100.0)
                                 .collect();
-                            td.quantiles(&ranks).ok().flatten()
+                            td.quantiles(&ranks).ok().flatten().map(|vals| {
+                                vals.into_iter().map(|v| snap_approx_date(v, typ)).collect()
+                            })
                         } else {
                             // Use unweighted exact percentiles
                             self.unsorted_stats

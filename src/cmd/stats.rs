@@ -1537,6 +1537,7 @@ fn try_enable_approx_sketches(
     // auto-disable wwarn (a sketch can't do MAD's second pass).
     if args.flag_quantile_method == "exact" && !user_set_quantile_method {
         args.flag_quantile_method = "approx".to_string();
+        UDD_AUTO_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
         if args.flag_mad || args.flag_everything {
             args.flag_mad = false;
             enabled.push("--quantile-method approx (MAD disabled)");
@@ -2440,11 +2441,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             {
                 let overflowed = UDD_WEIGHTS_OVERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
                 if overflowed > 0 {
+                    let advice = if UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                        "--quantile-method approx was auto-enabled because exact quantiles would \
+                         not fit in memory. Shuffle the rows so the first rows are representative \
+                         of the weights, or drop the quantile statistics."
+                    } else {
+                        "Use --quantile-method exact, or shuffle the rows so the first rows are \
+                         representative of the weights."
+                    };
                     return fail_clierror!(
                         "--quantile-method approx: {overflowed} weight value(s) (counted per \
                          column) would overflow the weighted quantile sketch, because a column's \
                          total weight is too large relative to the typical weight of its first \
-                         {UDD_SCALE_SAMPLE_ROWS} rows. Use --quantile-method exact."
+                         {UDD_SCALE_SAMPLE_ROWS} rows. {advice}"
                     );
                 }
                 let underflowed =
@@ -4567,6 +4576,11 @@ static UDD_WEIGHTS_UNDERFLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic
 /// weights, so dropping them would silently skew the quantiles: `run()` fails instead.
 #[cfg(not(target_endian = "big"))]
 static UDD_WEIGHTS_OVERFLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set when the OOM fallback, not the user, switched quantiles to approx. The overflow error
+/// must then not advise `--quantile-method exact`: that is the path that just ran out of
+/// memory.
+#[cfg(not(target_endian = "big"))]
+static UDD_AUTO_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Power-of-two scale mapping the median of `weights` (positive, finite) to
 /// ~2^`UDD_MEDIAN_WEIGHT_LOG2`. Falls back to that scale for a unit median when empty.

@@ -1942,7 +1942,7 @@ fn write_data<W: Write>(
             let mut projected = Schema::with_capacity(order.len());
             for name in &order {
                 if let Some(dtype) = schema.get(name) {
-                    projected.insert(name.clone(), dtype.clone());
+                    projected.with_column(name.clone(), dtype.clone());
                 }
             }
             schema = std::sync::Arc::new(projected);

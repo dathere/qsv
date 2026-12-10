@@ -896,7 +896,7 @@ fn bucket(args: &Args, try_mixed: bool) -> CliResult<()> {
         // needs digit-only dates (e.g. %Y%m%d) kept as text instead of read as integers.
         if args.flag_date_format.is_some() {
             let mut overwrite = Schema::default();
-            overwrite.insert(index.as_str().into(), DataType::String);
+            overwrite.with_column(index.as_str().into(), DataType::String);
             csv_reader = csv_reader.with_dtype_overwrite(Some(Arc::new(overwrite)));
         }
         csv_reader = csv_reader.with_infer_schema_length(if args.flag_infer_len == 0 {

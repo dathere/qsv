@@ -653,7 +653,7 @@ pub fn infer_polars_schema(
         .unwrap_or(5); // default scale is 5
     for (idx, stat) in csv_stats.iter().enumerate() {
         // safety: we know that the get(idx) will not be None as we are using an iterator
-        schema.insert(
+        schema.with_column(
             polars::prelude::PlSmallStr::from_str(
                 simdutf8::basic::from_utf8(csv_fields.get(idx).unwrap()).unwrap(),
             ),

@@ -7248,6 +7248,118 @@ fn stats_quantile_method_approx_with_weight_is_jobs_invariant() {
 }
 
 #[test]
+fn stats_quantile_method_approx_with_weight_unindexed_pipeline() {
+    // Unindexed with --jobs >= 2 runs compute_pipelined, which applies the UDDSketch updates
+    // on a helper thread (UddOffload). It must match --jobs 1 (inline updates) exactly,
+    // including the final partial batch: 20,500 rows is not a multiple of the 1,024-row batch.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_unindexed_pipeline");
+    let mut rows = vec![svec!["value", "other", "weight"]];
+    for i in 1..=20_500_u32 {
+        let v = (i * 7919) % 20_011;
+        rows.push(vec![
+            format!("{}.{}", v, i % 97),
+            (i % 1000).to_string(),
+            format!("{}.25e-9", 1 + i % 13),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let run = |jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--quartiles")
+            .arg("--percentiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--weight", "weight"])
+            .args(["--jobs", jobs])
+            .arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats --jobs {jobs} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let serial = run("1");
+    let mut lines = serial.lines();
+    let q1_idx = lines
+        .next()
+        .unwrap()
+        .split(',')
+        .position(|h| h == "q1")
+        .unwrap();
+    assert!(
+        !lines
+            .next()
+            .unwrap()
+            .split(',')
+            .nth(q1_idx)
+            .unwrap()
+            .is_empty(),
+        "unexpected blank q1: {serial}"
+    );
+    assert_eq!(
+        serial,
+        run("2"),
+        "pipelined (offloaded) output differs from --jobs 1"
+    );
+
+    // a header-only file has no rows: the restored sketch is empty, quantiles blank, no panic
+    wrk.create("empty.csv", vec![svec!["value", "weight"]]);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "weight"])
+        .args(["--jobs", "2"])
+        .arg("empty.csv");
+    wrk.assert_success(&mut cmd);
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_pipeline_overflow_and_underflow() {
+    // The offloaded updates still count overflow/underflow: run() must fail / warn exactly
+    // as with inline updates.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_pipeline_overflow");
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=12_000 {
+        rows.push(vec![
+            i.to_string(),
+            if i <= 10_000 { "1e-6" } else { "1e8" }.to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "w"])
+        .args(["--jobs", "2"])
+        .arg("data.csv");
+    let output = cmd.output().unwrap();
+    assert!(!output.status.success(), "pipelined overflow must fail");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("would overflow"));
+
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=100 {
+        rows.push(vec![
+            i.to_string(),
+            if i % 10 == 0 { "1e-12" } else { "1" }.to_string(),
+        ]);
+    }
+    wrk.create("small.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "w"])
+        .args(["--jobs", "2"])
+        .arg("small.csv");
+    let output = cmd.output().unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("ignored 10 weight value(s)"),
+        "pipelined underflow must warn"
+    );
+}
+
+#[test]
 fn stats_quantile_method_approx_dates_not_a_day_early() {
     // Date values are UTC-midnight epoch-ms, but a sketch returns an estimate: one a hair below
     // midnight (UDDSketch) or hours off it (t-digest) was truncated to the PREVIOUS day when

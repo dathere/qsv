@@ -3610,6 +3610,12 @@ impl Args {
         let sel_len = sel.len();
         let mut stats = self.new_stats(sel_len, expected_rows);
 
+        // weighted approx quantiles: apply the UDDSketch updates on a helper thread, so they
+        // overlap this (bottleneck) consumer thread instead of adding to it. See UddOffload.
+        let udd_offload = UddOffload::take(&mut stats, BATCH_SIZE);
+        let udd_cols = udd_offload.cols.clone();
+        let (udd_tx, udd_rx) = crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
+
         // safety: we know INFER_DATE_FLAGS is Some because we called init_date_inference
         let infer_date_flags = INFER_DATE_FLAGS.get().unwrap();
         let infer_boolean = self.flag_infer_boolean;
@@ -3668,6 +3674,9 @@ impl Args {
                 None
             });
 
+            let udd_helper =
+                (!udd_offload.is_empty()).then(|| s.spawn(move || udd_offload.apply(udd_rx)));
+
             // consumer (this thread): the same per-row hot loop as compute()
             for (batch, n) in &full_rx {
                 records_read += n;
@@ -3684,6 +3693,20 @@ impl Args {
                 }
                 // recycle the batch; fails only after the reader exited at EOF
                 let _ = empty_tx.send(batch);
+                if udd_helper.is_some() {
+                    // fails only if the helper panicked; its join below re-raises the panic
+                    let _ = udd_tx.send(UddOffload::drain(&udd_cols, &mut stats));
+                }
+            }
+
+            // every batch, including the last, was drained above. Dropping the sender ends the
+            // helper's loop, so this join cannot block; then put the real sketches back.
+            drop(udd_tx);
+            if let Some(helper) = udd_helper {
+                match helper.join() {
+                    Ok(offload) => offload.restore(&mut stats),
+                    Err(panic_payload) => std::panic::resume_unwind(panic_payload),
+                }
             }
 
             // the consumer loop above ended because the reader dropped full_tx, so the reader
@@ -4764,11 +4787,16 @@ fn parse_weight(row: &csv::ByteRecord, widx: usize) -> f64 {
 /// * `Udd` - weighted `--quantile-method approx` (`--weight`). t-digest has no weighted update;
 ///   `UDDSketch` does, and its state is identical regardless of input order, partitioning or merge
 ///   order, so parallel runs are reproducible.
+/// * `Deferred` - a placeholder that only buffers `(value, weight)` updates while the column's real
+///   `Udd` sketch is applied on a helper thread. It exists only inside `compute_pipelined` (see
+///   `UddOffload`), which restores the real sketch before returning, so it is never read, merged or
+///   cloned.
 #[cfg(not(target_endian = "big"))]
 #[derive(Clone)]
 enum QuantileSketch {
     TDigest(datasketches::tdigest::TDigestMut),
     Udd(datasketches::uddsketch::UddSketch),
+    Deferred(Vec<(f64, f64)>),
 }
 
 #[cfg(not(target_endian = "big"))]
@@ -4777,6 +4805,8 @@ impl QuantileSketch {
     fn update(&mut self, value: f64, weight: f64) {
         match self {
             Self::TDigest(td) => td.update(value),
+            // the helper thread applies these through the `Udd` arm below, in the same order
+            Self::Deferred(buf) => buf.push((value, weight)),
             Self::Udd(udd) => {
                 // Same `weight > 0.0` gate as the exact weighted buffer (it also rejects NaN).
                 // NaN/inf values are skipped by the sketch itself, so don't count them as lost.
@@ -4814,6 +4844,7 @@ impl QuantileSketch {
         match self {
             Self::TDigest(td) => td.quantile(rank),
             Self::Udd(udd) => udd.quantile(rank),
+            Self::Deferred(_) => unreachable!("UddOffload restores sketches before any read"),
         }
     }
 
@@ -4822,6 +4853,7 @@ impl QuantileSketch {
         match self {
             Self::TDigest(td) => td.quantiles(ranks),
             Self::Udd(udd) => udd.quantiles(ranks),
+            Self::Deferred(_) => unreachable!("UddOffload restores sketches before any read"),
         }
     }
 
@@ -4840,6 +4872,103 @@ impl QuantileSketch {
             _ => unreachable!("approx-quantile engines differ between chunks of one run"),
         }
     }
+}
+
+/// Moves weighted approx-quantile (`UDDSketch`) updates off `compute_pipelined`'s consumer
+/// thread, which is the unindexed path's bottleneck (the reader thread mostly waits on it).
+///
+/// `take` swaps each `Udd` column's sketch for a `Deferred` buffer. After every batch, the
+/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them in
+/// order through the normal `Udd` update (scaling, overflow/underflow counting). `restore`
+/// puts the real sketches back before `compute_pipelined` returns, so nothing is in flight
+/// outside it. A single FIFO helper applies every update in file order, and `UDDSketch` state
+/// is order-independent anyway, so the result is identical to updating inline.
+#[cfg(not(target_endian = "big"))]
+struct UddOffload {
+    cols:     Vec<usize>,
+    sketches: Vec<QuantileSketch>,
+}
+
+#[cfg(not(target_endian = "big"))]
+impl UddOffload {
+    fn take(stats: &mut [Stats], buf_capacity: usize) -> Self {
+        let mut cols = Vec::new();
+        let mut sketches = Vec::new();
+        for (i, s) in stats.iter_mut().enumerate() {
+            if matches!(s.tdigest.0, Some(QuantileSketch::Udd(_)))
+                && let Some(real) = s
+                    .tdigest
+                    .0
+                    .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
+            {
+                cols.push(i);
+                sketches.push(real);
+            }
+        }
+        Self { cols, sketches }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.cols.is_empty()
+    }
+
+    /// Swaps out the buffered updates of the offloaded `cols`, in `cols` order.
+    fn drain(cols: &[usize], stats: &mut [Stats]) -> Vec<Vec<(f64, f64)>> {
+        cols.iter()
+            .map(|&i| match &mut stats[i].tdigest.0 {
+                Some(QuantileSketch::Deferred(buf)) => {
+                    std::mem::replace(buf, Vec::with_capacity(buf.capacity()))
+                },
+                _ => unreachable!("an offloaded column always holds a Deferred buffer"),
+            })
+            .collect()
+    }
+
+    /// Helper-thread body: applies each drained set of buffers, in arrival order.
+    fn apply(mut self, rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>) -> Self {
+        for bufs in rx {
+            for (sketch, buf) in self.sketches.iter_mut().zip(bufs) {
+                for (value, weight) in buf {
+                    sketch.update(value, weight);
+                }
+            }
+        }
+        self
+    }
+
+    fn restore(self, stats: &mut [Stats]) {
+        for (i, sketch) in self.cols.into_iter().zip(self.sketches) {
+            stats[i].tdigest.0 = Some(sketch);
+        }
+    }
+}
+
+/// Big-endian no-op twin of `UddOffload` (`UDDSketch` is unavailable there), so the shared
+/// `compute_pipelined` code compiles unchanged and never spawns the helper.
+#[cfg(target_endian = "big")]
+struct UddOffload {
+    cols: Vec<usize>,
+}
+
+#[cfg(target_endian = "big")]
+impl UddOffload {
+    fn take(_stats: &mut [Stats], _buf_capacity: usize) -> Self {
+        Self { cols: Vec::new() }
+    }
+
+    fn is_empty(&self) -> bool {
+        true
+    }
+
+    fn drain(_cols: &[usize], _stats: &mut [Stats]) -> Vec<Vec<(f64, f64)>> {
+        Vec::new()
+    }
+
+    fn apply(self, _rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>) -> Self {
+        self
+    }
+
+    fn restore(self, _stats: &mut [Stats]) {}
 }
 
 /// Holds the approx-quantile engine so the `Stats` struct can keep its derived `Clone` and

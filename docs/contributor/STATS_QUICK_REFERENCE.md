@@ -10,7 +10,7 @@ The `stats` command in qsv is a high-performance CSV statistics engine that:
 - **Computes up to 48 summary statistics** per column (beyond the `field`/`type` identifiers)
 
 ## File Location
-`src/cmd/stats.rs` (~7,027 lines)
+`src/cmd/stats.rs` (~7,875 lines)
 
 ## Key Entry Points
 
@@ -200,7 +200,7 @@ cat file.stats.csv.data.jsonl | jq . | head
 
 | File | Purpose |
 |------|---------|
-| `src/cmd/stats.rs` | Main implementation (~7,027 lines) |
+| `src/cmd/stats.rs` | Main implementation (~7,875 lines) |
 | `src/config.rs` | CSV reader configuration |
 | `src/select.rs` | Column selection logic |
 | `src/util.rs` | Utility functions |

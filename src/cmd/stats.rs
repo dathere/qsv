@@ -2459,11 +2459,18 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 let underflowed =
                     UDD_WEIGHTS_UNDERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
                 if underflowed > 0 {
+                    let advice = if UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                        "(--quantile-method approx was auto-enabled because exact quantiles would \
+                         not fit in memory.) Shuffle the rows so the first rows are representative \
+                         of the weights to include them."
+                    } else {
+                        "Use --quantile-method exact, or shuffle the rows so the first rows are \
+                         representative of the weights, to include them."
+                    };
                     wwarn!(
                         "--quantile-method approx: ignored {underflowed} weight value(s) (counted \
                          per column) smaller than ~5e-7 x the median weight of the first \
-                         {UDD_SCALE_SAMPLE_ROWS} rows. Use --quantile-method exact to include \
-                         them."
+                         {UDD_SCALE_SAMPLE_ROWS} rows. {advice}"
                     );
                 }
             }
@@ -3762,10 +3769,10 @@ impl Args {
     /// Creates a `WhichStats` configuration from the current arguments.
     #[inline]
     fn which_stats(&self) -> WhichStats {
-        // approx_quantiles selects the t-digest engine for median/quartiles/percentiles.
-        // run() validates this is mutually exclusive with --weight and forces mad off,
-        // but we double-guard mad here in case which_stats is called from a path that
-        // skipped run()'s validation (e.g. tests).
+        // approx_quantiles selects a sketch for median/quartiles/percentiles: t-digest for
+        // unweighted runs, UDDSketch under --weight. run() forces mad off, but we
+        // double-guard mad here in case which_stats is called from a path that skipped
+        // run()'s validation (e.g. tests).
         let approx_quantiles = self.flag_quantile_method.eq_ignore_ascii_case("approx");
         // approx_cardinality selects the HyperLogLog engine for the cardinality column.
         // run() forces this off when --infer-boolean is set (boolean inference needs

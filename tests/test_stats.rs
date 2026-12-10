@@ -7201,6 +7201,51 @@ fn stats_quantile_method_approx_percentiles_keep_requested_order() {
     );
 }
 
+#[test]
+fn stats_quantile_method_approx_dates_not_a_day_early() {
+    // Date values are UTC-midnight epoch-ms, but the t-digest returns an interpolated
+    // estimate: one hours before midnight was truncated to the PREVIOUS day when formatted.
+    // Approx date quartiles/percentiles must match exact.
+    let wrk = Workdir::new("stats_quantile_method_approx_dates_not_a_day_early");
+    let base = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let mut rows = vec![svec!["day"]];
+    for i in 0..20_000_i64 {
+        let day = base + chrono::Duration::days((i * 7919) % 366);
+        rows.push(vec![day.to_string()]);
+    }
+    wrk.create("data.csv", rows);
+
+    let run = |method: &str| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--quartiles")
+            .arg("--percentiles")
+            .arg("--infer-dates")
+            .args(["--dates-whitelist", "day"])
+            .args(["--quantile-method", method])
+            .args(["--jobs", "1"])
+            .arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut lines = stdout.lines();
+        let headers: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let row: Vec<&str> = lines.next().unwrap().split(',').collect();
+        ["q1", "q2_median", "q3", "percentiles"]
+            .iter()
+            .map(|name| row[headers.iter().position(|h| h == name).unwrap()].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        run("approx"),
+        run("exact"),
+        "approx date quantiles differ from exact"
+    );
+}
+
 // --- --mode-cardinality-cap tests ---------------------------------------------------
 
 #[test]

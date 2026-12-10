@@ -7229,7 +7229,10 @@ fn stats_quantile_method_approx_with_weight_is_jobs_invariant() {
 
     let run = |jobs: &str| {
         let mut cmd = wrk.command("stats");
-        cmd.arg("--quartiles")
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let the other run skip recomputing entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
             .arg("--percentiles")
             .args(["--quantile-method", "approx"])
             .args(["--weight", "weight"])
@@ -7265,7 +7268,10 @@ fn stats_quantile_method_approx_with_weight_unindexed_pipeline() {
     wrk.create("data.csv", rows);
     let run = |jobs: &str| {
         let mut cmd = wrk.command("stats");
-        cmd.arg("--quartiles")
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let the other run skip recomputing entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
             .arg("--percentiles")
             .args(["--quantile-method", "approx"])
             .args(["--weight", "weight"])
@@ -7331,7 +7337,10 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
     wrk.create("data.csv", rows);
     let run = |jobs: &str| {
         let mut cmd = wrk.command("stats");
-        cmd.arg("--quartiles")
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let the other run skip recomputing entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
             .arg("--percentiles")
             .args(["--quantile-method", "approx"])
             .args(["--jobs", jobs])

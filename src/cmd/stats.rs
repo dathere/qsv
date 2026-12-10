@@ -3589,8 +3589,9 @@ impl Args {
     /// Records are processed strictly in arrival (file) order, so the `add()`
     /// sequence - and therefore every Stats result, including order-dependent
     /// sortiness and t-digest state - is bit-identical to the single-threaded
-    /// `compute`. Batches are recycled through a return channel, so
-    /// steady-state processing does no per-record or per-batch allocation.
+    /// `compute`. Batches - and the approx-quantile buffers `QuantileOffload` hands to
+    /// its helper thread - are recycled through return channels, so steady-state
+    /// processing does no per-record or per-batch allocation.
     ///
     /// Returns the accumulated `Stats` together with the number of records read,
     /// counted on the consumer side so it matches `compute`'s count exactly, and the first CSV
@@ -3616,6 +3617,7 @@ impl Args {
         let quantile_cols = quantile_offload.cols.clone();
         let (quantile_tx, quantile_rx) =
             crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
+        let (recycle_tx, recycle_rx) = crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
 
         // safety: we know INFER_DATE_FLAGS is Some because we called init_date_inference
         let infer_date_flags = INFER_DATE_FLAGS.get().unwrap();
@@ -3676,7 +3678,7 @@ impl Args {
             });
 
             let quantile_helper = (!quantile_offload.is_empty())
-                .then(|| s.spawn(move || quantile_offload.apply(quantile_rx)));
+                .then(|| s.spawn(move || quantile_offload.apply(quantile_rx, recycle_tx)));
 
             // consumer (this thread): the same per-row hot loop as compute()
             for (batch, n) in &full_rx {
@@ -3696,7 +3698,13 @@ impl Args {
                 let _ = empty_tx.send(batch);
                 if quantile_helper.is_some() {
                     // fails only if the helper panicked; its join below re-raises the panic
-                    let _ = quantile_tx.send(QuantileOffload::drain(&quantile_cols, &mut stats));
+                    let bufs = QuantileOffload::drain(
+                        &quantile_cols,
+                        &mut stats,
+                        recycle_rx.try_recv().ok(),
+                        BATCH_SIZE,
+                    );
+                    let _ = quantile_tx.send(bufs);
                 }
             }
 
@@ -4918,26 +4926,44 @@ impl QuantileOffload {
         self.cols.is_empty()
     }
 
-    /// Swaps out the buffered updates of the offloaded `cols`, in `cols` order.
-    fn drain(cols: &[usize], stats: &mut [Stats]) -> Vec<Vec<(f64, f64)>> {
-        cols.iter()
-            .map(|&i| match &mut stats[i].tdigest.0 {
-                Some(QuantileSketch::Deferred(buf)) => {
-                    std::mem::replace(buf, Vec::with_capacity(buf.capacity()))
-                },
+    /// Swaps out the buffered updates of the offloaded `cols`, in `cols` order, swapping in the
+    /// emptied buffers of a set the helper has `spare`d (recycled), so steady-state processing
+    /// allocates nothing. Only the first few sets, before any is recycled, are allocated.
+    fn drain(
+        cols: &[usize],
+        stats: &mut [Stats],
+        spare: Option<Vec<Vec<(f64, f64)>>>,
+        buf_capacity: usize,
+    ) -> Vec<Vec<(f64, f64)>> {
+        let mut bufs = spare.unwrap_or_else(|| {
+            cols.iter()
+                .map(|_| Vec::with_capacity(buf_capacity))
+                .collect()
+        });
+        for (&i, slot) in cols.iter().zip(bufs.iter_mut()) {
+            match &mut stats[i].tdigest.0 {
+                Some(QuantileSketch::Deferred(buf)) => std::mem::swap(buf, slot),
                 _ => unreachable!("an offloaded column always holds a Deferred buffer"),
-            })
-            .collect()
+            }
+        }
+        bufs
     }
 
-    /// Helper-thread body: applies each drained set of buffers, in arrival order.
-    fn apply(mut self, rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>) -> Self {
-        for bufs in rx {
-            for (sketch, buf) in self.sketches.iter_mut().zip(bufs) {
-                for (value, weight) in buf {
+    /// Helper-thread body: applies each drained set of buffers, in arrival order, then sends
+    /// the emptied set back on `recycle` for `drain` to reuse.
+    fn apply(
+        mut self,
+        rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>,
+        recycle: crossbeam_channel::Sender<Vec<Vec<(f64, f64)>>>,
+    ) -> Self {
+        for mut bufs in rx {
+            for (sketch, buf) in self.sketches.iter_mut().zip(bufs.iter_mut()) {
+                for (value, weight) in buf.drain(..) {
                     sketch.update(value, weight);
                 }
             }
+            // a full recycle channel just drops the set: drain allocates a new one
+            let _ = recycle.try_send(bufs);
         }
         self
     }
@@ -4966,11 +4992,20 @@ impl QuantileOffload {
         true
     }
 
-    fn drain(_cols: &[usize], _stats: &mut [Stats]) -> Vec<Vec<(f64, f64)>> {
+    fn drain(
+        _cols: &[usize],
+        _stats: &mut [Stats],
+        _spare: Option<Vec<Vec<(f64, f64)>>>,
+        _buf_capacity: usize,
+    ) -> Vec<Vec<(f64, f64)>> {
         Vec::new()
     }
 
-    fn apply(self, _rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>) -> Self {
+    fn apply(
+        self,
+        _rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>,
+        _recycle: crossbeam_channel::Sender<Vec<Vec<(f64, f64)>>>,
+    ) -> Self {
         self
     }
 

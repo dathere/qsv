@@ -1514,11 +1514,11 @@ fn parse_boolean_patterns(boolean_patterns: &str) -> CliResult<Vec<BooleanPatter
 /// from omitting the flag, and the opt-out advice in the wwarn would be a no-op.
 ///
 /// Conflict guards mirror the explicit `--quantile-method` / `--cardinality-method`
-/// validation that runs in `run()` (search for the `fail_incorrectusage_clierror!`
-/// guards that reject `--quantile-method approx` + `--weight`, the `wwarn!` that
-/// auto-disables `--mad` under approx, and the `--infer-boolean` + approx-cardinality
-/// fallback that forces exact). The intent is that this auto-enable only flips
-/// methods that would have passed validation if the user had set them by hand.
+/// validation that runs in `run()` (the `wwarn!` that auto-disables `--mad` under
+/// approx, and the `--infer-boolean` + approx-cardinality fallback that forces exact).
+/// `--weight` no longer blocks the quantile sketch: weighted runs use `UDDSketch`. The intent is
+/// that this auto-enable only flips methods that would have passed validation if the user had set
+/// them by hand.
 ///
 /// On big-endian targets the Apache `DataSketches` port is unavailable, so this
 /// function compiles to a no-op stub that returns an empty `Vec`. The OOM
@@ -4476,10 +4476,10 @@ struct WhichStats {
     typesonly:            bool,
     percentiles:          bool,
     use_weights:          bool,
-    /// When true, use the Apache `DataSketches` t-digest engine for median, quartiles, and
-    /// custom percentiles instead of the exact (sort-based) `Unsorted<f64>` engine. Mutually
-    /// exclusive with `mad` and `use_weights`; validation in the module-level `run(argv: ...)`
-    /// function rejects the bad combinations.
+    /// When true, use an Apache `DataSketches` engine for median, quartiles, and custom
+    /// percentiles instead of the exact (sort-based) engines: t-digest for unweighted runs,
+    /// `UDDSketch` when `use_weights` is set. Mutually exclusive with `mad`, which `run()`
+    /// disables with a warning.
     approx_quantiles:     bool,
     /// When true, use the Apache `DataSketches` `HyperLogLog` engine for the cardinality
     /// column instead of the exact `Frequencies<ByteKey>` / `HashMap<ByteKey, f64>` tracker.

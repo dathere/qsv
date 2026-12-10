@@ -2488,7 +2488,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 let underflowed =
                     UDD_WEIGHTS_UNDERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
                 if underflowed > 0 {
-                    let advice = match (!can_index, auto) {
+                    // tiny weights dropped by the range limit are deliberate: heavy weights
+                    // dominate the total, and a spread sample would pick the same scale
+                    let index_helps =
+                        can_index && !UDD_RANGE_LIMITED.load(std::sync::atomic::Ordering::Relaxed);
+                    let advice = match (!index_helps, auto) {
                         (true, true) => String::new(),
                         (true, false) => {
                             " Use --quantile-method exact to include them.".to_string()
@@ -4603,12 +4607,11 @@ const UDD_MAX_BUCKETS: u32 = 4096;
 /// weights are multiplied by a power-of-two scale and rounded. Quantiles are invariant under a
 /// uniform scaling of all weights, so only the RANGE matters, and u64 gives ~2^64 of it: a
 /// fixed scale would have to trade tiny weights (weights normalized to sum to 1 rounded to 0,
-/// leaving blank quantiles) against huge ones. Instead the scale is chosen from the data: the
-/// median positive weight of a `UDD_SCALE_SAMPLE_ROWS`-row sample (see `init_udd_weight_scale`)
-/// is mapped to ~2^`UDD_MEDIAN_WEIGHT_LOG2`. The scale is computed once per run (stdin is
-/// spooled to a file first), so every chunk gets the same scale and their sketches merge. That
-/// keeps weights down to ~2^-21 (~5e-7) x the median and a column total of up to ~2^43 x the
-/// median.
+/// leaving blank quantiles) against huge ones. Instead the scale is chosen from the data: a
+/// `UDD_SCALE_SAMPLE_ROWS`-row sample (see `init_udd_weight_scale`) sets a precision limit (its
+/// median weight) and a range limit (its estimated column total), and the smaller wins; see
+/// `udd_scale_for`. The scale is computed once per run (stdin is spooled to a file first), so
+/// every chunk gets the same scale and their sketches merge.
 #[cfg(not(target_endian = "big"))]
 const UDD_SCALE_SAMPLE_ROWS: usize = 10_000;
 #[cfg(not(target_endian = "big"))]
@@ -4636,6 +4639,10 @@ static UDD_AUTO_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// first-rows sample of a larger file is worth suggesting `qsv index` for.
 #[cfg(not(target_endian = "big"))]
 static UDD_SAMPLE_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Set when `udd_scale_for`'s range limit (estimated total), not its precision limit (median),
+/// chose the scale: dropped tiny weights are then deliberate, and indexing would not help.
+#[cfg(not(target_endian = "big"))]
+static UDD_RANGE_LIMITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(not(target_endian = "big"))]
 const UDD_SAMPLE_FIRST_ROWS: u8 = 0;
 #[cfg(not(target_endian = "big"))]
@@ -4671,6 +4678,12 @@ fn udd_scale_for(weights: &mut [f64], n_rows: u64) -> f64 {
     let est_total = mean * n_rows.max(1) as f64;
     #[allow(clippy::cast_possible_truncation)]
     let range_log2 = UDD_TOTAL_BUDGET_LOG2 - est_total.log2().ceil() as i32;
+    // a better sample can't loosen the range limit, so the messages only suggest indexing
+    // when the precision limit chose the scale
+    UDD_RANGE_LIMITED.store(
+        range_log2 < precision_log2,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     // clamp keeps the scale finite and nonzero even for subnormal or near-MAX weights
     2f64.powi(precision_log2.min(range_log2).clamp(-1000, 1000))
 }

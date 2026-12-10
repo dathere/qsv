@@ -7098,6 +7098,47 @@ fn stats_quantile_method_approx_with_weight_overflow_fails() {
 }
 
 #[test]
+fn stats_quantile_method_approx_with_weight_scale_fits_heavy_total() {
+    // 10,000 rows weighted 1e-6 and 2,000 rows weighted 1e8: the heavy rows hold all but
+    // ~1e-16 of the total weight and decide the quartiles (exact: 10500/11000/11500). A scale
+    // fitted to the MEDIAN weight (1e-6) overflows on them. When the sample sees the heavy
+    // rows - heavy rows first, or an index spreading the sample - the scale must instead fit
+    // the estimated total, and the run must succeed.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_scale_fits_heavy_total");
+    let row = |i: u32| {
+        vec![
+            i.to_string(),
+            if i <= 10_000 { "1e-6" } else { "1e8" }.to_string(),
+        ]
+    };
+    let check = |label: &str| {
+        let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+        for (name, exact) in [("q1", 10_500.0), ("q2_median", 11_000.0), ("q3", 11_500.0)] {
+            let est = udd_stat(&h, &r, name);
+            assert!(
+                (est - exact).abs() / exact < 0.01,
+                "{label}: approx {name} = {est} not within 1% of {exact}"
+            );
+        }
+    };
+
+    // heavy rows first, unindexed: the first-rows sample sees them
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=12_000).rev().map(row));
+    wrk.create("data.csv", rows);
+    check("heavy rows first");
+
+    // heavy rows last, indexed: the spread sample sees them
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=12_000).map(row));
+    wrk.create("data.csv", rows);
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+    check("heavy rows last, indexed");
+}
+
+#[test]
 fn stats_quantile_method_approx_with_weight_samples_indexed_file() {
     // Weights rise log-uniformly from 1e-6 to 1e8, sorted ascending. The first 10,000 rows
     // suggest a tiny typical weight, so the scale overflows on the heavy tail. With an index,

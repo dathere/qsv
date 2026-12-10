@@ -230,10 +230,11 @@ stats options:
                                          is used instead: bounded relative value error,
                                          ~250KB per numeric column, and identical results
                                          for any --jobs value on the same file. Weights
-                                         are scaled by the median of a 10,000-row sample
+                                         are scaled to fit the median weight and the
+                                         estimated total weight of a 10,000-row sample
                                          (the first rows, or rows spread over the whole
-                                         file if it is indexed); weights below ~5e-7 x
-                                         that median are ignored with a warning.
+                                         file if it is indexed); weights too small for
+                                         that scale are ignored with a warning.
                                          Restrictions:
                                            * --mad is disabled with a warning under approx.
                                            * Unweighted results may differ slightly across
@@ -2480,7 +2481,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     return fail_clierror!(
                         "--quantile-method approx: {overflowed} weight value(s) (counted per \
                          column) would overflow the weighted quantile sketch, because a column's \
-                         total weight is too large relative to the median weight of \
+                         total weight exceeded the range estimated from \
                          {sample}.{auto_note}{advice}"
                     );
                 }
@@ -2502,8 +2503,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     };
                     wwarn!(
                         "--quantile-method approx: ignored {underflowed} weight value(s) (counted \
-                         per column) smaller than ~5e-7 x the median weight of \
-                         {sample}.{auto_note}{advice}"
+                         per column) below {cutoff:.3e}, the smallest weight the sketch can hold \
+                         at the scale chosen from the typical weight and estimated total of \
+                         {sample}.{auto_note}{advice}",
+                        cutoff = 0.5
+                            / UDD_WEIGHT_SCALE
+                                .get()
+                                .copied()
+                                .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2))
                     );
                 }
             }
@@ -4606,6 +4613,9 @@ const UDD_MAX_BUCKETS: u32 = 4096;
 const UDD_SCALE_SAMPLE_ROWS: usize = 10_000;
 #[cfg(not(target_endian = "big"))]
 const UDD_MEDIAN_WEIGHT_LOG2: i32 = 20;
+/// Upper bound (log2) for a column's estimated scaled total weight; see `udd_scale_for`.
+#[cfg(not(target_endian = "big"))]
+const UDD_TOTAL_BUDGET_LOG2: i32 = 59;
 /// The weight scale for this run, set by `init_udd_weight_scale` before any `Stats` is built.
 #[cfg(not(target_endian = "big"))]
 static UDD_WEIGHT_SCALE: OnceLock<f64> = OnceLock::new();
@@ -4633,30 +4643,48 @@ const UDD_SAMPLE_SPREAD: u8 = 1;
 #[cfg(not(target_endian = "big"))]
 const UDD_SAMPLE_WHOLE_FILE: u8 = 2;
 
-/// Power-of-two scale mapping the median of `weights` (positive, finite) to
-/// ~2^`UDD_MEDIAN_WEIGHT_LOG2`. Falls back to that scale for a unit median when empty.
+/// Power-of-two weight scale from a sample of `weights` (positive, finite) of a column with
+/// ~`n_rows` rows.
+///
+/// Two limits, the smaller wins:
+/// * precision: map the median weight to ~2^`UDD_MEDIAN_WEIGHT_LOG2`, so typical weights keep ~20
+///   bits and only weights below ~5e-7 x the median round to zero;
+/// * range: keep the estimated column total (sample mean x `n_rows`) at or below
+///   2^`UDD_TOTAL_BUDGET_LOG2`, leaving 16x headroom under u64 for an underestimated total.
+///
+/// The range limit wins only when a few heavy weights dominate the total. Those rows decide
+/// the quantiles, so it is better to drop the (negligible) tiniest weights, with a warning,
+/// than to fail on the heavy ones. Falls back to the precision scale for a unit median when
+/// the sample is empty.
 #[cfg(not(target_endian = "big"))]
-fn udd_scale_for(weights: &mut [f64]) -> f64 {
+fn udd_scale_for(weights: &mut [f64], n_rows: u64) -> f64 {
     if weights.is_empty() {
         return 2f64.powi(UDD_MEDIAN_WEIGHT_LOG2);
     }
+    #[allow(clippy::cast_precision_loss)]
+    let mean = weights.iter().sum::<f64>() / weights.len() as f64;
     let mid = weights.len() / 2;
     let (_, median, _) = weights.select_nth_unstable_by(mid, f64::total_cmp);
     #[allow(clippy::cast_possible_truncation)]
-    let median_log2 = median.log2().round() as i32;
-    // clamp keeps the scale finite and nonzero even for subnormal or near-MAX medians
-    2f64.powi((UDD_MEDIAN_WEIGHT_LOG2 - median_log2).clamp(-1000, 1000))
+    let precision_log2 = UDD_MEDIAN_WEIGHT_LOG2 - median.log2().round() as i32;
+    #[allow(clippy::cast_precision_loss)]
+    let est_total = mean * n_rows.max(1) as f64;
+    #[allow(clippy::cast_possible_truncation)]
+    let range_log2 = UDD_TOTAL_BUDGET_LOG2 - est_total.log2().ceil() as i32;
+    // clamp keeps the scale finite and nonzero even for subnormal or near-MAX weights
+    2f64.powi(precision_log2.min(range_log2).clamp(-1000, 1000))
 }
 
-/// Samples `UDD_SCALE_SAMPLE_ROWS` weights and sets `UDD_WEIGHT_SCALE`. Only needed for
-/// `--quantile-method approx` with `--weight`.
+/// Samples `UDD_SCALE_SAMPLE_ROWS` weights and sets `UDD_WEIGHT_SCALE` (see `udd_scale_for`).
+/// Only needed for `--quantile-method approx` with `--weight`.
 ///
 /// With an index, the sample is evenly spaced over the whole file, so a file sorted by
-/// weight still yields its typical weight. Evenly spaced (not random) rows keep the scale,
-/// and so the output, reproducible run to run. Without an index, the first rows are used.
-/// Either way the scale is computed once per run, so every chunk shares it. Because the scale
-/// is a power of two of the median's rounded log2, both samples usually pick the same scale;
-/// they differ only when the first rows are unrepresentative.
+/// weight still yields its typical weight and total. Evenly spaced (not random) rows keep the
+/// scale, and so the output, reproducible run to run. Without an index, the first rows are
+/// used, and the row count for the total estimate comes from `estimate_record_count`. Either
+/// way the scale is computed once per run, so every chunk shares it. The scale is a power of
+/// two, so both samples usually pick the same one; they differ only when the first rows are
+/// unrepresentative.
 #[cfg(not(target_endian = "big"))]
 fn init_udd_weight_scale(rconfig: &Config, weight_idx: usize) -> CliResult<()> {
     let mut record = csv::ByteRecord::new();
@@ -4670,7 +4698,7 @@ fn init_udd_weight_scale(rconfig: &Config, weight_idx: usize) -> CliResult<()> {
     };
 
     let sample_rows = UDD_SCALE_SAMPLE_ROWS as u64;
-    if let Some(mut idx) = rconfig.indexed()?
+    let n_rows = if let Some(mut idx) = rconfig.indexed()?
         && idx.count() > sample_rows
     {
         let count = idx.count();
@@ -4685,22 +4713,24 @@ fn init_udd_weight_scale(rconfig: &Config, weight_idx: usize) -> CliResult<()> {
             }
             sample(&record);
         }
+        count
     } else {
         let mut rdr = rconfig.reader()?;
-        let mut rows = 0;
-        while rows < UDD_SCALE_SAMPLE_ROWS && rdr.read_byte_record(&mut record)? {
+        let mut rows: u64 = 0;
+        while rows < sample_rows && rdr.read_byte_record(&mut record)? {
             rows += 1;
             sample(&record);
         }
-        let more_rows = rows == UDD_SCALE_SAMPLE_ROWS && rdr.read_byte_record(&mut record)?;
-        let kind = if more_rows {
-            UDD_SAMPLE_FIRST_ROWS
+        let more_rows = rows == sample_rows && rdr.read_byte_record(&mut record)?;
+        if more_rows {
+            UDD_SAMPLE_KIND.store(UDD_SAMPLE_FIRST_ROWS, std::sync::atomic::Ordering::Relaxed);
+            estimate_record_count(rconfig).max(rows + 1)
         } else {
-            UDD_SAMPLE_WHOLE_FILE
-        };
-        UDD_SAMPLE_KIND.store(kind, std::sync::atomic::Ordering::Relaxed);
-    }
-    let _ = UDD_WEIGHT_SCALE.set(udd_scale_for(&mut weights));
+            UDD_SAMPLE_KIND.store(UDD_SAMPLE_WHOLE_FILE, std::sync::atomic::Ordering::Relaxed);
+            rows
+        }
+    };
+    let _ = UDD_WEIGHT_SCALE.set(udd_scale_for(&mut weights, n_rows));
     Ok(())
 }
 

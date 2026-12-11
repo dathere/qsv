@@ -44,7 +44,7 @@
 arg_pat="$1"
 
 # the version of this script
-bm_version=10.4.0
+bm_version=10.5.0
 
 # runs of a benchmark whose means are within this percentage of each other tie in the rank
 # column (see the delta & rank comments near the end)
@@ -1886,6 +1886,13 @@ run stats "$qsv_bin" stats --force "$data"
 # runs anyway, so the stats_everything_approx pair cannot show what HLL alone costs
 run stats_cardinality "$qsv_bin" stats "$data" --force --cardinality --cache-threshold 0
 run stats_cardinality_approx "$qsv_bin" stats "$data" --force --cardinality --cardinality-method approx --cache-threshold 0
+# exact vs approx WEIGHTED quartiles: approx uses a UDDSketch per column. Unindexed, the weight
+# scale is sampled from the first rows and the sketch updates run on a helper thread; indexed,
+# the sample spans the whole file and chunks are merged. Empty weights default to 1.0.
+run stats_weighted_quartiles "$qsv_bin" stats "$data" --force --quartiles --weight "'X Coordinate (State Plane)'" --cache-threshold 0
+run stats_weighted_quartiles_approx "$qsv_bin" stats "$data" --force --quartiles --weight "'X Coordinate (State Plane)'" --quantile-method approx --cache-threshold 0
+run --index stats_weighted_quartiles_index "$qsv_bin" stats "$data" --force --quartiles --weight "'X Coordinate (State Plane)'" --cache-threshold 0
+run --index stats_weighted_quartiles_approx_index "$qsv_bin" stats "$data" --force --quartiles --weight "'X Coordinate (State Plane)'" --quantile-method approx --cache-threshold 0
 run stats_create_cache "$qsv_bin" stats --force "$data" --cache-threshold 1
 run --index stats_index "$qsv_bin" stats --force "$data"
 run --index stats_index_with_cache "$qsv_bin" stats "$data" --cache-threshold 1

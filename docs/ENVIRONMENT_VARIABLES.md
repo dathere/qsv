@@ -110,6 +110,7 @@ Several dependencies also have environment variables that influence qsv's perfor
   * `POLARS_VERBOSE` - if set to 1, polars will output logging messages to stderr.
   * `POLARS_PANIC_ON_ERR` - if set to 1, panics on polars-related errors, instead of returning an error.
   * `POLARS_BACKTRACE_IN_ERR` - if set to 1, includes backtrace in polars-related error messages.
+  * `POLARS_OOC_DISK_BUDGET_MB` - the most temporary disk space, in MB (1 MB = 1,000,000 bytes), polars' streaming engine may use to spill data that doesn't fit in memory (e.g. `sqlp`/`joinp` with `--streaming`). Defaults to 256000 (256 GB). On hosts with small temp disks, such as servers or containers, set it lower (e.g. `64000`, the default before qsv's Polars a7162da bump).
   
 > ℹ️ **NOTE:** To get a list of all active qsv-relevant environment variables, run `qsv --envlist`.
 > Beyond the `QSV_*` and proxy variables, `--envlist` also reports `_RJEM_MALLOC_CONF` and — in

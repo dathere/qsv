@@ -9190,3 +9190,153 @@ fn sqlp_group_by_constant_key() {
         assert_eq!(got, expected, "query: {sql}");
     }
 }
+
+#[test]
+fn sqlp_select_star_order_and_aggregate_fixes() {
+    // Each case gave a different result before the polars bump to a7162da.
+    let wrk = Workdir::new("sqlp_select_star_order_and_aggregate_fixes");
+    wrk.create(
+        "a.csv",
+        vec![svec!["ak"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+    wrk.create("b.csv", vec![svec!["bk"], svec!["10"], svec!["20"]]);
+    wrk.create("c.csv", vec![svec!["ck"], svec!["1"], svec!["2"]]);
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["a", "b", "c"],
+            svec!["10", "1", "4"],
+            svec!["20", "1", "3"],
+            svec!["30", "2", "2"],
+            svec!["40", "2", "1"],
+        ],
+    );
+    wrk.create(
+        "x.csv",
+        vec![
+            svec!["x"],
+            svec!["1.0"],
+            svec!["2.0"],
+            svec!["3.0"],
+            svec!["4.0"],
+        ],
+    );
+    wrk.create(
+        "p.csv",
+        vec![svec!["id"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+    wrk.create(
+        "cc.csv",
+        vec![
+            svec!["g", "x"],
+            svec!["1", "1.0"],
+            svec!["1", "2.0"],
+            svec!["2", "3.0"],
+            svec!["2", "4.0"],
+            svec!["2", "5.0"],
+        ],
+    );
+    wrk.create(
+        "tr.csv",
+        vec![svec!["s", "ch"], svec!["xxhixx", "x"], svec!["  hi  ", ""]],
+    );
+
+    let cases: [(&[&str], &str, Vec<Vec<String>>); 7] = [
+        // pola-rs/polars#31505: SELECT * over comma-separated tables keeps FROM order
+        // (was ak, ck, bk - the join order)
+        (
+            &["a.csv", "b.csv", "c.csv"],
+            "SELECT * FROM a, b, c WHERE a.ak = c.ck ORDER BY 1, 2",
+            vec![
+                svec!["ak", "bk", "ck"],
+                svec!["1", "10", "1"],
+                svec!["1", "20", "1"],
+                svec!["2", "10", "2"],
+                svec!["2", "20", "2"],
+            ],
+        ),
+        // #31505: positional consumers of that SELECT * returned no rows
+        (
+            &["a.csv", "b.csv", "c.csv"],
+            "SELECT a.ak, b.bk, c.ck FROM a, b, c WHERE (a.ak, b.bk, c.ck) IN (SELECT * FROM a, \
+             b, c WHERE c.ck = a.ak AND b.bk = 10) ORDER BY 1",
+            vec![
+                svec!["ak", "bk", "ck"],
+                svec!["1", "10", "1"],
+                svec!["2", "10", "2"],
+            ],
+        ),
+        // #31451: an ungrouped function-lowered aggregate with ORDER BY returns one row
+        // (was one row per input row)
+        (
+            &["x.csv"],
+            "SELECT QUANTILE_CONT(x, 0.5) AS q FROM x ORDER BY 1",
+            vec![svec!["q"], svec!["2.5"]],
+        ),
+        // #31457: a qualified ORDER BY column reads the input, not a same-named output alias
+        (
+            &["t.csv"],
+            "SELECT t.a, -t.b AS b FROM t ORDER BY t.b DESC, t.a DESC LIMIT 2",
+            vec![svec!["a", "b"], svec!["40", "-2"], svec!["30", "-2"]],
+        ),
+        // #31460: DISTINCT ON keys resolve like ORDER BY items (was deduplicated on the alias)
+        (
+            &["t.csv"],
+            "SELECT DISTINCT ON (t.b) t.a, t.c AS b FROM t ORDER BY t.b, t.a DESC",
+            vec![svec!["a", "b"], svec!["20", "3"], svec!["40", "1"]],
+        ),
+        // #31471: LTRIM with a NULL character set is NULL (was whitespace-trimmed)
+        (
+            &["tr.csv"],
+            "SELECT s, LTRIM(s, ch) AS l FROM tr",
+            vec![
+                svec!["s", "l"],
+                svec!["xxhixx", "hixx"],
+                svec!["  hi  ", ""],
+            ],
+        ),
+        // #31481: a correlated aggregate over no inner rows gets its empty value (was NULL)
+        (
+            &["p.csv", "cc.csv"],
+            "SELECT id, (SELECT COALESCE(QUANTILE_CONT(cc.x, 0.5), 0) + COUNT(*) FROM cc WHERE \
+             cc.g = p.id) AS n FROM p ORDER BY id",
+            vec![
+                svec!["id", "n"],
+                svec!["1", "3.5"],
+                svec!["2", "7.0"],
+                svec!["3", "0.0"],
+            ],
+        ),
+    ];
+
+    for (inputs, sql, expected) in cases {
+        let mut cmd = wrk.command("sqlp");
+        cmd.args(inputs).arg(sql);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "query: {sql}");
+    }
+
+    // #31531: CASE mixing a datetime branch with an ISO string literal is a datetime column
+    // (was a string column, so the literal row printed unlike the others)
+    wrk.create(
+        "ts.csv",
+        vec![
+            svec!["ts"],
+            svec!["2020-01-01 12:00:00"],
+            svec![""],
+            svec!["2022-06-01 00:00:00"],
+        ],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("--try-parsedates")
+        .arg("ts.csv")
+        .arg("SELECT CASE WHEN ts IS NULL THEN '2021-01-01' ELSE ts END AS x FROM ts ORDER BY x");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["x"],
+        svec!["2020-01-01T12:00:00.000000"],
+        svec!["2021-01-01T00:00:00.000000"],
+        svec!["2022-06-01T00:00:00.000000"],
+    ];
+    assert_eq!(got, expected);
+}

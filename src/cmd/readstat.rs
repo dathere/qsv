@@ -202,7 +202,7 @@ use std::{
 
 use polars::prelude::{
     CsvWriter, DataFrame, DataType, IdxCa, IdxSize, IntoSeries, PlSmallStr, PolarsResult, Schema,
-    SchemaRef, SerWriter, StringChunked, TimeUnit,
+    SerWriter, StringChunked, TimeUnit,
 };
 use polars_readstat_rs::{
     CatalogKey, InformativeNullColumns, InformativeNullMode, InformativeNullOpts, ReadStatFormat,
@@ -1817,7 +1817,7 @@ fn units_per_second(dtype: &DataType) -> Option<f64> {
     }
 }
 
-fn durations_as_seconds_schema(schema: &mut SchemaRef) {
+fn durations_as_seconds_schema(schema: &mut std::sync::Arc<Schema>) {
     let durations: Vec<PlSmallStr> = schema
         .iter()
         .filter(|(_, dtype)| units_per_second(dtype).is_some())

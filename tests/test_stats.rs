@@ -7205,6 +7205,68 @@ fn stats_quantile_method_approx_with_weight_warns_on_dropped_tiny_weights() {
         stderr.contains("ignored 10 weight value(s)"),
         "expected a dropped-weight warning, got: {stderr}"
     );
+    assert!(
+        stderr.contains("They were less than 0.01% of the total weight"),
+        "expected a negligible dropped share, got: {stderr}"
+    );
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_reports_dropped_share() {
+    // The scale is shared by all columns, but a column's weight is only what its own numeric
+    // rows carry: here `x` is numeric only on the tiny-weight rows, so ALL of its weight is
+    // dropped. The warning must say so, and the share must survive merging parallel chunks
+    // (the tiny rows are in the last chunk).
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_reports_dropped_share");
+    let mut rows = vec![svec!["v", "x", "w"]];
+    for i in 1..=10_100 {
+        let tiny = i > 10_000;
+        rows.push(vec![
+            i.to_string(),
+            if tiny { i.to_string() } else { String::new() },
+            if tiny { "1e-9" } else { "1" }.to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let check = |jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--force")
+            .arg("--quartiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--weight", "w"])
+            .args(["--jobs", jobs])
+            .arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("They were 100.00% of the total weight in the most affected column"),
+            "--jobs {jobs}: expected the all-dropped column's share, got: {stderr}"
+        );
+    };
+    check("1");
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+    check("4");
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_accepts_scaled_weight_above_2_pow_63() {
+    // A weight the first-rows sample didn't anticipate can scale past 2^63 yet still fit the
+    // sketch's u64 total: it must be kept, not reported as an overflow.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_accepts_scaled_weight_2_63");
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=10_000 {
+        rows.push(vec![i.to_string(), "1".to_string()]);
+    }
+    // the scale is 2^20 (median weight 1): 1.3e13 * 2^20 ~= 1.36e19, between 2^63 and 2^64
+    rows.push(vec!["50000".to_string(), "1.3e13".to_string()]);
+    wrk.create("data.csv", rows);
+    let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+    // that one row is ~99.9999999% of the weight, so it is every quartile
+    let q2 = udd_stat(&h, &r, "q2_median");
+    assert!((q2 - 50_000.0).abs() / 50_000.0 < 0.01, "q2_median = {q2}");
 }
 
 #[test]

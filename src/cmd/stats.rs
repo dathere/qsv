@@ -2505,16 +2505,27 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                                            them."
                             .to_string(),
                     };
+                    let scale = UDD_WEIGHT_SCALE
+                        .get()
+                        .copied()
+                        .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2));
+                    // many tiny weights can add up: show how much of a column they were
+                    let worst_share = stats
+                        .iter()
+                        .filter_map(|s| s.tdigest.0.as_ref()?.dropped_share(scale))
+                        .fold(0.0_f64, f64::max);
+                    let share = if worst_share < 0.0001 {
+                        "less than 0.01%".to_string()
+                    } else {
+                        format!("{:.2}%", worst_share * 100.0)
+                    };
                     wwarn!(
                         "--quantile-method approx: ignored {underflowed} weight value(s) (counted \
                          per column) below {cutoff:.3e}, the smallest weight the sketch can hold \
                          at the scale chosen from the typical weight and estimated total of \
-                         {sample}.{auto_note}{advice}",
-                        cutoff = 0.5
-                            / UDD_WEIGHT_SCALE
-                                .get()
-                                .copied()
-                                .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2))
+                         {sample}. They were {share} of the total weight in the most affected \
+                         column.{auto_note}{advice}",
+                        cutoff = 0.5 / scale
                     );
                 }
             }
@@ -4795,7 +4806,8 @@ fn parse_weight(row: &csv::ByteRecord, widx: usize) -> f64 {
 ///   merge order.
 /// * `Udd` - weighted `--quantile-method approx` (`--weight`). t-digest has no weighted update;
 ///   `UDDSketch` does, and its state is identical regardless of input order, partitioning or merge
-///   order, so parallel runs are reproducible.
+///   order, so parallel runs are reproducible. The `f64` sums the (unscaled) weights dropped below
+///   the scale's cutoff, so `run()` can report how much of the column's weight they were.
 /// * `Deferred` - a placeholder that only buffers `(value, weight)` updates while the column's real
 ///   `TDigest`/`Udd` sketch is applied on a helper thread. It exists only inside
 ///   `compute_pipelined` (see `QuantileOffload`), which restores the real sketch before returning,
@@ -4804,7 +4816,7 @@ fn parse_weight(row: &csv::ByteRecord, widx: usize) -> f64 {
 #[derive(Clone)]
 enum QuantileSketch {
     TDigest(datasketches::tdigest::TDigestMut),
-    Udd(datasketches::uddsketch::UddSketch),
+    Udd(datasketches::uddsketch::UddSketch, f64),
     Deferred(Vec<(f64, f64)>),
 }
 
@@ -4816,7 +4828,7 @@ impl QuantileSketch {
             Self::TDigest(td) => td.update(value),
             // the helper thread applies these through the real sketch's arm, in the same order
             Self::Deferred(buf) => buf.push((value, weight)),
-            Self::Udd(udd) => {
+            Self::Udd(udd, dropped) => {
                 // Same `weight > 0.0` gate as the exact weighted buffer (it also rejects NaN).
                 // NaN/inf values are skipped by the sketch itself, so don't count them as lost.
                 if weight.is_nan() || weight <= 0.0 || !value.is_finite() {
@@ -4830,12 +4842,14 @@ impl QuantileSketch {
                 .round();
                 if scaled < 1.0 {
                     UDD_WEIGHTS_UNDERFLOWED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    *dropped += weight;
                     return;
                 }
-                // an `as u64` cast saturates, and `update_with_weight` panics on u64 overflow
-                // of the total: count both instead, so run() can fail the whole run
+                // an `as u64` cast saturates (every f64 below 2^64 casts exactly), and
+                // `update_with_weight` panics on u64 overflow of the total: count both instead,
+                // so run() can fail the whole run
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                match (scaled < 2f64.powi(63))
+                match (scaled < 2f64.powi(64))
                     .then_some(scaled as u64)
                     .filter(|&s| udd.total_weight().checked_add(s).is_some())
                 {
@@ -4852,7 +4866,7 @@ impl QuantileSketch {
     fn quantile(&mut self, rank: f64) -> Result<Option<f64>, datasketches::error::Error> {
         match self {
             Self::TDigest(td) => td.quantile(rank),
-            Self::Udd(udd) => udd.quantile(rank),
+            Self::Udd(udd, _) => udd.quantile(rank),
             Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
         }
     }
@@ -4861,8 +4875,21 @@ impl QuantileSketch {
     fn quantiles(&mut self, ranks: &[f64]) -> Result<Option<Vec<f64>>, datasketches::error::Error> {
         match self {
             Self::TDigest(td) => td.quantiles(ranks),
-            Self::Udd(udd) => udd.quantiles(ranks),
+            Self::Udd(udd, _) => udd.quantiles(ranks),
             Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
+        }
+    }
+
+    /// The share of this column's positive weight that was dropped below the scale's cutoff,
+    /// or `None` if nothing was dropped.
+    fn dropped_share(&self, scale: f64) -> Option<f64> {
+        match self {
+            Self::Udd(udd, dropped) if *dropped > 0.0 => {
+                #[allow(clippy::cast_precision_loss)]
+                let kept = udd.total_weight() as f64 / scale;
+                Some(*dropped / (*dropped + kept))
+            },
+            _ => None,
         }
     }
 
@@ -4872,7 +4899,8 @@ impl QuantileSketch {
             // `merge` errs only on a config mismatch (impossible: both sides are built from
             // the same constants) or on u64 total-weight overflow, which `Commute::merge`
             // cannot propagate: count it, and run() fails the run.
-            (Self::Udd(s), Self::Udd(o)) => {
+            (Self::Udd(s, s_dropped), Self::Udd(o, o_dropped)) => {
+                *s_dropped += o_dropped;
                 if s.merge(o).is_err() {
                     UDD_WEIGHTS_OVERFLOWED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -4909,7 +4937,7 @@ impl QuantileOffload {
         for (i, s) in stats.iter_mut().enumerate() {
             if matches!(
                 s.tdigest.0,
-                Some(QuantileSketch::TDigest(_) | QuantileSketch::Udd(_))
+                Some(QuantileSketch::TDigest(_) | QuantileSketch::Udd(..))
             ) && let Some(real) = s
                 .tdigest
                 .0
@@ -5884,6 +5912,7 @@ impl Stats {
                     QuantileSketch::Udd(
                         datasketches::uddsketch::UddSketch::new(UDD_MAX_BUCKETS, UDD_INITIAL_ALPHA)
                             .expect("UDD_MAX_BUCKETS and UDD_INITIAL_ALPHA are within range"),
+                        0.0,
                     )
                 } else {
                     // k=200 is the upstream default; ~1% rank error, more accurate at the

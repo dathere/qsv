@@ -226,12 +226,19 @@ stats options:
                                          Dunning's MergingDigest). O(K) memory per numeric column
                                          (K~200 centroids), O(1) quantile reads. Approximate
                                          (~1% rank error, more accurate at the tails).
+                                         With --weight, UDDSketch (Apache DataSketches)
+                                         is used instead: bounded relative value error,
+                                         ~250KB per numeric column, and identical results
+                                         for any --jobs value on the same file. Weights
+                                         are scaled to fit the median weight and the
+                                         estimated total weight of a 10,000-row sample
+                                         (the first rows, or rows spread over the whole
+                                         file if it is indexed); weights too small for
+                                         that scale are ignored with a warning.
                                          Restrictions:
                                            * --mad is disabled with a warning under approx.
-                                           * --weight is rejected; the upstream datasketches
-                                             crate does not expose weighted-update.
-                                           * Results may differ slightly across runs with
-                                             different --jobs values.
+                                           * Unweighted results may differ slightly across
+                                             runs with different --jobs values.
                                            * Requires a little-endian target. Apache
                                              DataSketches does not support big-endian
                                              platforms (e.g., s390x); on those builds,
@@ -1510,11 +1517,11 @@ fn parse_boolean_patterns(boolean_patterns: &str) -> CliResult<Vec<BooleanPatter
 /// from omitting the flag, and the opt-out advice in the wwarn would be a no-op.
 ///
 /// Conflict guards mirror the explicit `--quantile-method` / `--cardinality-method`
-/// validation that runs in `run()` (search for the `fail_incorrectusage_clierror!`
-/// guards that reject `--quantile-method approx` + `--weight`, the `wwarn!` that
-/// auto-disables `--mad` under approx, and the `--infer-boolean` + approx-cardinality
-/// fallback that forces exact). The intent is that this auto-enable only flips
-/// methods that would have passed validation if the user had set them by hand.
+/// validation that runs in `run()` (the `wwarn!` that auto-disables `--mad` under
+/// approx, and the `--infer-boolean` + approx-cardinality fallback that forces exact).
+/// `--weight` no longer blocks the quantile sketch: weighted runs use `UDDSketch`. The intent is
+/// that this auto-enable only flips methods that would have passed validation if the user had set
+/// them by hand.
 ///
 /// On big-endian targets the Apache `DataSketches` port is unavailable, so this
 /// function compiles to a no-op stub that returns an empty `Vec`. The OOM
@@ -1529,14 +1536,11 @@ fn try_enable_approx_sketches(
 ) -> Vec<&'static str> {
     let mut enabled = Vec::new();
 
-    // t-digest: blocked by --weight (datasketches crate has no weighted-update API).
-    // Mirrors the explicit `--quantile-method approx + --weight` rejection in run();
-    // also mirrors the MAD auto-disable wwarn (t-digest can't do MAD's second pass).
-    if args.flag_quantile_method == "exact"
-        && !user_set_quantile_method
-        && args.flag_weight.is_none()
-    {
+    // Quantile sketch (t-digest, or UDDSketch under --weight). Mirrors the MAD
+    // auto-disable wwarn (a sketch can't do MAD's second pass).
+    if args.flag_quantile_method == "exact" && !user_set_quantile_method {
         args.flag_quantile_method = "approx".to_string();
+        UDD_AUTO_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
         if args.flag_mad || args.flag_everything {
             args.flag_mad = false;
             enabled.push("--quantile-method approx (MAD disabled)");
@@ -1751,15 +1755,6 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         return fail_incorrectusage_clierror!(
             "--quantile-method approx requires a little-endian target. Apache DataSketches is not \
              available on big-endian platforms (e.g., s390x). Use --quantile-method exact."
-        );
-    }
-
-    // approx quantiles are not yet supported with --weight: the upstream
-    // datasketches::tdigest crate does not expose a weighted-update API.
-    if approx_quantiles && args.flag_weight.is_some() {
-        return fail_incorrectusage_clierror!(
-            "--quantile-method approx does not yet support weighted statistics. Use \
-             --quantile-method exact when --weight is set."
         );
     }
 
@@ -2442,6 +2437,88 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     }
                 },
             }?;
+
+            // Weighted approx quantiles (UDDSketch): fail on dropped HEAVY weights before any
+            // output is written; tiny dropped weights are negligible and only warn.
+            #[cfg(not(target_endian = "big"))]
+            {
+                let auto = UDD_AUTO_ENABLED.load(std::sync::atomic::Ordering::Relaxed);
+                let sample_kind = UDD_SAMPLE_KIND.load(std::sync::atomic::Ordering::Relaxed);
+                // only a first-rows sample of a larger file can be improved by indexing it
+                let can_index = sample_kind == UDD_SAMPLE_FIRST_ROWS;
+                let sample = match sample_kind {
+                    UDD_SAMPLE_SPREAD => {
+                        format!("{UDD_SCALE_SAMPLE_ROWS} rows sampled across the indexed file")
+                    },
+                    UDD_SAMPLE_WHOLE_FILE => "all its rows".to_string(),
+                    _ => format!("its first {UDD_SCALE_SAMPLE_ROWS} rows"),
+                };
+                // exact is the path that just ran out of memory when approx was auto-enabled,
+                // and indexing only helps when the sample was not already spread over the file
+                let auto_note = if auto {
+                    " --quantile-method approx was auto-enabled because exact quantiles would not \
+                     fit in memory."
+                } else {
+                    ""
+                };
+                let overflowed = UDD_WEIGHTS_OVERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
+                if overflowed > 0 {
+                    let fallback = if auto {
+                        "drop the quantile statistics"
+                    } else {
+                        "use --quantile-method exact"
+                    };
+                    let advice = if !can_index {
+                        let mut f = fallback.to_string();
+                        f[..1].make_ascii_uppercase();
+                        format!(" {f}.")
+                    } else {
+                        format!(
+                            " Index the file (qsv index) so the sample spans the whole file, or \
+                             {fallback}."
+                        )
+                    };
+                    return fail_clierror!(
+                        "--quantile-method approx: {overflowed} weight value(s) (counted per \
+                         column) would overflow the weighted quantile sketch, because a column's \
+                         total weight exceeded the range estimated from \
+                         {sample}.{auto_note}{advice}"
+                    );
+                }
+                let underflowed =
+                    UDD_WEIGHTS_UNDERFLOWED.load(std::sync::atomic::Ordering::Relaxed);
+                if underflowed > 0 {
+                    // tiny weights dropped by the range limit are deliberate: heavy weights
+                    // dominate the total, and a spread sample would pick the same scale
+                    let index_helps =
+                        can_index && !UDD_RANGE_LIMITED.load(std::sync::atomic::Ordering::Relaxed);
+                    let advice = match (!index_helps, auto) {
+                        (true, true) => String::new(),
+                        (true, false) => {
+                            " Use --quantile-method exact to include them.".to_string()
+                        },
+                        (false, true) => " Index the file (qsv index) so the sample spans the \
+                                          whole file."
+                            .to_string(),
+                        (false, false) => " Index the file (qsv index) so the sample spans the \
+                                           whole file, or use --quantile-method exact to include \
+                                           them."
+                            .to_string(),
+                    };
+                    wwarn!(
+                        "--quantile-method approx: ignored {underflowed} weight value(s) (counted \
+                         per column) below {cutoff:.3e}, the smallest weight the sketch can hold \
+                         at the scale chosen from the typical weight and estimated total of \
+                         {sample}.{auto_note}{advice}",
+                        cutoff = 0.5
+                            / UDD_WEIGHT_SCALE
+                                .get()
+                                .copied()
+                                .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2))
+                    );
+                }
+            }
+
             // we cache the record count so we don't have to count the records again
             let _ = RECORD_COUNT.set(record_count);
             // log::info!("scanned {record_count} records...");
@@ -2996,6 +3073,14 @@ impl Args {
         let (weight_col_idx, sel, headers) =
             self.process_headers_with_weight_exclusion(&full_headers, rconfig)?;
 
+        // after any OOM auto-enable, so it also covers an auto-selected approx engine
+        #[cfg(not(target_endian = "big"))]
+        if let Some(widx) = weight_col_idx
+            && self.flag_quantile_method.eq_ignore_ascii_case("approx")
+        {
+            init_udd_weight_scale(rconfig, widx)?;
+        }
+
         init_date_inference(self.flag_infer_dates, &headers, whitelist)?;
 
         // capacity_hint is only a capacity hint for the per-column accumulators;
@@ -3104,6 +3189,14 @@ impl Args {
         // Find weight column index and exclude it from selection
         let (weight_col_idx, sel, headers) =
             self.process_headers_with_weight_exclusion(&full_headers, rconfig)?;
+
+        // after any OOM auto-enable, so it also covers an auto-selected approx engine
+        #[cfg(not(target_endian = "big"))]
+        if let Some(widx) = weight_col_idx
+            && self.flag_quantile_method.eq_ignore_ascii_case("approx")
+        {
+            init_udd_weight_scale(rconfig, widx)?;
+        }
 
         init_date_inference(self.flag_infer_dates, &headers, whitelist)?;
 
@@ -3468,18 +3561,7 @@ impl Args {
         // guard (the weighted-quantile buffer) uses `weight > 0.0`, which
         // NaN fails, so it silently dropped the row instead - the same cell making the
         // moments disagree with the quantiles.
-        let weight = if let Some(widx) = weight_col_idx {
-            if widx < row.len() {
-                match fast_float2::parse::<f64, &[u8]>(row.get(widx).unwrap_or(b"1.0")) {
-                    Ok(w) if w.is_finite() => w,
-                    _ => 1.0,
-                }
-            } else {
-                1.0
-            }
-        } else {
-            1.0
-        };
+        let weight = weight_col_idx.map_or(1.0, |widx| parse_weight(row, widx));
 
         // safety: INFER_DATE_FLAGS is initialized with one flag per selected
         // column, so it has the same size as the selection - no bounds checks
@@ -3529,12 +3611,13 @@ impl Args {
         let sel_len = sel.len();
         let mut stats = self.new_stats(sel_len, expected_rows);
 
-        // approx quantiles: apply the t-digest updates on a helper thread, so they overlap this
+        // approx quantiles: apply the sketch updates on a helper thread, so they overlap this
         // (bottleneck) consumer thread instead of adding to it. See QuantileOffload.
         let quantile_offload = QuantileOffload::take(&mut stats, BATCH_SIZE);
         let quantile_cols = quantile_offload.cols.clone();
-        let (quantile_tx, quantile_rx) = crossbeam_channel::bounded::<Vec<Vec<f64>>>(NBATCHES);
-        let (recycle_tx, recycle_rx) = crossbeam_channel::bounded::<Vec<Vec<f64>>>(NBATCHES);
+        let (quantile_tx, quantile_rx) =
+            crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
+        let (recycle_tx, recycle_rx) = crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
 
         // safety: we know INFER_DATE_FLAGS is Some because we called init_date_inference
         let infer_date_flags = INFER_DATE_FLAGS.get().unwrap();
@@ -3762,10 +3845,10 @@ impl Args {
     /// Creates a `WhichStats` configuration from the current arguments.
     #[inline]
     fn which_stats(&self) -> WhichStats {
-        // approx_quantiles selects the t-digest engine for median/quartiles/percentiles.
-        // run() validates this is mutually exclusive with --weight and forces mad off,
-        // but we double-guard mad here in case which_stats is called from a path that
-        // skipped run()'s validation (e.g. tests).
+        // approx_quantiles selects a sketch for median/quartiles/percentiles: t-digest for
+        // unweighted runs, UDDSketch under --weight. run() forces mad off, but we
+        // double-guard mad here in case which_stats is called from a path that skipped
+        // run()'s validation (e.g. tests).
         let approx_quantiles = self.flag_quantile_method.eq_ignore_ascii_case("approx");
         // approx_cardinality selects the HyperLogLog engine for the cardinality column.
         // run() forces this off when --infer-boolean is set (boolean inference needs
@@ -4485,10 +4568,10 @@ struct WhichStats {
     typesonly:            bool,
     percentiles:          bool,
     use_weights:          bool,
-    /// When true, use the Apache `DataSketches` t-digest engine for median, quartiles, and
-    /// custom percentiles instead of the exact (sort-based) `Unsorted<f64>` engine. Mutually
-    /// exclusive with `mad` and `use_weights`; validation in the module-level `run(argv: ...)`
-    /// function rejects the bad combinations.
+    /// When true, use an Apache `DataSketches` engine for median, quartiles, and custom
+    /// percentiles instead of the exact (sort-based) engines: t-digest for unweighted runs,
+    /// `UDDSketch` when `use_weights` is set. Mutually exclusive with `mad`, which `run()`
+    /// disables with a warning.
     approx_quantiles:     bool,
     /// When true, use the Apache `DataSketches` `HyperLogLog` engine for the cardinality
     /// column instead of the exact `Frequencies<ByteKey>` / `HashMap<ByteKey, f64>` tracker.
@@ -4536,43 +4619,232 @@ impl WhichStats {
     }
 }
 
-/// Wrapper around `datasketches::tdigest::TDigestMut` so the `Stats` struct can keep its
-/// derived `Clone` and `PartialEq` impls without forcing the upstream `TDigestMut`
-/// (which only derives `Clone`/`Debug`) to grow them.
+/// Initial relative-accuracy target for the weighted approx-quantile engine (`UDDSketch`).
 ///
-/// Equality between two t-digests is not meaningful (different ingestion orders can produce
-/// different centroid layouts even for identical input multisets), so `PartialEq` is a
-/// constant `true` — Stats's `PartialEq` is used only in tests for non-quantile fields.
-///
-/// Serde is intentionally NOT implemented: the field is annotated `#[serde(skip)]` on
-/// `Stats::tdigest`, so the derived `Serialize`/`Deserialize` on `Stats` skip this field
-/// entirely. T-digest state is intermediate; cache invalidation on `--quantile-method`
-/// change rides on `StatsArgs` serialization instead.
+/// `UDDSketch` bounds VALUE error relative to |value| (`|est - x| <= alpha * |x|`), not rank
+/// error like t-digest. The upstream default (0.01) is useless on data with a large offset
+/// and a narrow spread: on `1000 + N(0,1)` it returned a median off by 2.4 (max rank error
+/// 0.94), and on dates within one year (epoch-ms ~1.7e12) it was off by ~46 days. Starting
+/// from a tiny alpha and letting the sketch collapse to fit `UDD_MAX_BUCKETS` makes the
+/// achieved alpha adapt to the data's spread instead: clustered data keeps fine buckets,
+/// wide data collapses until it fits. Both constants must be identical for every chunk,
+/// or `UddSketch::merge` refuses to combine them.
 #[cfg(not(target_endian = "big"))]
-#[derive(Default)]
-struct TDigestSlot(Option<QuantileSketch>);
+const UDD_INITIAL_ALPHA: f64 = 1e-9;
+/// Bucket budget for the weighted approx-quantile engine: ~250KB worst case per numeric
+/// column, independent of row count (the exact weighted path buffers 16 bytes per row).
+#[cfg(not(target_endian = "big"))]
+const UDD_MAX_BUCKETS: u32 = 4096;
+/// `UDDSketch` weights are `u64` repeat counts, while `--weight` takes any positive f64, so
+/// weights are multiplied by a power-of-two scale and rounded. Quantiles are invariant under a
+/// uniform scaling of all weights, so only the RANGE matters, and u64 gives ~2^64 of it: a
+/// fixed scale would have to trade tiny weights (weights normalized to sum to 1 rounded to 0,
+/// leaving blank quantiles) against huge ones. Instead the scale is chosen from the data: a
+/// `UDD_SCALE_SAMPLE_ROWS`-row sample (see `init_udd_weight_scale`) sets a precision limit (its
+/// median weight) and a range limit (its estimated column total), and the smaller wins; see
+/// `udd_scale_for`. The scale is computed once per run (stdin is spooled to a file first), so
+/// every chunk gets the same scale and their sketches merge.
+#[cfg(not(target_endian = "big"))]
+const UDD_SCALE_SAMPLE_ROWS: usize = 10_000;
+#[cfg(not(target_endian = "big"))]
+const UDD_MEDIAN_WEIGHT_LOG2: i32 = 20;
+/// Upper bound (log2) for a column's estimated scaled total weight; see `udd_scale_for`.
+#[cfg(not(target_endian = "big"))]
+const UDD_TOTAL_BUDGET_LOG2: i32 = 59;
+/// The weight scale for this run, set by `init_udd_weight_scale` before any `Stats` is built.
+#[cfg(not(target_endian = "big"))]
+static UDD_WEIGHT_SCALE: OnceLock<f64> = OnceLock::new();
+/// Weight values (counted once per numeric column) too small to survive scaling; they are
+/// negligible next to the typical weight, so they only cost a warning.
+#[cfg(not(target_endian = "big"))]
+static UDD_WEIGHTS_UNDERFLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Rows or chunks whose weight would overflow a column's u64 total. These are the HEAVIEST
+/// weights, so dropping them would silently skew the quantiles: `run()` fails instead.
+#[cfg(not(target_endian = "big"))]
+static UDD_WEIGHTS_OVERFLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Set when the OOM fallback, not the user, switched quantiles to approx. The overflow error
+/// must then not advise `--quantile-method exact`: that is the path that just ran out of
+/// memory.
+#[cfg(not(target_endian = "big"))]
+static UDD_AUTO_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which rows the weight-scale sample came from, for the overflow/underflow messages: only a
+/// first-rows sample of a larger file is worth suggesting `qsv index` for.
+#[cfg(not(target_endian = "big"))]
+static UDD_SAMPLE_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Set when `udd_scale_for`'s range limit (estimated total), not its precision limit (median),
+/// chose the scale: dropped tiny weights are then deliberate, and indexing would not help.
+#[cfg(not(target_endian = "big"))]
+static UDD_RANGE_LIMITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_FIRST_ROWS: u8 = 0;
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_SPREAD: u8 = 1;
+#[cfg(not(target_endian = "big"))]
+const UDD_SAMPLE_WHOLE_FILE: u8 = 2;
+
+/// Power-of-two weight scale from a sample of `weights` (positive, finite) of a column with
+/// ~`n_rows` rows.
+///
+/// Two limits, the smaller wins:
+/// * precision: map the median weight to ~2^`UDD_MEDIAN_WEIGHT_LOG2`, so typical weights keep ~20
+///   bits and only weights below ~5e-7 x the median round to zero;
+/// * range: keep the estimated column total (sample mean x `n_rows`) at or below
+///   2^`UDD_TOTAL_BUDGET_LOG2`, leaving 16x headroom under u64 for an underestimated total.
+///
+/// The range limit wins only when a few heavy weights dominate the total. Those rows decide
+/// the quantiles, so it is better to drop the (negligible) tiniest weights, with a warning,
+/// than to fail on the heavy ones. Falls back to the precision scale for a unit median when
+/// the sample is empty.
+#[cfg(not(target_endian = "big"))]
+fn udd_scale_for(weights: &mut [f64], n_rows: u64) -> f64 {
+    if weights.is_empty() {
+        return 2f64.powi(UDD_MEDIAN_WEIGHT_LOG2);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let mean = weights.iter().sum::<f64>() / weights.len() as f64;
+    let mid = weights.len() / 2;
+    let (_, median, _) = weights.select_nth_unstable_by(mid, f64::total_cmp);
+    #[allow(clippy::cast_possible_truncation)]
+    let precision_log2 = UDD_MEDIAN_WEIGHT_LOG2 - median.log2().round() as i32;
+    #[allow(clippy::cast_precision_loss)]
+    let est_total = mean * n_rows.max(1) as f64;
+    #[allow(clippy::cast_possible_truncation)]
+    let range_log2 = UDD_TOTAL_BUDGET_LOG2 - est_total.log2().ceil() as i32;
+    // a better sample can't loosen the range limit, so the messages only suggest indexing
+    // when the precision limit chose the scale
+    UDD_RANGE_LIMITED.store(
+        range_log2 < precision_log2,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    // clamp keeps the scale finite and nonzero even for subnormal or near-MAX weights
+    2f64.powi(precision_log2.min(range_log2).clamp(-1000, 1000))
+}
+
+/// Samples `UDD_SCALE_SAMPLE_ROWS` weights and sets `UDD_WEIGHT_SCALE` (see `udd_scale_for`).
+/// Only needed for `--quantile-method approx` with `--weight`.
+///
+/// With an index, the sample is evenly spaced over the whole file, so a file sorted by
+/// weight still yields its typical weight and total. Evenly spaced (not random) rows keep the
+/// scale, and so the output, reproducible run to run. Without an index, the first rows are
+/// used, and the row count for the total estimate comes from `estimate_record_count`. Either
+/// way the scale is computed once per run, so every chunk shares it. The scale is a power of
+/// two, so both samples usually pick the same one; they differ only when the first rows are
+/// unrepresentative.
+#[cfg(not(target_endian = "big"))]
+fn init_udd_weight_scale(rconfig: &Config, weight_idx: usize) -> CliResult<()> {
+    let mut record = csv::ByteRecord::new();
+    let mut weights = Vec::with_capacity(UDD_SCALE_SAMPLE_ROWS);
+    // same parse as add_row, and the same `> 0.0` filter as the sketch itself
+    let mut sample = |record: &csv::ByteRecord| {
+        let w = parse_weight(record, weight_idx);
+        if w > 0.0 {
+            weights.push(w);
+        }
+    };
+
+    let sample_rows = UDD_SCALE_SAMPLE_ROWS as u64;
+    let n_rows = if let Some(mut idx) = rconfig.indexed()?
+        && idx.count() > sample_rows
+    {
+        let count = idx.count();
+        UDD_SAMPLE_KIND.store(UDD_SAMPLE_SPREAD, std::sync::atomic::Ordering::Relaxed);
+        for k in 0..sample_rows {
+            // k * count / sample_rows < count; u128 rules out overflow of the product
+            #[allow(clippy::cast_possible_truncation)]
+            let row = (u128::from(k) * u128::from(count) / u128::from(sample_rows)) as u64;
+            idx.seek(row)?;
+            if !idx.read_byte_record(&mut record)? {
+                break;
+            }
+            sample(&record);
+        }
+        count
+    } else {
+        let mut rdr = rconfig.reader()?;
+        let mut rows: u64 = 0;
+        while rows < sample_rows && rdr.read_byte_record(&mut record)? {
+            rows += 1;
+            sample(&record);
+        }
+        let more_rows = rows == sample_rows && rdr.read_byte_record(&mut record)?;
+        if more_rows {
+            UDD_SAMPLE_KIND.store(UDD_SAMPLE_FIRST_ROWS, std::sync::atomic::Ordering::Relaxed);
+            estimate_record_count(rconfig).max(rows + 1)
+        } else {
+            UDD_SAMPLE_KIND.store(UDD_SAMPLE_WHOLE_FILE, std::sync::atomic::Ordering::Relaxed);
+            rows
+        }
+    };
+    let _ = UDD_WEIGHT_SCALE.set(udd_scale_for(&mut weights, n_rows));
+    Ok(())
+}
+
+/// Parses a row's weight. Per the --weight docs, a missing or non-numeric weight is 1.0.
+/// Non-finite counts as non-numeric (see the comment in `add_row`).
+#[inline(always)]
+fn parse_weight(row: &csv::ByteRecord, widx: usize) -> f64 {
+    match row.get(widx).map(fast_float2::parse::<f64, &[u8]>) {
+        Some(Ok(w)) if w.is_finite() => w,
+        _ => 1.0,
+    }
+}
 
 /// The approx-quantile engine for one column.
 ///
-/// * `TDigest` - the real t-digest.
-/// * `Deferred` - a placeholder that only buffers values while the column's real t-digest is
-///   updated on a helper thread. It exists only inside `compute_pipelined` (see `QuantileOffload`),
-///   which restores the real sketch before returning, so it is never read, merged or cloned.
+/// * `TDigest` - unweighted `--quantile-method approx`. Rank-error bounded; merge result depends on
+///   merge order.
+/// * `Udd` - weighted `--quantile-method approx` (`--weight`). t-digest has no weighted update;
+///   `UDDSketch` does, and its state is identical regardless of input order, partitioning or merge
+///   order, so parallel runs are reproducible.
+/// * `Deferred` - a placeholder that only buffers `(value, weight)` updates while the column's real
+///   `TDigest`/`Udd` sketch is applied on a helper thread. It exists only inside
+///   `compute_pipelined` (see `QuantileOffload`), which restores the real sketch before returning,
+///   so it is never read, merged or cloned.
 #[cfg(not(target_endian = "big"))]
 #[derive(Clone)]
 enum QuantileSketch {
     TDigest(datasketches::tdigest::TDigestMut),
-    Deferred(Vec<f64>),
+    Udd(datasketches::uddsketch::UddSketch),
+    Deferred(Vec<(f64, f64)>),
 }
 
 #[cfg(not(target_endian = "big"))]
 impl QuantileSketch {
     #[inline]
-    fn update(&mut self, value: f64) {
+    fn update(&mut self, value: f64, weight: f64) {
         match self {
             Self::TDigest(td) => td.update(value),
-            // the helper thread applies these to the real t-digest, in the same order
-            Self::Deferred(buf) => buf.push(value),
+            // the helper thread applies these through the real sketch's arm, in the same order
+            Self::Deferred(buf) => buf.push((value, weight)),
+            Self::Udd(udd) => {
+                // Same `weight > 0.0` gate as the exact weighted buffer (it also rejects NaN).
+                // NaN/inf values are skipped by the sketch itself, so don't count them as lost.
+                if weight.is_nan() || weight <= 0.0 || !value.is_finite() {
+                    return;
+                }
+                let scaled = (weight
+                    * UDD_WEIGHT_SCALE
+                        .get()
+                        .copied()
+                        .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2)))
+                .round();
+                if scaled < 1.0 {
+                    UDD_WEIGHTS_UNDERFLOWED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+                // an `as u64` cast saturates, and `update_with_weight` panics on u64 overflow
+                // of the total: count both instead, so run() can fail the whole run
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                match (scaled < 2f64.powi(63))
+                    .then_some(scaled as u64)
+                    .filter(|&s| udd.total_weight().checked_add(s).is_some())
+                {
+                    Some(s) => udd.update_with_weight(value, s),
+                    None => {
+                        UDD_WEIGHTS_OVERFLOWED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    },
+                }
+            },
         }
     }
 
@@ -4580,6 +4852,7 @@ impl QuantileSketch {
     fn quantile(&mut self, rank: f64) -> Result<Option<f64>, datasketches::error::Error> {
         match self {
             Self::TDigest(td) => td.quantile(rank),
+            Self::Udd(udd) => udd.quantile(rank),
             Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
         }
     }
@@ -4588,6 +4861,7 @@ impl QuantileSketch {
     fn quantiles(&mut self, ranks: &[f64]) -> Result<Option<Vec<f64>>, datasketches::error::Error> {
         match self {
             Self::TDigest(td) => td.quantiles(ranks),
+            Self::Udd(udd) => udd.quantiles(ranks),
             Self::Deferred(_) => unreachable!("QuantileOffload restores sketches before any read"),
         }
     }
@@ -4595,23 +4869,32 @@ impl QuantileSketch {
     fn merge(&mut self, other: &Self) {
         match (self, other) {
             (Self::TDigest(s), Self::TDigest(o)) => s.merge(o),
-            _ => unreachable!("QuantileOffload restores sketches before any merge"),
+            // `merge` errs only on a config mismatch (impossible: both sides are built from
+            // the same constants) or on u64 total-weight overflow, which `Commute::merge`
+            // cannot propagate: count it, and run() fails the run.
+            (Self::Udd(s), Self::Udd(o)) => {
+                if s.merge(o).is_err() {
+                    UDD_WEIGHTS_OVERFLOWED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            },
+            // Every chunk of a run is built from the same WhichStats, so engines always match.
+            _ => unreachable!("approx-quantile engines differ between chunks of one run"),
         }
     }
 }
 
-/// Moves approx-quantile t-digest updates off `compute_pipelined`'s consumer thread, which is
-/// the unindexed path's bottleneck (the reader thread mostly waits on it).
+/// Moves approx-quantile sketch updates (t-digest, or `UDDSketch` under `--weight`) off
+/// `compute_pipelined`'s consumer thread, which is the unindexed path's bottleneck (the reader
+/// thread mostly waits on it).
 ///
-/// `take` swaps each column's real t-digest for a `Deferred` buffer. After every batch, the
-/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them to the
-/// real t-digests. `restore` puts the real sketches back before `compute_pipelined` returns, so
-/// nothing is in flight outside it.
+/// `take` swaps each sketch column's real sketch for a `Deferred` buffer. After every batch, the
+/// consumer `drain`s the buffers and sends them to one helper thread, which `apply`s them through
+/// the normal update (for `Udd`: scaling, overflow/underflow counting). `restore` puts the real
+/// sketches back before `compute_pipelined` returns, so nothing is in flight outside it.
 ///
-/// The result is identical to updating inline, even though t-digest state is ORDER-DEPENDENT:
-/// each column's t-digest is independent, and the single FIFO helper applies that column's
-/// values in exactly their file order (batches in arrival order, values within a buffer in push
-/// order).
+/// The result is identical to updating inline, even for the ORDER-DEPENDENT t-digest: each
+/// column's sketch is independent, and the single FIFO helper applies that column's values in
+/// exactly their file order (batches in arrival order, values within a buffer in push order).
 #[cfg(not(target_endian = "big"))]
 struct QuantileOffload {
     cols:     Vec<usize>,
@@ -4624,11 +4907,13 @@ impl QuantileOffload {
         let mut cols = Vec::new();
         let mut sketches = Vec::new();
         for (i, s) in stats.iter_mut().enumerate() {
-            if matches!(s.tdigest.0, Some(QuantileSketch::TDigest(_)))
-                && let Some(real) = s
-                    .tdigest
-                    .0
-                    .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
+            if matches!(
+                s.tdigest.0,
+                Some(QuantileSketch::TDigest(_) | QuantileSketch::Udd(_))
+            ) && let Some(real) = s
+                .tdigest
+                .0
+                .replace(QuantileSketch::Deferred(Vec::with_capacity(buf_capacity)))
             {
                 cols.push(i);
                 sketches.push(real);
@@ -4641,15 +4926,15 @@ impl QuantileOffload {
         self.cols.is_empty()
     }
 
-    /// Swaps out the buffered values of the offloaded `cols`, in `cols` order, swapping in the
+    /// Swaps out the buffered updates of the offloaded `cols`, in `cols` order, swapping in the
     /// emptied buffers of a set the helper has `spare`d (recycled), so steady-state processing
     /// allocates nothing. Only the first few sets, before any is recycled, are allocated.
     fn drain(
         cols: &[usize],
         stats: &mut [Stats],
-        spare: Option<Vec<Vec<f64>>>,
+        spare: Option<Vec<Vec<(f64, f64)>>>,
         buf_capacity: usize,
-    ) -> Vec<Vec<f64>> {
+    ) -> Vec<Vec<(f64, f64)>> {
         let mut bufs = spare.unwrap_or_else(|| {
             cols.iter()
                 .map(|_| Vec::with_capacity(buf_capacity))
@@ -4668,13 +4953,13 @@ impl QuantileOffload {
     /// the emptied set back on `recycle` for `drain` to reuse.
     fn apply(
         mut self,
-        rx: crossbeam_channel::Receiver<Vec<Vec<f64>>>,
-        recycle: crossbeam_channel::Sender<Vec<Vec<f64>>>,
+        rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>,
+        recycle: crossbeam_channel::Sender<Vec<Vec<(f64, f64)>>>,
     ) -> Self {
         for mut bufs in rx {
             for (sketch, buf) in self.sketches.iter_mut().zip(bufs.iter_mut()) {
-                for value in buf.drain(..) {
-                    sketch.update(value);
+                for (value, weight) in buf.drain(..) {
+                    sketch.update(value, weight);
                 }
             }
             // a full recycle channel just drops the set: drain allocates a new one
@@ -4710,22 +4995,38 @@ impl QuantileOffload {
     fn drain(
         _cols: &[usize],
         _stats: &mut [Stats],
-        _spare: Option<Vec<Vec<f64>>>,
+        _spare: Option<Vec<Vec<(f64, f64)>>>,
         _buf_capacity: usize,
-    ) -> Vec<Vec<f64>> {
+    ) -> Vec<Vec<(f64, f64)>> {
         Vec::new()
     }
 
     fn apply(
         self,
-        _rx: crossbeam_channel::Receiver<Vec<Vec<f64>>>,
-        _recycle: crossbeam_channel::Sender<Vec<Vec<f64>>>,
+        _rx: crossbeam_channel::Receiver<Vec<Vec<(f64, f64)>>>,
+        _recycle: crossbeam_channel::Sender<Vec<Vec<(f64, f64)>>>,
     ) -> Self {
         self
     }
 
     fn restore(self, _stats: &mut [Stats]) {}
 }
+
+/// Holds the approx-quantile engine so the `Stats` struct can keep its derived `Clone` and
+/// `PartialEq` impls without forcing the upstream sketches (which only derive
+/// `Clone`/`Debug`) to grow them.
+///
+/// Equality between two sketches is not meaningful (different ingestion orders can produce
+/// different t-digest centroid layouts even for identical input multisets), so `PartialEq`
+/// is a constant `true` — Stats's `PartialEq` is used only in tests for non-quantile fields.
+///
+/// Serde is intentionally NOT implemented: the field is annotated `#[serde(skip)]` on
+/// `Stats::tdigest`, so the derived `Serialize`/`Deserialize` on `Stats` skip this field
+/// entirely. Sketch state is intermediate; cache invalidation on `--quantile-method`
+/// change rides on `StatsArgs` serialization instead.
+#[cfg(not(target_endian = "big"))]
+#[derive(Default)]
+struct TDigestSlot(Option<QuantileSketch>);
 
 #[cfg(not(target_endian = "big"))]
 impl Clone for TDigestSlot {
@@ -4764,7 +5065,7 @@ struct TDigestStub;
 #[cfg(target_endian = "big")]
 impl TDigestStub {
     #[inline]
-    fn update(&mut self, _value: f64) {}
+    fn update(&mut self, _value: f64, _weight: f64) {}
 
     #[inline]
     fn quantile(&mut self, _rank: f64) -> Result<Option<f64>, std::convert::Infallible> {
@@ -5453,10 +5754,10 @@ fn timestamp_ms_to_rfc3339(timestamp: i64, typ: FieldType) -> String {
 
 /// Snaps an approx-quantile estimate for a `Date` column to the nearest day.
 ///
-/// Date values are UTC-midnight epoch-ms, but the t-digest returns an interpolated estimate,
-/// not an observed value. One that landed hours before midnight was truncated by the date
-/// formatting to the PREVIOUS day. Snapping before the fences, IQR and skewness are derived
-/// keeps them consistent with the dates shown.
+/// Date values are UTC-midnight epoch-ms, but a sketch returns an estimate, not an observed
+/// value: one a hair below midnight (`UDDSketch`) or hours off it (t-digest interpolation)
+/// was truncated by the date formatting to the PREVIOUS day. Snapping before the fences,
+/// IQR and skewness are derived keeps them consistent with the dates shown.
 #[inline]
 fn snap_approx_date(estimate: f64, typ: FieldType) -> f64 {
     if typ == TDate {
@@ -5578,11 +5879,20 @@ impl Stats {
         if needs_quantiles {
             #[cfg(not(target_endian = "big"))]
             if which.approx_quantiles {
-                // k=200 is the upstream default; ~1% rank error, more accurate at the tails.
-                tdigest = TDigestSlot(Some(QuantileSketch::TDigest(
-                    datasketches::tdigest::TDigestMut::new(200)
-                        .expect("t-digest k=200 is >= the minimum of 10"),
-                )));
+                tdigest = TDigestSlot(Some(if use_weights {
+                    // t-digest has no weighted update; UDDSketch does (see UDD_INITIAL_ALPHA).
+                    QuantileSketch::Udd(
+                        datasketches::uddsketch::UddSketch::new(UDD_MAX_BUCKETS, UDD_INITIAL_ALPHA)
+                            .expect("UDD_MAX_BUCKETS and UDD_INITIAL_ALPHA are within range"),
+                    )
+                } else {
+                    // k=200 is the upstream default; ~1% rank error, more accurate at the
+                    // tails.
+                    QuantileSketch::TDigest(
+                        datasketches::tdigest::TDigestMut::new(200)
+                            .expect("t-digest k=200 is >= the minimum of 10"),
+                    )
+                }));
             } else {
                 // one buffer, not both: a weighted run reads its quantiles from the weighted
                 // buffer only, and rows with a zero or negative weight are in neither
@@ -5946,7 +6256,7 @@ impl Stats {
         // approx-quantile engine: only one of unsorted_stats / tdigest is Some by
         // construction in Stats::new, so this is a no-op when exact mode is in use.
         if let Some(ref mut td) = self.tdigest.0 {
-            td.update(value);
+            td.update(value, weight);
         }
         // safety: online is always enabled
         unsafe {
@@ -7039,6 +7349,7 @@ impl Commute for Stats {
         // unavailable, so there's no inner state to merge.
         #[cfg(not(target_endian = "big"))]
         match (&mut self.tdigest.0, other.tdigest.0) {
+            // weighted runs use UDDSketch, whose merge IS order-invariant (see QuantileSketch)
             (Some(s), Some(o)) => s.merge(&o),
             (slot @ None, Some(o)) => *slot = Some(o),
             _ => {},

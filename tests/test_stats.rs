@@ -4574,14 +4574,13 @@ fn stats_oom_with_mode_cap_auto_enables_approx_cardinality() {
 
 #[test]
 #[ignore = "Requires a multi-GB file to trigger OOM via mem_file_check"]
-fn stats_oom_skips_approx_quantiles_with_weight() {
+fn stats_oom_enables_approx_quantiles_with_weight() {
     let (wrk, test_file) =
-        crate::workdir::build_large_oom_csv("stats_oom_skips_approx_quantiles_with_weight");
+        crate::workdir::build_large_oom_csv("stats_oom_enables_approx_quantiles_with_weight");
     // Weight column is col1 (all distinct strings — qsv will treat parse failures
     // as default weight 1.0; this is acceptable for the test because we only care
-    // that --weight is *set*, which is what suppresses the quantile auto-enable).
-    // --cardinality --quartiles rather than --everything: without modes, approx
-    // cardinality is a real remedy, so its auto-enable is what this test can observe.
+    // that --weight is *set*, which now selects UDDSketch instead of blocking the
+    // quantile auto-enable).
     let mut cmd = wrk.command("stats");
     cmd.arg("--cardinality")
         .arg("--quartiles")
@@ -4592,8 +4591,8 @@ fn stats_oom_skips_approx_quantiles_with_weight() {
         .arg(test_file);
     let stderr = wrk.stderr_on_success(&mut cmd);
     assert!(
-        !stderr.contains("--quantile-method approx"),
-        "quantile sketch should be suppressed when --weight is set, got: {stderr}"
+        stderr.contains("--quantile-method approx"),
+        "quantile sketch should auto-enable under --weight, got: {stderr}"
     );
     assert!(
         stderr.contains("--cardinality-method approx"),
@@ -6956,32 +6955,369 @@ fn stats_quantile_method_approx_quartiles_within_envelope() {
     );
 }
 
-#[test]
-fn stats_quantile_method_approx_with_weight_is_rejected() {
-    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_is_rejected");
-    wrk.create(
-        "data.csv",
-        vec![svec!["value", "weight"], svec!["1", "1"], svec!["2", "1"]],
+/// Runs `stats` once and returns (headers, first data row) as owned strings.
+fn udd_stats_row(cmd: &mut std::process::Command) -> (Vec<String>, Vec<String>) {
+    let output = cmd.output().unwrap();
+    assert!(
+        output.status.success(),
+        "stats command failed: stderr = {}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut lines = stdout.lines();
+    let split = |l: &str| l.split(',').map(str::to_string).collect::<Vec<_>>();
+    let headers = split(lines.next().expect("header row"));
+    let row = split(lines.next().expect("data row"));
+    (headers, row)
+}
+
+fn udd_stat(headers: &[String], row: &[String], name: &str) -> f64 {
+    row[headers.iter().position(|h| h == name).unwrap()]
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_quartiles_within_envelope() {
+    // value i (1..=2000) with weight i: the weighted CDF at x is ~x^2/N^2, so the exact
+    // weighted quartiles are N*sqrt(0.25)=1000, N*sqrt(0.5)=1414, N*sqrt(0.75)=1732.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_quartiles_within_envelope");
+    let mut rows = vec![svec!["value", "weight"]];
+    for i in 1..=2000 {
+        rows.push(vec![i.to_string(), i.to_string()]);
+    }
+    wrk.create("data.csv", rows);
 
     let mut cmd = wrk.command("stats");
     cmd.arg("--quartiles")
-        .arg("--quantile-method")
-        .arg("approx")
-        .arg("--weight")
-        .arg("weight")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "weight"])
+        .args(["--jobs", "1"])
         .arg("data.csv");
+    let (h, r) = udd_stats_row(&mut cmd);
 
-    let output = cmd.output().unwrap();
+    for (name, exact) in [("q1", 1000.0), ("q2_median", 1414.0), ("q3", 1732.0)] {
+        let est = udd_stat(&h, &r, name);
+        assert!(
+            (est - exact).abs() / exact < 0.01,
+            "weighted approx {name} = {est} not within 1% of {exact}"
+        );
+    }
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_offset_narrow_data() {
+    // UDDSketch bounds error relative to |value|. With the upstream default alpha (0.01),
+    // values 1000.001..=1010.000 would be bucketed ~+-10 wide, i.e. the whole range. The
+    // tiny initial alpha must keep the median within a hundredth of the exact 1005.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_offset_narrow_data");
+    let mut rows = vec![svec!["value", "weight"]];
+    for i in 1..=10_000 {
+        rows.push(vec![
+            format!("{:.3}", 1000.0 + f64::from(i) / 1000.0),
+            "2.5".to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "weight"])
+        .args(["--jobs", "1"])
+        .arg("data.csv");
+    let (h, r) = udd_stats_row(&mut cmd);
+
+    for (name, exact) in [("q1", 1002.5), ("q2_median", 1005.0), ("q3", 1007.5)] {
+        let est = udd_stat(&h, &r, name);
+        assert!(
+            (est - exact).abs() < 0.01,
+            "weighted approx {name} = {est} not within 0.01 of {exact}"
+        );
+    }
+}
+
+fn udd_weighted_quartiles_cmd(wrk: &Workdir) -> std::process::Command {
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "w"])
+        .args(["--jobs", "1"])
+        .arg("data.csv");
+    cmd
+}
+
+#[test]
+fn stats_quantile_method_approx_with_tiny_and_huge_weights() {
+    // UDDSketch counts are u64, so weights are scaled before rounding. A fixed scale rounded
+    // weights like 1e-7 (e.g. weights normalized to sum to 1) to zero, leaving BLANK quartiles
+    // with exit 0; a scale large enough for them overflows on weights like 1e15. The scale is
+    // derived from the data, so both ends must work.
+    for w in ["1e-7", "1e15"] {
+        let wrk = Workdir::new(&format!("stats_quantile_method_approx_with_weight_{w}"));
+        let mut rows = vec![svec!["v", "w"]];
+        for i in 1..=100 {
+            rows.push(vec![i.to_string(), w.to_string()]);
+        }
+        wrk.create("data.csv", rows);
+        let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+        for (name, exact) in [("q1", 25.5), ("q2_median", 50.5), ("q3", 75.5)] {
+            let est = udd_stat(&h, &r, name);
+            assert!(
+                (est - exact).abs() <= 1.0,
+                "weight {w}: approx {name} = {est} not within 1 of {exact}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_overflow_fails() {
+    // The scale comes from the first 10,000 rows (weight 1e-6 here); the later 1e8 weights
+    // then overflow the u64 sketch total. Dropping them would silently skew the quartiles
+    // toward the light rows, so the run must fail and point to exact.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_overflow_fails");
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=12_000 {
+        rows.push(vec![
+            i.to_string(),
+            if i <= 10_000 { "1e-6" } else { "1e8" }.to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let output = udd_weighted_quartiles_cmd(&wrk).output().unwrap();
     assert!(
         !output.status.success(),
-        "Should fail when --quantile-method approx is combined with --weight"
+        "an overflowing weighted approx run must fail"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("approx") && stderr.contains("--weight"),
-        "Error should explain the approx+weight incompatibility, got: {stderr}"
+        stderr.contains("would overflow") && stderr.contains("--quantile-method exact"),
+        "unexpected stderr: {stderr}"
     );
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_scale_fits_heavy_total() {
+    // 10,000 rows weighted 1e-6 and 2,000 rows weighted 1e8: the heavy rows hold all but
+    // ~1e-16 of the total weight and decide the quartiles (exact: 10500/11000/11500). A scale
+    // fitted to the MEDIAN weight (1e-6) overflows on them. When the sample sees the heavy
+    // rows - heavy rows first, or an index spreading the sample - the scale must instead fit
+    // the estimated total, and the run must succeed.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_scale_fits_heavy_total");
+    let row = |i: u32| {
+        vec![
+            i.to_string(),
+            if i <= 10_000 { "1e-6" } else { "1e8" }.to_string(),
+        ]
+    };
+    let check = |label: &str| {
+        let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+        for (name, exact) in [("q1", 10_500.0), ("q2_median", 11_000.0), ("q3", 11_500.0)] {
+            let est = udd_stat(&h, &r, name);
+            assert!(
+                (est - exact).abs() / exact < 0.01,
+                "{label}: approx {name} = {est} not within 1% of {exact}"
+            );
+        }
+    };
+
+    // heavy rows first, unindexed: the first-rows sample sees them
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=12_000).rev().map(row));
+    wrk.create("data.csv", rows);
+    check("heavy rows first");
+
+    // heavy rows last, indexed: the spread sample sees them
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=12_000).map(row));
+    wrk.create("data.csv", rows);
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+    check("heavy rows last, indexed");
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_samples_indexed_file() {
+    // Weights rise log-uniformly from 1e-6 to 1e8, sorted ascending. The first 10,000 rows
+    // suggest a tiny typical weight, so the scale overflows on the heavy tail. With an index,
+    // the scale sample is spread over the whole file and finds the true typical weight.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_samples_indexed_file");
+    let n = 30_000_u32;
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 0..n {
+        let w = 10f64.powf(-6.0 + 14.0 * f64::from(i) / f64::from(n - 1));
+        rows.push(vec![((i * 7919) % 30_011).to_string(), format!("{w:e}")]);
+    }
+    wrk.create("data.csv", rows);
+
+    let unindexed = udd_weighted_quartiles_cmd(&wrk).output().unwrap();
+    assert!(
+        !unindexed.status.success(),
+        "an unindexed weight-sorted file should overflow"
+    );
+    let stderr = String::from_utf8_lossy(&unindexed.stderr);
+    assert!(
+        stderr.contains("qsv index"),
+        "overflow error should suggest indexing, got: {stderr}"
+    );
+
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+
+    let mut exact = wrk.command("stats");
+    exact
+        .arg("--quartiles")
+        .args(["--quantile-method", "exact"])
+        .args(["--weight", "w"])
+        .arg("data.csv");
+    let (eh, er) = udd_stats_row(&mut exact);
+    let (h, r) = udd_stats_row(&mut udd_weighted_quartiles_cmd(&wrk));
+    for name in ["q1", "q2_median", "q3"] {
+        let (est, ex) = (udd_stat(&h, &r, name), udd_stat(&eh, &er, name));
+        assert!(
+            (est - ex).abs() / ex < 0.01,
+            "indexed weighted approx {name} = {est} not within 1% of exact {ex}"
+        );
+    }
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_warns_on_dropped_tiny_weights() {
+    // Weights below ~5e-7 x the median weight round to zero. They are negligible, so the
+    // run succeeds, but it must say so.
+    let wrk =
+        Workdir::new("stats_quantile_method_approx_with_weight_warns_on_dropped_tiny_weights");
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=100 {
+        rows.push(vec![
+            i.to_string(),
+            if i % 10 == 0 { "1e-12" } else { "1" }.to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let output = udd_weighted_quartiles_cmd(&wrk).output().unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ignored 10 weight value(s)"),
+        "expected a dropped-weight warning, got: {stderr}"
+    );
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_is_jobs_invariant() {
+    // UDDSketch state is independent of partitioning and merge order, so an indexed
+    // parallel run (which merges chunk sketches) must match --jobs 1 byte for byte.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_is_jobs_invariant");
+    let mut rows = vec![svec!["value", "weight"]];
+    for i in 1..=20_000_u32 {
+        // spread-out values and tiny fractional weights (every chunk must derive the same
+        // weight scale, or their sketches could not merge), in a non-sorted order
+        let v = (i * 7919) % 20_011;
+        rows.push(vec![
+            format!("{}.{}", v, i % 97),
+            format!("{}.25e-9", 1 + i % 13),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+
+    let run = |jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let the other run skip recomputing entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
+            .arg("--percentiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--weight", "weight"])
+            .args(["--jobs", jobs])
+            .arg("data.csv");
+        udd_stats_row(&mut cmd)
+    };
+    let serial = run("1");
+    let q1 = &serial.1[serial.0.iter().position(|h| h == "q1").unwrap()];
+    assert!(!q1.is_empty(), "weighted approx q1 is blank");
+    let parallel = run("4");
+    assert_eq!(
+        serial, parallel,
+        "weighted approx quantiles differ between --jobs 1 and --jobs 4"
+    );
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_unindexed_pipeline() {
+    // Unindexed with --jobs >= 2 runs compute_pipelined, which applies the UDDSketch updates
+    // on a helper thread (UddOffload). It must match --jobs 1 (inline updates) exactly,
+    // including the final partial batch: 20,500 rows is not a multiple of the 1,024-row batch.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_unindexed_pipeline");
+    let mut rows = vec![svec!["value", "other", "weight"]];
+    for i in 1..=20_500_u32 {
+        let v = (i * 7919) % 20_011;
+        rows.push(vec![
+            format!("{}.{}", v, i % 97),
+            (i % 1000).to_string(),
+            format!("{}.25e-9", 1 + i % 13),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let run = |jobs: &str| {
+        let mut cmd = wrk.command("stats");
+        // --force: --jobs is not part of the stats-cache key, so a cache written by the
+        // --jobs 1 run would let the other run skip recomputing entirely
+        cmd.arg("--force")
+            .arg("--quartiles")
+            .arg("--percentiles")
+            .args(["--quantile-method", "approx"])
+            .args(["--weight", "weight"])
+            .args(["--jobs", jobs])
+            .arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats --jobs {jobs} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let serial = run("1");
+    let mut lines = serial.lines();
+    let q1_idx = lines
+        .next()
+        .unwrap()
+        .split(',')
+        .position(|h| h == "q1")
+        .unwrap();
+    assert!(
+        !lines
+            .next()
+            .unwrap()
+            .split(',')
+            .nth(q1_idx)
+            .unwrap()
+            .is_empty(),
+        "unexpected blank q1: {serial}"
+    );
+    assert_eq!(
+        serial,
+        run("2"),
+        "pipelined (offloaded) output differs from --jobs 1"
+    );
+
+    // a header-only file has no rows: the restored sketch is empty, quantiles blank, no panic
+    wrk.create("empty.csv", vec![svec!["value", "weight"]]);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "weight"])
+        .args(["--jobs", "2"])
+        .arg("empty.csv");
+    wrk.assert_success(&mut cmd);
 }
 
 #[test]
@@ -7028,6 +7364,94 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
     // a header-only file has no rows: the restored sketches are empty, no panic
     wrk.create("empty.csv", vec![svec!["a", "b"]]);
     run("empty.csv", "2");
+}
+
+#[test]
+fn stats_quantile_method_approx_with_weight_pipeline_overflow_and_underflow() {
+    // The offloaded updates still count overflow/underflow: run() must fail / warn exactly
+    // as with inline updates.
+    let wrk = Workdir::new("stats_quantile_method_approx_with_weight_pipeline_overflow");
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=12_000 {
+        rows.push(vec![
+            i.to_string(),
+            if i <= 10_000 { "1e-6" } else { "1e8" }.to_string(),
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "w"])
+        .args(["--jobs", "2"])
+        .arg("data.csv");
+    let output = cmd.output().unwrap();
+    assert!(!output.status.success(), "pipelined overflow must fail");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("would overflow"));
+
+    let mut rows = vec![svec!["v", "w"]];
+    for i in 1..=100 {
+        rows.push(vec![
+            i.to_string(),
+            if i % 10 == 0 { "1e-12" } else { "1" }.to_string(),
+        ]);
+    }
+    wrk.create("small.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.arg("--quartiles")
+        .args(["--quantile-method", "approx"])
+        .args(["--weight", "w"])
+        .args(["--jobs", "2"])
+        .arg("small.csv");
+    let output = cmd.output().unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("ignored 10 weight value(s)"),
+        "pipelined underflow must warn"
+    );
+}
+
+#[test]
+fn stats_quantile_method_approx_dates_not_a_day_early() {
+    // Date values are UTC-midnight epoch-ms, but a sketch returns an estimate: one a hair below
+    // midnight (UDDSketch) or hours off it (t-digest) was truncated to the PREVIOUS day when
+    // formatted. Approx date quartiles/percentiles must match exact, weighted and unweighted.
+    let wrk = Workdir::new("stats_quantile_method_approx_dates_not_a_day_early");
+    let base = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+    let mut rows = vec![svec!["day", "w"]];
+    for i in 0..20_000_i64 {
+        let day = base + chrono::Duration::days((i * 7919) % 366);
+        rows.push(vec![day.to_string(), (1 + i % 5).to_string()]);
+    }
+    wrk.create("data.csv", rows);
+
+    let run = |method: &str, weighted: bool| {
+        let mut cmd = wrk.command("stats");
+        cmd.arg("--quartiles")
+            .arg("--percentiles")
+            .arg("--infer-dates")
+            .args(["--dates-whitelist", "day"])
+            .args(["--quantile-method", method])
+            .args(["--jobs", "1"]);
+        if weighted {
+            cmd.args(["--weight", "w"]);
+        } else {
+            cmd.args(["--select", "day"]);
+        }
+        cmd.arg("data.csv");
+        let (h, r) = udd_stats_row(&mut cmd);
+        ["q1", "q2_median", "q3", "percentiles"]
+            .iter()
+            .map(|name| r[h.iter().position(|x| x == name).unwrap()].clone())
+            .collect::<Vec<_>>()
+    };
+    for weighted in [true, false] {
+        assert_eq!(
+            run("approx", weighted),
+            run("exact", weighted),
+            "approx date quantiles differ from exact (weighted: {weighted})"
+        );
+    }
 }
 
 #[test]
@@ -7244,51 +7668,6 @@ fn stats_quantile_method_approx_percentiles_keep_requested_order() {
         p50a, p50b,
         "duplicate ranks must give the same value: {:?}",
         row[pct_idx]
-    );
-}
-
-#[test]
-fn stats_quantile_method_approx_dates_not_a_day_early() {
-    // Date values are UTC-midnight epoch-ms, but the t-digest returns an interpolated
-    // estimate: one hours before midnight was truncated to the PREVIOUS day when formatted.
-    // Approx date quartiles/percentiles must match exact.
-    let wrk = Workdir::new("stats_quantile_method_approx_dates_not_a_day_early");
-    let base = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
-    let mut rows = vec![svec!["day"]];
-    for i in 0..20_000_i64 {
-        let day = base + chrono::Duration::days((i * 7919) % 366);
-        rows.push(vec![day.to_string()]);
-    }
-    wrk.create("data.csv", rows);
-
-    let run = |method: &str| {
-        let mut cmd = wrk.command("stats");
-        cmd.arg("--quartiles")
-            .arg("--percentiles")
-            .arg("--infer-dates")
-            .args(["--dates-whitelist", "day"])
-            .args(["--quantile-method", method])
-            .args(["--jobs", "1"])
-            .arg("data.csv");
-        let output = cmd.output().unwrap();
-        assert!(
-            output.status.success(),
-            "stats failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut lines = stdout.lines();
-        let headers: Vec<&str> = lines.next().unwrap().split(',').collect();
-        let row: Vec<&str> = lines.next().unwrap().split(',').collect();
-        ["q1", "q2_median", "q3", "percentiles"]
-            .iter()
-            .map(|name| row[headers.iter().position(|h| h == name).unwrap()].to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        run("approx"),
-        run("exact"),
-        "approx date quantiles differ from exact"
     );
 }
 

@@ -89,7 +89,7 @@ use serde::Deserialize;
 use simdutf8::basic::from_utf8;
 use strum_macros::EnumString;
 
-use self::Number::{Float, Int};
+use self::Number::{Float, Int, UInt};
 use crate::{
     CliResult,
     config::{Config, Delimiter},
@@ -421,6 +421,7 @@ where
 #[derive(Clone, Copy, PartialEq)]
 enum Number {
     Int(i64),
+    UInt(u64),
     Float(f64),
 }
 
@@ -428,11 +429,100 @@ enum Number {
 fn compare_num(n1: Number, n2: Number) -> Ordering {
     match (n1, n2) {
         (Int(i1), Int(i2)) => i1.cmp(&i2),
-        #[allow(clippy::cast_precision_loss)]
-        (Int(i1), Float(f2)) => compare_float(i1 as f64, f2),
-        #[allow(clippy::cast_precision_loss)]
-        (Float(f1), Int(i2)) => compare_float(f1, i2 as f64),
+        (UInt(u1), UInt(u2)) => u1.cmp(&u2),
+        (Int(i1), UInt(u2)) => {
+            if i1 < 0 {
+                Ordering::Less
+            } else {
+                #[allow(clippy::cast_sign_loss)]
+                let u1 = i1 as u64;
+                u1.cmp(&u2)
+            }
+        },
+        (UInt(_), Int(i2)) => compare_num(Number::Int(i2), n1).reverse(),
+        (Int(i1), Float(f2)) => compare_int_float(i1, f2),
+        (Float(f1), Int(i2)) => compare_int_float(i2, f1).reverse(),
+        (UInt(u1), Float(f2)) => compare_uint_float(u1, f2),
+        (Float(f1), UInt(u2)) => compare_uint_float(u2, f1).reverse(),
         (Float(f1), Float(f2)) => compare_float(f1, f2),
+    }
+}
+
+/// Compare an integer against a float without losing precision.
+///
+/// Casting the integer to `f64` first (or the float to `i64`) rounds, which makes
+/// integers past 2^53 compare as equal to their neighbours. Comparing the integral
+/// part exactly and then looking at the fractional part keeps every integer distinct.
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+fn compare_int_float(i: i64, f: f64) -> Ordering {
+    if f.is_nan() {
+        // NaN sorts after every number, see compare_float
+        return Ordering::Less;
+    }
+    if f == f64::INFINITY {
+        return Ordering::Less;
+    }
+    if f == f64::NEG_INFINITY {
+        return Ordering::Greater;
+    }
+    // 2^63, exactly representable as f64: any float at or past it is greater than
+    // every i64, and any float below -2^63 is smaller than every i64.
+    if f >= 9_223_372_036_854_775_808.0 {
+        return Ordering::Less;
+    }
+    if f < -9_223_372_036_854_775_808.0 {
+        return Ordering::Greater;
+    }
+    let integral = f.trunc();
+    let integral_i64 = integral as i64;
+    match i.cmp(&integral_i64) {
+        Ordering::Equal => {
+            if f > integral {
+                Ordering::Less
+            } else if f < integral {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        },
+        non_eq => non_eq,
+    }
+}
+
+/// Compare an unsigned integer against a float without losing precision.
+#[inline]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn compare_uint_float(u: u64, f: f64) -> Ordering {
+    if f.is_nan() {
+        return Ordering::Less;
+    }
+    if f == f64::INFINITY {
+        return Ordering::Less;
+    }
+    if f == f64::NEG_INFINITY {
+        return Ordering::Greater;
+    }
+    // 2^64, exactly representable as f64
+    if f >= 18_446_744_073_709_551_616.0 {
+        return Ordering::Less;
+    }
+    if f < 0.0 {
+        return Ordering::Greater;
+    }
+    let integral = f.trunc();
+    let integral_u64 = integral as u64;
+    match u.cmp(&integral_u64) {
+        Ordering::Equal => {
+            if f > integral {
+                Ordering::Less
+            } else if f < integral {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        },
+        non_eq => non_eq,
     }
 }
 
@@ -441,7 +531,18 @@ fn compare_num(n1: Number, n2: Number) -> Ordering {
 // avoids the overhead of a function call, improving performance.
 #[inline(always)]
 fn compare_float(f1: f64, f2: f64) -> Ordering {
-    f1.partial_cmp(&f2).unwrap_or(Ordering::Equal)
+    match f1.partial_cmp(&f2) {
+        Some(ordering) => ordering,
+        // `partial_cmp` returns None only when one side is NaN. Order NaN after
+        // every number and equal to itself, instead of treating it as equal to
+        // whatever it is compared against.
+        None => match (f1.is_nan(), f2.is_nan()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => Ordering::Equal,
+        },
+    }
 }
 
 #[inline]
@@ -453,8 +554,12 @@ where
         Some(bytes) => {
             if let Ok(i) = atoi_simd::parse::<i64, false, false>(bytes) {
                 Some(Number::Int(i))
+            } else if let Ok(u) = atoi_simd::parse::<u64, false, false>(bytes) {
+                // Integers past i64::MAX keep their full precision as u64; falling
+                // back to f64 makes neighbouring values indistinguishable.
+                Some(Number::UInt(u))
             } else {
-                // If parsing as i64 failed, try parsing as f64
+                // If parsing as an integer failed, try parsing as f64
                 from_utf8(bytes)
                     .ok()
                     .and_then(|s| s.parse::<f64>().ok())
@@ -544,4 +649,51 @@ fn collect_number_from_bytes(bytes: &[u8], start: usize) -> (i64, usize) {
     // Parse the number using SIMD-optimized parsing
     let num = atoi_simd::parse::<i64, false, false>(&bytes[start..pos]).unwrap_or(0);
     (num, pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cmp(a: &str, b: &str) -> Ordering {
+        iter_cmp_num(std::iter::once(a.as_bytes()), std::iter::once(b.as_bytes()))
+    }
+
+    #[test]
+    fn numeric_compare_is_exact_past_f64_precision() {
+        // 2^63-1 and 2^63 are distinct integers, but both round to the same f64,
+        // so a comparison that casts to f64 reports them as equal.
+        assert_eq!(cmp("9223372036854775807", "9223372036854775808"), Ordering::Less);
+        assert_eq!(cmp("9223372036854775808", "9223372036854775807"), Ordering::Greater);
+        assert_ne!(cmp("9223372036854775808", "9223372036854775809"), Ordering::Equal);
+        assert_ne!(cmp("18446744073709551615", "18446744073709551614"), Ordering::Equal);
+    }
+
+    #[test]
+    fn numeric_compare_does_not_treat_nan_as_equal_to_numbers() {
+        assert_eq!(cmp("NaN", "NaN"), Ordering::Equal);
+        assert_ne!(cmp("NaN", "1"), Ordering::Equal);
+        assert_ne!(cmp("1", "NaN"), Ordering::Equal);
+        assert_eq!(cmp("NaN", "1"), Ordering::Greater);
+        assert_eq!(cmp("1", "NaN"), Ordering::Less);
+    }
+
+    #[test]
+    fn numeric_compare_integers_and_fractions() {
+        assert_eq!(cmp("3", "3.0"), Ordering::Equal);
+        assert_eq!(cmp("3", "3.5"), Ordering::Less);
+        assert_eq!(cmp("-3", "-3.5"), Ordering::Greater);
+        assert_eq!(cmp("1e3", "1000"), Ordering::Equal);
+        assert_eq!(cmp("-1", "0"), Ordering::Less);
+        assert_eq!(cmp("2", "1.5"), Ordering::Greater);
+        assert_eq!(cmp("-0", "0"), Ordering::Equal);
+    }
+
+    #[test]
+    fn numeric_compare_infinities() {
+        assert_eq!(cmp("1", "inf"), Ordering::Less);
+        assert_eq!(cmp("inf", "-inf"), Ordering::Greater);
+        assert_eq!(cmp("-1", "-inf"), Ordering::Greater);
+        assert_eq!(cmp("inf", "inf"), Ordering::Equal);
+    }
 }

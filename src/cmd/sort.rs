@@ -524,13 +524,13 @@ fn compare_int_float(i: i128, f: f64) -> Ordering {
     }
 }
 
-/// Compare a `Big` literal against a float.
+/// Compare a `Big` literal against a float, exactly.
 ///
 /// A `Big` literal is past `i128` in magnitude, so any float below that magnitude is
-/// smaller in magnitude. When both sides are past `i128` this falls back to `f64`: a
-/// float cannot be exact there, so two such values that round to the same float still
-/// compare `Equal`. That is the one lossy comparison left in this comparator, and it
-/// only shows up when a value past `i128` is mixed with a float of about the same size.
+/// smaller in magnitude. A finite float at or past 2^53 is an integer, and `{:.0}`
+/// prints its exact decimal digits, so at these magnitudes the two sides are compared
+/// digit by digit instead of rounding the literal to `f64` (which made neighbouring
+/// literals compare `Equal` to the same float and broke the total order).
 #[inline]
 fn compare_big_float(negative: bool, digits: &[u8], f: f64) -> Ordering {
     if f.is_nan() {
@@ -549,21 +549,20 @@ fn compare_big_float(negative: bool, digits: &[u8], f: f64) -> Ordering {
             Ordering::Greater
         };
     }
-    let Ok(magnitude) = from_utf8(digits) else {
-        return Ordering::Equal;
-    };
-    let approx = if negative {
-        let Ok(v) = format!("-{magnitude}").parse::<f64>() else {
-            return Ordering::Equal;
+    if negative != (f < 0.0) {
+        return if negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
         };
-        v
+    }
+    let f_digits = format!("{:.0}", f.abs());
+    let magnitude = compare_digits(digits, f_digits.as_bytes());
+    if negative {
+        magnitude.reverse()
     } else {
-        let Ok(v) = magnitude.parse::<f64>() else {
-            return Ordering::Equal;
-        };
-        v
-    };
-    compare_float(approx, f)
+        magnitude
+    }
 }
 
 #[allow(clippy::inline_always)]
@@ -813,5 +812,30 @@ mod tests {
         assert_eq!(cmp("inf", "-inf"), Ordering::Greater);
         assert_eq!(cmp("-1", "-inf"), Ordering::Greater);
         assert_eq!(cmp("inf", "inf"), Ordering::Equal);
+    }
+
+    #[test]
+    fn numeric_compare_big_against_float_is_exact() {
+        // 2^127 is the smallest `Big` literal, and is exactly representable as an f64.
+        let two_127 = format!("{:.0}", I128_BOUND);
+        let next = (two_127.parse::<u128>().unwrap() + 1).to_string();
+        let float = format!("{I128_BOUND:e}");
+        // `next` rounds to the same f64 as 2^127, but is still greater than it.
+        assert_eq!(cmp(&two_127, &float), Ordering::Equal);
+        assert_eq!(cmp(&next, &float), Ordering::Greater);
+        assert_eq!(cmp(&float, &next), Ordering::Less);
+        assert_eq!(
+            cmp(&format!("-{next}"), &format!("-{float}")),
+            Ordering::Less
+        );
+        assert_eq!(
+            cmp(&format!("-{float}"), &format!("-{next}")),
+            Ordering::Greater
+        );
+        assert_eq!(cmp(&format!("-{next}"), &float), Ordering::Less);
+        assert_eq!(cmp(&next, &format!("-{float}")), Ordering::Greater);
+        // A float well past the literal.
+        assert_eq!(cmp(&next, "1e39"), Ordering::Less);
+        assert_eq!(cmp(&format!("-{next}"), "-1e39"), Ordering::Greater);
     }
 }

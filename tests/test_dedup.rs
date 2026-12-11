@@ -448,3 +448,29 @@ fn dedup_numeric_large_integers() {
     }
     assert_eq!(got, expected);
 }
+
+#[test]
+fn dedup_numeric_big_integer_against_float() {
+    let wrk = Workdir::new("dedup_numeric_big_integer_against_float");
+
+    // 2^127 + 1 is past i128 and rounds to the same f64 as 2^127, but is a distinct value.
+    let two_127 = 2f64.powi(127);
+    let float = format!("{two_127:e}");
+    let next = ((1u128 << 127) + 1).to_string();
+
+    wrk.create(
+        "in.csv",
+        vec![
+            vec!["n".to_string()],
+            vec![float.clone()],
+            vec![next.clone()],
+        ],
+    );
+
+    let mut cmd = wrk.command("dedup");
+    cmd.arg("-N").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![vec!["n".to_string()], vec![float], vec![next]];
+    assert_eq!(got, expected);
+}

@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sort --numeric`, `dedup --numeric` and `sortcheck --numeric` compare numbers exactly, so they no longer delete rows whose values are distinct. Integers past 2^53, past `u64::MAX` and past `i128::MAX` used to be rounded to `f64`, which made neighbours compare equal; `dedup -N` and `sort -N --unique` then dropped all but one of them. `NaN` now sorts after every number and equal only to itself, where it used to compare equal to every number and let `dedup -N` discard real values. Non-numeric text still sorts first ([#5191](https://github.com/dathere/qsv/pull/5191)).
 - `sqlp` result fixes from Polars a7162da ([#5192](https://github.com/dathere/qsv/pull/5192)):
   - An ungrouped aggregate that Polars lowers to a function (`QUANTILE_CONT`, `CORR`, `MAX_BY`, `APPROX_COUNT_DISTINCT`, …) with `ORDER BY` returned one row per input row instead of one ([pola-rs/polars#31451](https://github.com/pola-rs/polars/pull/31451)).
   - A qualified `ORDER BY t.b` sorted by an output alias named `b` instead of the column `t.b` ([pola-rs/polars#31457](https://github.com/pola-rs/polars/pull/31457)).

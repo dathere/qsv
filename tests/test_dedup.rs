@@ -422,3 +422,29 @@ fn dedup_not_sorted2() {
     let got: String = wrk.output_stderr(&mut cmd);
     assert!(got.contains("Aborting! Input not sorted!"));
 }
+
+#[test]
+fn dedup_numeric_large_integers() {
+    let wrk = Workdir::new("dedup_numeric_large_integers");
+
+    // Values that are distinct but that a comparison through f64 cannot tell apart.
+    let u64_max = u64::MAX.to_string();
+    let past_u64 = (i128::from(u64::MAX) + 1).to_string();
+    let past_u64_next = (i128::from(u64::MAX) + 2).to_string();
+
+    let mut data: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&past_u64_next, &u64_max, &past_u64] {
+        data.push(vec![v.clone()]);
+    }
+    wrk.create("in.csv", data);
+
+    let mut cmd = wrk.command("dedup");
+    cmd.arg("-N").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let mut expected: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&u64_max, &past_u64, &past_u64_next] {
+        expected.push(vec![v.clone()]);
+    }
+    assert_eq!(got, expected);
+}

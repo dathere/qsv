@@ -89,7 +89,7 @@ use serde::Deserialize;
 use simdutf8::basic::from_utf8;
 use strum_macros::EnumString;
 
-use self::Number::{Float, Int, UInt};
+use self::Number::{Big, Float, Int, UInt};
 use crate::{
     CliResult,
     config::{Config, Delimiter},
@@ -419,15 +419,52 @@ where
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Number {
+enum Number<'a> {
     Int(i64),
     UInt(u64),
+    /// An integer literal too large for `u64`, kept as its decimal digits (no
+    /// sign, no leading zeros) so values past `u64::MAX` still compare exactly
+    /// instead of being rounded to `f64`.
+    Big { negative: bool, digits: &'a [u8] },
     Float(f64),
 }
 
 #[inline]
-fn compare_num(n1: Number, n2: Number) -> Ordering {
+fn compare_num(n1: Number<'_>, n2: Number<'_>) -> Ordering {
     match (n1, n2) {
+        (
+            Big {
+                negative: n1neg,
+                digits: d1,
+            },
+            Big {
+                negative: n2neg,
+                digits: d2,
+            },
+        ) => match (n1neg, n2neg) {
+            (false, true) => Ordering::Greater,
+            (true, false) => Ordering::Less,
+            (false, false) => compare_digits(d1, d2),
+            (true, true) => compare_digits(d2, d1),
+        },
+        // A big integer is past u64::MAX in magnitude, so it is greater than any
+        // i64 or u64 when positive, and smaller when negative.
+        (Big { negative, .. }, Int(_) | UInt(_)) => {
+            if negative {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        },
+        (Int(_) | UInt(_), Big { negative, .. }) => {
+            if negative {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        },
+        (Big { negative, digits }, Float(f)) => compare_big_float(negative, digits, f),
+        (Float(f), Big { negative, digits }) => compare_big_float(negative, digits, f).reverse(),
         (Int(i1), Int(i2)) => i1.cmp(&i2),
         (UInt(u1), UInt(u2)) => u1.cmp(&u2),
         (Int(i1), UInt(u2)) => {
@@ -545,8 +582,91 @@ fn compare_float(f1: f64, f2: f64) -> Ordering {
     }
 }
 
+/// Compare two magnitudes held as decimal digits without leading zeros.
 #[inline]
-fn next_num<'a, X>(xs: &mut X) -> Option<Number>
+fn compare_digits(a: &[u8], b: &[u8]) -> Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// Compare a big integer literal against a float.
+///
+/// The float side cannot represent these magnitudes exactly, so this is the only
+/// comparison that falls back to `f64`; two integer literals always compare
+/// exactly through [`compare_digits`].
+#[inline]
+fn compare_big_float(negative: bool, digits: &[u8], f: f64) -> Ordering {
+    if f.is_nan() {
+        return Ordering::Less;
+    }
+    if f == f64::INFINITY {
+        return Ordering::Less;
+    }
+    if f == f64::NEG_INFINITY {
+        return Ordering::Greater;
+    }
+    // The big integer is past u64::MAX in magnitude, so any float below that
+    // magnitude is strictly smaller in magnitude.
+    if f.abs() < 18_446_744_073_709_551_616.0 {
+        return if negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+    }
+    let Ok(magnitude) = from_utf8(digits) else {
+        return Ordering::Equal;
+    };
+    let approx = if negative {
+        let Ok(v) = format!("-{magnitude}").parse::<f64>() else {
+            return Ordering::Equal;
+        };
+        v
+    } else {
+        let Ok(v) = magnitude.parse::<f64>() else {
+            return Ordering::Equal;
+        };
+        v
+    };
+    compare_float(approx, f)
+}
+
+/// Recognise an integer literal too large for `u64` and keep its digits so it can
+/// be compared exactly.
+#[inline]
+fn big_int(bytes: &[u8]) -> Option<Number<'_>> {
+    let (negative, digits) = match bytes.first()? {
+        b'-' => (true, &bytes[1..]),
+        b'+' => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let trimmed = match digits.iter().position(|b| *b != b'0') {
+        Some(start) => &digits[start..],
+        // All zeros: numerically zero, whatever the sign or length.
+        None => return Some(Number::Int(0)),
+    };
+    // Leading zeros can shrink an over-long literal back into range.
+    if let Ok(u) = atoi_simd::parse::<u64, false, false>(trimmed) {
+        if !negative {
+            return Some(Number::UInt(u));
+        }
+        if u == 9_223_372_036_854_775_808 {
+            return Some(Number::Int(i64::MIN));
+        }
+        if let Ok(i) = i64::try_from(u) {
+            return Some(Number::Int(-i));
+        }
+    }
+    Some(Number::Big {
+        negative,
+        digits: trimmed,
+    })
+}
+
+#[inline]
+fn next_num<'a, X>(xs: &mut X) -> Option<Number<'a>>
 where
     X: Iterator<Item = &'a [u8]>,
 {
@@ -558,6 +678,9 @@ where
                 // Integers past i64::MAX keep their full precision as u64; falling
                 // back to f64 makes neighbouring values indistinguishable.
                 Some(Number::UInt(u))
+            } else if let Some(big) = big_int(bytes) {
+                // Integers past u64::MAX keep their digits, for the same reason.
+                Some(big)
             } else {
                 // If parsing as an integer failed, try parsing as f64
                 from_utf8(bytes)
@@ -695,5 +818,29 @@ mod tests {
         assert_eq!(cmp("inf", "-inf"), Ordering::Greater);
         assert_eq!(cmp("-1", "-inf"), Ordering::Greater);
         assert_eq!(cmp("inf", "inf"), Ordering::Equal);
+    }
+
+    #[test]
+    fn numeric_compare_is_exact_past_u64() {
+        // Integers past u64::MAX used to fall back to f64, where neighbours are
+        // indistinguishable.
+        assert_eq!(cmp("18446744073709551616", "18446744073709551617"), Ordering::Less);
+        assert_eq!(cmp("18446744073709551617", "18446744073709551616"), Ordering::Greater);
+        assert_eq!(cmp("18446744073709551615", "18446744073709551616"), Ordering::Less);
+        assert_eq!(cmp("18446744073709551616", "18446744073709551615"), Ordering::Greater);
+        assert_eq!(cmp("-18446744073709551616", "-18446744073709551617"), Ordering::Greater);
+        assert_eq!(cmp("-18446744073709551616", "18446744073709551616"), Ordering::Less);
+        assert_eq!(cmp("18446744073709551616", "5"), Ordering::Greater);
+        assert_eq!(cmp("-18446744073709551616", "5"), Ordering::Less);
+        assert_eq!(
+            cmp("123456789012345678901234567890", "123456789012345678901234567890"),
+            Ordering::Equal
+        );
+        assert_eq!(
+            cmp("123456789012345678901234567890", "123456789012345678901234567891"),
+            Ordering::Less
+        );
+        assert_eq!(cmp("0000000000000000000000000001", "1"), Ordering::Equal);
+        assert_eq!(cmp("+18446744073709551616", "18446744073709551616"), Ordering::Equal);
     }
 }

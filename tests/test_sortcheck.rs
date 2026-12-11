@@ -785,3 +785,34 @@ fn sortcheck_numeric_large_integers() {
     cmd.arg("--numeric").arg("unsorted.csv");
     wrk.assert_err(&mut cmd);
 }
+
+#[test]
+fn sortcheck_numeric_big_integer_against_float() {
+    let wrk = Workdir::new("sortcheck_numeric_big_integer_against_float");
+
+    // 2^127 + 1 is past i128 and rounds to the same f64 as 2^127, but is greater than it.
+    let two_127 = 2f64.powi(127);
+    let float = format!("{two_127:e}");
+    let next = ((1u128 << 127) + 1).to_string();
+
+    wrk.create(
+        "sorted.csv",
+        vec![
+            vec!["n".to_string()],
+            vec![float.clone()],
+            vec![next.clone()],
+        ],
+    );
+    wrk.create(
+        "unsorted.csv",
+        vec![vec!["n".to_string()], vec![next], vec![float]],
+    );
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("sorted.csv");
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("unsorted.csv");
+    wrk.assert_err(&mut cmd);
+}

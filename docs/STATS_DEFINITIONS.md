@@ -298,7 +298,7 @@ Requires loading data into memory and sorting. When `--weight <column>` is speci
 - `median` requires `--median` or `--everything` (unless `--quartiles` is specified, in which case `median` is not returned separately as it's the same as `q2_median`)
 - `mad` requires `--mad` or `--everything`
 - Quartile statistics require `--quartiles` or `--everything`
-- When `--quantile-method approx` is set, `median`, `q1`, `q2_median`, `q3`, `iqr`, the four fences, `skewness`, and `percentiles` are computed from a t-digest sketch (Apache DataSketches port of Dunning's MergingDigest, ~200 centroids, ~1% rank error — more accurate at the tails). See [Approximate Algorithms (Opt-In)](#approximate-algorithms-opt-in). With `--weight`, a UDDSketch is used instead (bounded relative value error, ~250 KB per numeric column, the same result for any `--jobs` value). Weights are scaled to whole numbers that fit a 10,000-row sample's median and estimated total weight; weights that would overflow are an error, and weights too small for the scale are ignored with a warning, or fail the run if they are all of a column's weight. Under that mode, `--mad` is auto-disabled with a warning, and unweighted results may differ slightly across runs with different `--jobs` values (pin `--jobs 1` for run-to-run determinism).
+- When `--quantile-method approx` is set, `median`, `q1`, `q2_median`, `q3`, `iqr`, the four fences, `skewness`, and `percentiles` are computed from a t-digest sketch (Apache DataSketches port of Dunning's MergingDigest, ~200 centroids, ~1% rank error — more accurate at the tails). See [Approximate Algorithms (Opt-In)](#approximate-algorithms-opt-in). With `--weight`, a UDDSketch is used instead (bounded relative value error, ~250 KB per numeric column, the same result for any `--jobs` value). Weights are scaled to whole numbers that fit a 10,000-row sample's median and estimated total weight; weights that would overflow are an error, and weights too small for the scale are ignored with a warning, or fail the run if they are all of a column's weight. On `Date` columns, approx estimates are rounded to the nearest day, so a date quantile never prints as the day before. Under that mode, `--mad` is auto-disabled with a warning, and unweighted results may differ slightly across runs with different `--jobs` values (pin `--jobs 1` for run-to-run determinism).
 
 | Identifier | Level | Summary | Computation |
 |:---|:---:|:---|:---|
@@ -421,7 +421,7 @@ By default, `stats` produces **exact, deterministic** results. Three opt-in flag
 
 1. **Auto-create an index** (when no index exists and input is not stdin) to switch to parallel/indexed processing.
 2. **Auto-enable approx DataSketches estimators** — flips `--quantile-method` and `--cardinality-method` from `exact` to `approx` where the explicit-validation guards would have accepted them. Specifically:
-   - `--quantile-method` auto-enables unless `--weight` is set; if `--mad` or `--everything` is also set, MAD is auto-disabled (mirroring the existing `--quantile-method approx` guard).
+   - `--quantile-method` auto-enables, with or without `--weight` (weighted runs use UDDSketch); if `--mad` or `--everything` is also set, MAD is auto-disabled (mirroring the existing `--quantile-method approx` guard).
    - `--cardinality-method` auto-enables unless `--infer-boolean` is set, or modes are computed (`--mode`/`--everything`) with no `--mode-cardinality-cap`. In that case the exact distinct-value table is kept for the modes anyway, so approx cardinality would save no memory; a `wwarn!` points to `--mode-cardinality-cap` instead, which is what bounds that table.
 
 A `wwarn!` is emitted listing each auto-enabled estimator. The original OOM error is only propagated when **neither** fallback engages. The sketch fallback can fire even when an index is already present and the OOM check still trips (e.g., with `--jobs 1` on a pre-indexed file) — that is a behavior change from the previous "error out" path in this narrow case. Users can disable the auto-enable by passing `--quantile-method exact` or `--cardinality-method exact` explicitly; the OOM arm scans `argv` for these flag names (since docopt fills in the default `exact` value either way) and skips the auto-enable when either flag was explicitly provided.
@@ -1265,7 +1265,7 @@ You only need the recipes in this section when:
 | `stats` streaming | none | O(1) | — |
 | `stats --cardinality` (exact) | distinct-value HashMap per column | per-column cardinality | `--cardinality-method approx` (HLL, ~5 KB/col) or `--mode-cardinality-cap <n>` |
 | `stats --mode` / `--everything` | mode tracker HashMap (one entry per distinct value) | per-column cardinality | `--mode-cardinality-cap <n>` (this is the only knob; mode is **not** sketched even under `--cardinality-method approx`) |
-| `stats --median` / `--quartiles` / `--mad` / `--percentiles` | sort buffer per column | column row count | `--quantile-method approx` (t-digest, ~200 centroids/col). Note: `--mad` is **auto-disabled** under approx (needs a second pass that t-digest cannot serve). |
+| `stats --median` / `--quartiles` / `--mad` / `--percentiles` | sort buffer per column | column row count | `--quantile-method approx` (t-digest, ~200 centroids/col; UDDSketch, ~250 KB/col, with `--weight`). Note: `--mad` is **auto-disabled** under approx (needs a second pass that t-digest cannot serve). |
 | `frequency` (exact) | per-column HashMap of distinct values | per-column cardinality | `--sketch-method frequent_items` (Misra-Gries, fixed `--sketch-map-size` slots) |
 
 Two things are easy to miss:
@@ -1292,7 +1292,7 @@ qsv stats huge.csv \
 
 What each non-default flag contributes:
 
-- `--quantile-method approx` — t-digest for median/quartiles/percentiles/skewness.
+- `--quantile-method approx` — t-digest for median/quartiles/percentiles/skewness (UDDSketch with `--weight`).
 - `--cardinality-method approx` — HyperLogLog for `cardinality`/`uniqueness_ratio` on columns whose mode tracker exceeds the cap.
 - `--mode-cardinality-cap 1000000` — bound the mode/antimode trackers.
 - `--stats-jsonl` — also write the stats cache for downstream "smart" commands.
@@ -1300,16 +1300,15 @@ What each non-default flag contributes:
 What this gives you, in order of memory savings:
 
 1. **Indexed parallel processing.** Without an index, `stats` runs sequentially; with an index, work is split into memory-aware chunks (sized by `QSV_STATS_CHUNK_MEMORY_MB`) processed in parallel and merged.
-2. **t-digest for quantiles.** Median, q1/q2/q3, IQR, fences, skewness, and `--percentiles` all read from a ~200-centroid t-digest per column instead of sorting the full column. Error is ~1% rank error, more accurate at the tails. **Caveat:** `TDigestMut::merge` is associative but not chunk-count-invariant, so different `--jobs` values can yield ~1% differences across runs. Pin `--jobs 1` for run-to-run determinism. `--mad` is auto-disabled with a warning.
+2. **t-digest for quantiles.** Median, q1/q2/q3, IQR, fences, skewness, and `--percentiles` all read from a ~200-centroid t-digest per column instead of sorting the full column. Error is ~1% rank error, more accurate at the tails. **Caveat:** `TDigestMut::merge` is associative but not chunk-count-invariant, so different `--jobs` values can yield ~1% differences across runs. Pin `--jobs 1` for run-to-run determinism. `--mad` is auto-disabled with a warning. With `--weight`, a ~250 KB UDDSketch per column replaces the t-digest; its error is relative to the value, and its result is the same for any `--jobs` value.
 3. **HLL for cardinality.** Columns whose mode tracker exceeds the cap get `cardinality` and `uniqueness_ratio` from a ~5 KB HyperLogLog (~1.5% RSE, clamped to the row count); columns under the cap keep the tracker's exact count. The HLL union is associative and order-invariant, so the estimate is stable across *parallel* `--jobs` values — `--jobs 2`, `4` and `8` agree exactly. **Caveat:** `--jobs 1` is NOT in that set. Only the chunked parallel path merges per-chunk sketches through the HLL union, and a single-threaded run never reaches it, so it **can** report a different estimate than a parallel run. Whether it actually does depends on the column: while the distinct-value count is low enough that the sketch is still exact, both paths agree (a 5-distinct-value column reads 5 either way), and they can diverge once the sketch starts estimating. Measured on a 39,627-row indexed fixture, one column read 39,215 at `--jobs 1` and 38,524 at `--jobs 2/4/8` (exact: 39,627). Both are within tolerance and each is deterministic; they are simply not the same number. Pin `--jobs` for run-to-run comparability.
 4. **Cap on mode/antimode tracker.** Without this, the mode tracker grows with each column's distinct-value count, which approaches the row count on ID-like columns. With it set to, e.g., `1000000`, columns whose tracker exceeds that drop to `*HIGH_CARDINALITY` for mode/antimode while every other statistic remains valid.
 
-**Flags that block this recipe** (you must drop them or fall back to exact mode):
+**Flag that blocks part of this recipe** (drop it or fall back to exact mode):
 
-- `--weight <col>` — t-digest has no weighted-update API upstream, so `--quantile-method approx` is rejected with `--weight`.
 - `--infer-boolean` — needs `cardinality == 2` exactness, so `--cardinality-method approx` is rejected (or, under OOM auto-enable, suppressed) with `--infer-boolean`.
 
-If neither of those applies, you can omit the explicit method flags and rely on the OOM auto-fallback: qsv will flip them on automatically when `util::mem_file_check` trips. The exception is `--everything`/`--mode` without `--mode-cardinality-cap`: approx cardinality is not auto-enabled there (the exact table is kept for the modes anyway), so set the cap yourself. You can disable the auto-enable by passing `--quantile-method exact` or `--cardinality-method exact` explicitly (the OOM arm scans `argv` for these flag names, so docopt's default-fill does not count as an explicit opt-out).
+Otherwise, you can omit the explicit method flags and rely on the OOM auto-fallback: qsv will flip them on automatically when `util::mem_file_check` trips. The exception is `--everything`/`--mode` without `--mode-cardinality-cap`: approx cardinality is not auto-enabled there (the exact table is kept for the modes anyway), so set the cap yourself. You can disable the auto-enable by passing `--quantile-method exact` or `--cardinality-method exact` explicitly (the OOM arm scans `argv` for these flag names, so docopt's default-fill does not count as an explicit opt-out).
 
 ### Recipe: frequency on Very Large Files
 
@@ -1404,7 +1403,7 @@ Re-run with explicit --quantile-method exact / --cardinality-method exact
 to disable the auto-enable.
 ```
 
-The exact estimators auto-enabled depend on which incompatible flags are set (`--weight` blocks t-digest; `--infer-boolean` blocks HLL; `--mad`/`--everything` causes MAD to be auto-disabled under approx). The corresponding line for `frequency` mentions `--sketch-method frequent_items` and reports the map size.
+The exact estimators auto-enabled depend on which incompatible flags are set (`--infer-boolean` blocks HLL; `--mad`/`--everything` causes MAD to be auto-disabled under approx; `--weight` gets UDDSketch instead of t-digest). The corresponding line for `frequency` mentions `--sketch-method frequent_items` and reports the map size.
 
 ### Hard Limits (What Will Still OOM)
 
@@ -1413,7 +1412,7 @@ The DataSketches integration is a major step toward unbounded inputs, but it doe
 1. **Big-endian targets** (s390x, PowerPC BE). DataSketches is unavailable — all `--quantile-method approx`, `--cardinality-method approx`, and `--sketch-method frequent_items` paths are rejected, and the OOM auto-enable compiles to a no-op stub. On these targets, fall back to `--mode-cardinality-cap`, smaller `QSV_STATS_CHUNK_MEMORY_MB`, and `--limit` / `--unq-limit` on `frequency`.
 2. **Unweighted mode/antimode without a cap.** The tracker grows with row count regardless of `--cardinality-method`. Solution: set `--mode-cardinality-cap` to a value you can afford, or drop `--mode`/`--everything`.
 3. **Frequency in exact mode with unbounded distinct values.** If the column is truly unique-per-row (a UUID column on a 1 B-row CSV), exact mode needs ~1 B HashMap entries. Solution: switch to `--sketch-method frequent_items`, or pre-bucket the column.
-4. **`--weight` blocks t-digest** and **`--infer-boolean` blocks HLL** for `stats`. If both flags are set, neither auto-enable engages, and the memory check will simply fail. Solution: drop the blocking flag, run a separate boolean-inference pass with `stats` alone (no `--weight`), or accept exact mode with adequate RAM.
+4. **`--infer-boolean` blocks HLL** for `stats`, so approx cardinality is not auto-enabled and an exact cardinality table can still exhaust memory. Solution: run a separate boolean-inference pass on just the columns that need it, or accept exact mode with adequate RAM.
 5. **`frequency` flag combinations that reject Frequent Items.** If you need `--asc`, `--ignore-case`, `--no-trim`, `--weight`, `--other-sorted`, `--null-sorted`, `--frequency-jsonl`, `--stats-filter`, or `--json`/`--pretty-json`/`--toon`, the sketch path is unavailable. Solution: exact mode with sufficient RAM, or do without that flag.
 6. **Stdin input for `stats`.** Stdin is not seekable, so the auto-index path is skipped. The sketch auto-enable still runs, but you lose parallelism. Solution: tee to a file first (`tee /tmp/in.csv | qsv stats …` or `qsv stats /tmp/in.csv`).
 7. **Explicit `--*-method exact` opt-out.** The OOM auto-enable scans `argv` for `--quantile-method` / `--cardinality-method` / `--sketch-method`; if you passed any of those (even `exact`), auto-enable is suppressed for that method. Drop the explicit opt-out to re-enable the fallback.

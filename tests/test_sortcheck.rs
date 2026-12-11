@@ -756,3 +756,32 @@ fn sortcheck_statscache_shortcircuit_under_qsv_sniff_delimiter_env() {
     cmd.args(["--select", "1"]).arg("in.csv");
     wrk.assert_err(&mut cmd);
 }
+
+#[test]
+fn sortcheck_numeric_large_integers() {
+    let wrk = Workdir::new("sortcheck_numeric_large_integers");
+
+    let u64_max = u64::MAX.to_string();
+    let past_u64 = (i128::from(u64::MAX) + 1).to_string();
+    let past_u64_next = (i128::from(u64::MAX) + 2).to_string();
+
+    let mut data: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&u64_max, &past_u64, &past_u64_next] {
+        data.push(vec![v.clone()]);
+    }
+    wrk.create("sorted.csv", data);
+
+    let mut data: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&past_u64_next, &u64_max, &past_u64] {
+        data.push(vec![v.clone()]);
+    }
+    wrk.create("unsorted.csv", data);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("sorted.csv");
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("unsorted.csv");
+    wrk.assert_err(&mut cmd);
+}

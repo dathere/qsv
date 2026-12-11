@@ -807,3 +807,84 @@ where
         }
     }
 }
+
+#[test]
+fn sort_numeric_large_integers() {
+    let wrk = Workdir::new("sort_numeric_large_integers");
+
+    // Distinct integers past 2^53 that a comparison through f64 cannot order.
+    let u64_max = u64::MAX.to_string();
+    let past_u64 = (i128::from(u64::MAX) + 1).to_string();
+    let past_u64_next = (i128::from(u64::MAX) + 2).to_string();
+
+    let mut data: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&past_u64_next, &u64_max, &past_u64] {
+        data.push(vec![v.clone()]);
+    }
+    wrk.create("in.csv", data);
+
+    let mut cmd = wrk.command("sort");
+    cmd.arg("-N").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let mut expected: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&u64_max, &past_u64, &past_u64_next] {
+        expected.push(vec![v.clone()]);
+    }
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn sort_numeric_unique_large_integers() {
+    let wrk = Workdir::new("sort_numeric_unique_large_integers");
+
+    let u64_max = u64::MAX.to_string();
+    let past_u64 = (i128::from(u64::MAX) + 1).to_string();
+    let past_u64_next = (i128::from(u64::MAX) + 2).to_string();
+
+    let mut data: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&past_u64_next, &u64_max, &past_u64] {
+        data.push(vec![v.clone()]);
+    }
+    wrk.create("in.csv", data);
+
+    let mut cmd = wrk.command("sort");
+    cmd.arg("-N").arg("--unique").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let mut expected: Vec<Vec<String>> = vec![vec!["n".to_string()]];
+    for v in [&u64_max, &past_u64, &past_u64_next] {
+        expected.push(vec![v.clone()]);
+    }
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn sort_numeric_negative_between_i64_and_u64() {
+    let wrk = Workdir::new("sort_numeric_negative_between_i64_and_u64");
+
+    // One below i64::MIN fits i128, not i64, and is greater than -1e19 by value.
+    let below_i64 = (i128::from(i64::MIN) - 1).to_string();
+
+    wrk.create(
+        "in.csv",
+        vec![
+            vec!["n".to_string()],
+            vec!["-5".to_string()],
+            vec![below_i64.clone()],
+            vec!["-1e19".to_string()],
+        ],
+    );
+
+    let mut cmd = wrk.command("sort");
+    cmd.arg("-N").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        vec!["n".to_string()],
+        vec!["-1e19".to_string()],
+        vec![below_i64.clone()],
+        vec!["-5".to_string()],
+    ];
+    assert_eq!(got, expected);
+}

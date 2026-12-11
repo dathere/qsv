@@ -7214,41 +7214,75 @@ fn stats_quantile_method_approx_with_weight_warns_on_dropped_tiny_weights() {
 #[test]
 fn stats_quantile_method_approx_with_weight_reports_dropped_share() {
     // The scale is shared by all columns, but a column's weight is only what its own numeric
-    // rows carry: here `x` is numeric only on the tiny-weight rows, so ALL of its weight is
-    // dropped. The warning must say so, and the share must survive merging parallel chunks
-    // (the tiny rows are in the last chunk).
+    // rows carry. In `all.csv`, `x` is numeric only on the tiny-weight rows, so ALL of its
+    // weight is dropped: its quantiles would be blank, so the run must fail and name it. That
+    // must survive merging parallel chunks (the tiny rows are in the last chunk). In
+    // `half.csv`, one kept row carries about as much of `x`'s weight as the dropped ones: the
+    // run succeeds and the warning reports a ~50% share.
     let wrk = Workdir::new("stats_quantile_method_approx_with_weight_reports_dropped_share");
-    let mut rows = vec![svec!["v", "x", "w"]];
-    for i in 1..=10_100 {
-        let tiny = i > 10_000;
-        rows.push(vec![
-            i.to_string(),
-            if tiny { i.to_string() } else { String::new() },
-            if tiny { "1e-9" } else { "1" }.to_string(),
-        ]);
-    }
-    wrk.create("data.csv", rows);
-    let check = |jobs: &str| {
+    let make = |name: &str, kept_x_row: bool| {
+        let mut rows = vec![svec!["v", "x", "w"]];
+        for i in 1..=10_100 {
+            let tiny = i > 10_000;
+            rows.push(vec![
+                i.to_string(),
+                if tiny { i.to_string() } else { String::new() },
+                // the scale is 2^20 (median weight 1): the cutoff is 0.5 / 2^20 ~= 4.77e-7
+                if tiny { "4e-7" } else { "1" }.to_string(),
+            ]);
+        }
+        if kept_x_row {
+            // 4e-5 is the 100 dropped weights' total; it scales to 42, so it is kept
+            rows.push(svec!["1", "1", "4e-5"]);
+        }
+        wrk.create(name, rows);
+    };
+    make("all.csv", false);
+    make("half.csv", true);
+    let run = |file: &str, jobs: &str| {
         let mut cmd = wrk.command("stats");
         cmd.arg("--force")
             .arg("--quartiles")
             .args(["--quantile-method", "approx"])
             .args(["--weight", "w"])
             .args(["--jobs", jobs])
-            .arg("data.csv");
-        let output = cmd.output().unwrap();
-        assert!(output.status.success());
+            .arg(file);
+        cmd.output().unwrap()
+    };
+
+    let mut idx = wrk.command("index");
+    idx.arg("all.csv");
+    wrk.assert_success(&mut idx);
+    for jobs in ["1", "4"] {
+        let output = run("all.csv", jobs);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("They were 100.00% of the total weight in the most affected column"),
-            "--jobs {jobs}: expected the all-dropped column's share, got: {stderr}"
+            !output.status.success(),
+            "--jobs {jobs}: must fail, got: {stderr}"
         );
-    };
-    check("1");
-    let mut idx = wrk.command("index");
-    idx.arg("data.csv");
-    wrk.assert_success(&mut idx);
-    check("4");
+        assert!(
+            stderr.contains("every weight of column(s) x is below"),
+            "--jobs {jobs}: expected the emptied column to be named, got: {stderr}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "--jobs {jobs}: no output on failure"
+        );
+    }
+
+    let output = run("half.csv", "1");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "half.csv must succeed, got: {stderr}"
+    );
+    let pct: f64 = stderr
+        .split("They were ")
+        .nth(1)
+        .and_then(|s| s.split('%').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("expected a numeric dropped share, got: {stderr}"));
+    assert!((40.0..60.0).contains(&pct), "dropped share = {pct}%");
 }
 
 #[test]

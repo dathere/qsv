@@ -234,7 +234,9 @@ stats options:
                                          estimated total weight of a 10,000-row sample
                                          (the first rows, or rows spread over the whole
                                          file if it is indexed); weights too small for
-                                         that scale are ignored with a warning.
+                                         that scale are ignored with a warning, or
+                                         fail the run if they are all of a column's
+                                         weight.
                                          Restrictions:
                                            * --mad is disabled with a warning under approx.
                                            * Unweighted results may differ slightly across
@@ -2509,11 +2511,55 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                         .get()
                         .copied()
                         .unwrap_or(2f64.powi(UDD_MEDIAN_WEIGHT_LOG2));
-                    // many tiny weights can add up: show how much of a column they were
-                    let worst_share = stats
+                    let shares: Vec<(usize, f64)> = stats
                         .iter()
-                        .filter_map(|s| s.tdigest.0.as_ref()?.dropped_share(scale))
-                        .fold(0.0_f64, f64::max);
+                        .enumerate()
+                        .filter_map(|(i, s)| Some((i, s.tdigest.0.as_ref()?.dropped_share(scale)?)))
+                        .collect();
+                    // The scale is shared, but a column's weight is only its own numeric rows':
+                    // one whose numbers all sit on dropped rows would get blank quantiles, so
+                    // fail like an overflow instead of printing them.
+                    let emptied: Vec<String> = shares
+                        .iter()
+                        .filter(|&&(_, share)| share >= 1.0)
+                        .map(|&(i, _)| {
+                            if rconfig.no_headers {
+                                i.to_string()
+                            } else {
+                                headers.get(i).map_or_else(
+                                    || i.to_string(),
+                                    |h| String::from_utf8_lossy(h).into_owned(),
+                                )
+                            }
+                        })
+                        .collect();
+                    if !emptied.is_empty() {
+                        let fallback = if auto {
+                            "drop the quantile statistics"
+                        } else {
+                            "use --quantile-method exact"
+                        };
+                        let fix = if index_helps {
+                            format!(
+                                " Index the file (qsv index) so the sample spans the whole file, \
+                                 or {fallback}."
+                            )
+                        } else {
+                            let mut f = fallback.to_string();
+                            f[..1].make_ascii_uppercase();
+                            format!(" {f}.")
+                        };
+                        return fail_clierror!(
+                            "--quantile-method approx: every weight of column(s) {} is below \
+                             {cutoff:.3e}, the smallest weight the sketch can hold at the scale \
+                             chosen from the typical weight and estimated total of {sample}, so \
+                             their quantiles would be blank.{auto_note}{fix}",
+                            emptied.join(", "),
+                            cutoff = 0.5 / scale
+                        );
+                    }
+                    // many tiny weights can add up: show how much of a column they were
+                    let worst_share = shares.iter().map(|&(_, s)| s).fold(0.0_f64, f64::max);
                     let share = if worst_share < 0.0001 {
                         "less than 0.01%".to_string()
                     } else {

@@ -10,7 +10,7 @@ The `stats` command in qsv is a high-performance CSV statistics engine that:
 - **Computes up to 48 summary statistics** per column (beyond the `field`/`type` identifiers)
 
 ## File Location
-`src/cmd/stats.rs` (~7,875 lines)
+`src/cmd/stats.rs` (~8,210 lines)
 
 ## Key Entry Points
 
@@ -175,7 +175,7 @@ Bob,25,87.2" | ./target/release/qsv stats
 - Full technical guide: `STATS_TECHNICAL_GUIDE.md` (this repo)
 - qsv wiki: https://github.com/dathere/qsv/wiki
 - stats command docs: `/docs/PERFORMANCE.md`
-- Test cases: `tests/test_stats.rs` (~10,383 lines)
+- Test cases: `tests/test_stats.rs` (~11,909 lines)
 
 ## Quick Debugging
 
@@ -200,11 +200,11 @@ cat file.stats.csv.data.jsonl | jq . | head
 
 | File | Purpose |
 |------|---------|
-| `src/cmd/stats.rs` | Main implementation (~7,875 lines) |
+| `src/cmd/stats.rs` | Main implementation (~8,210 lines) |
 | `src/config.rs` | CSV reader configuration |
 | `src/select.rs` | Column selection logic |
 | `src/util.rs` | Utility functions |
-| `tests/test_stats.rs` | Comprehensive test suite (~10,383 lines) |
+| `tests/test_stats.rs` | Comprehensive test suite (~11,909 lines) |
 | `Cargo.toml` | Dependencies (see `stats` and `csv` crates) |
 
 ---

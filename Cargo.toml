@@ -254,7 +254,7 @@ gzp = { version = "2", default-features = false, features = ["snappy_default"] }
 hostname-validator = { version = "1.1", optional = true }
 human-panic = "2"
 iana-time-zone = "0.1"
-indexmap = { version = "2.14", features = ["serde"] }
+indexmap = { version = "2.15", features = ["serde"] }
 indicatif = "0.18"
 # already in the tree as a transitive dependency of qsv_currency; taken directly so describegpt
 # can validate an ISO-4217 alpha-3 code (`Currency::from_code`) and viz can render its symbol.
@@ -495,7 +495,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 serde_urlencoded = { version = "0.7", optional = true }
 sha2 = { version = "0.11", optional = true }
 simdutf8 = "0.1"
-toml = "1.2.3+spec-1.1.0"
+toml = "1.2.3"
 toon-format = { version = "0.7", default-features = false }
 smallvec = "1"
 snap = "1"

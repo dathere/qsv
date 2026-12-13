@@ -1470,6 +1470,94 @@ fn validate_adur_public_toilets_dataset_with_json_schema() {
     assert_eq!(adur_errors(), validation_error_output);
 }
 
+const STREAMED_REPORT_SCHEMA: &str = r#"{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "n": {"type": "integer", "maximum": 5},
+        "s": {"type": "string", "maxLength": 2}
+    }
+}"#;
+
+// no temp from the streamed error report may be left beside the CSV
+fn assert_no_error_report_temp(wrk: &Workdir) {
+    let strays: Vec<_> = std::fs::read_dir(wrk.path("."))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".qsv-validate-errors-")
+        })
+        .collect();
+    assert!(strays.is_empty(), "stray temp files: {strays:?}");
+}
+
+// the error report is written as rows fail, across batches (--batch 1 --jobs 2 splits these
+// 10 rows into two batches of 5), in row order, one line per error
+#[test]
+fn validate_error_report_streamed_across_batches() {
+    let wrk = Workdir::new("validate_error_report_streamed_across_batches");
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    wrk.create_from_string(
+        "data.csv",
+        "n,s\n1,a\n9,b\n3,c\n4,dddd\n5,e\n1,f\n8,ggg\n2,h\n3,i\n4,j\n",
+    );
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["data.csv", "schema.json", "--batch", "1", "--jobs", "2"]);
+    wrk.assert_err(&mut cmd);
+
+    let report: String = wrk.from_str(&wrk.path("data.csv.validation-errors.tsv"));
+    assert_eq!(
+        report,
+        "row_number\tfield\terror\n2\tn\t9 is greater than the maximum of 5\n4\ts\t\"dddd\" is \
+         longer than 2 characters\n7\tn\t8 is greater than the maximum of 5\n7\ts\t\"ggg\" is \
+         longer than 2 characters\n"
+    );
+    assert_no_error_report_temp(&wrk);
+}
+
+// an all-valid run writes no report, so one left by an earlier run stays as it was
+#[test]
+fn validate_all_valid_run_keeps_earlier_error_report() {
+    let wrk = Workdir::new("validate_all_valid_run_keeps_earlier_error_report");
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    wrk.create_from_string("data.csv", "n,s\n1,a\n2,b\n3,c\n");
+    wrk.create_from_string("data.csv.validation-errors.tsv", "earlier report\n");
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["data.csv", "schema.json"]);
+    wrk.assert_success(&mut cmd);
+
+    let report: String = wrk.from_str(&wrk.path("data.csv.validation-errors.tsv"));
+    assert_eq!(report, "earlier report\n");
+    assert_no_error_report_temp(&wrk);
+}
+
+// a run that aborts after an invalid row has already been reported (row 2, in the first
+// batch; the ragged row 8 fails the reader in the second) leaves the earlier report intact,
+// not a partial one, and no temp behind
+#[test]
+fn validate_read_error_keeps_earlier_error_report() {
+    let wrk = Workdir::new("validate_read_error_keeps_earlier_error_report");
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    wrk.create_from_string(
+        "data.csv",
+        "n,s\n1,a\n9,b\n3,c\n4,d\n5,e\n1,f\n2,g\n1,h,extra\n3,i\n4,j\n",
+    );
+    wrk.create_from_string("data.csv.validation-errors.tsv", "earlier report\n");
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["data.csv", "schema.json", "--batch", "1", "--jobs", "2"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("Error reading row"), "stderr: {stderr}");
+
+    let report: String = wrk.from_str(&wrk.path("data.csv.validation-errors.tsv"));
+    assert_eq!(report, "earlier report\n");
+    assert_no_error_report_temp(&wrk);
+}
+
 #[test]
 fn validate_adur_public_toilets_dataset_with_json_schema_valid_output() {
     let wrk = Workdir::new("validate_valid_output").flexible(true);

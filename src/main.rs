@@ -62,6 +62,9 @@ Options:
     --capabilities                   Print version, features & installed commands as JSON.
     -u, --update                     Update qsv to the latest release from GitHub.
     -U, --updatenow                  Update qsv to the latest release from GitHub w/o confirming.
+    --update-all                     Update this binary and the other qsv variants in its
+                                     directory (qsv, qsvlite, qsvdp, qsvmcp, qsvpy) from one
+                                     download. Asks first unless combined with -U.
     --generate-help-md               Generate Markdown help files in docs/help/.
     --export-tool-definitions <dir>  Write JSON tool definitions, help Markdown and a
                                      manifest for every installed command to <dir>.
@@ -90,6 +93,7 @@ struct Args {
     flag_capabilities:            bool,
     flag_update:                  bool,
     flag_updatenow:               bool,
+    flag_update_all:              bool,
     flag_generate_help_md:        bool,
     flag_export_tool_definitions: Option<String>,
     #[cfg(feature = "mcp")]
@@ -385,9 +389,10 @@ fn main() -> QsvExitCode {
             }
         }
     }
-    if args.flag_update || args.flag_updatenow {
+    if args.flag_update || args.flag_updatenow || args.flag_update_all {
         util::log_end(qsv_args, now);
-        if let Err(e) = util::qsv_check_for_update(false, args.flag_updatenow) {
+        if let Err(e) = util::qsv_check_for_update(false, args.flag_updatenow, args.flag_update_all)
+        {
             eprintln!("{e}");
             return QsvExitCode::Bad;
         }

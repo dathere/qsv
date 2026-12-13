@@ -464,6 +464,12 @@ fn install_variants(
                 if variant.is_self {
                     self_replace::self_replace(&new_exe).map_err(|e| e.to_string())
                 } else {
+                    // extract_file applies the zip entry's mode (or the umask default if it
+                    // has none), so carry over the installed binary's permissions, as
+                    // self_replace does for the running binary.
+                    fs::metadata(&variant.path)
+                        .and_then(|meta| fs::set_permissions(&new_exe, meta.permissions()))
+                        .map_err(|e| e.to_string())?;
                     self_update::Move::from_source(&new_exe)
                         .to_dest(&variant.path)
                         .map_err(|e| e.to_string())
@@ -936,8 +942,12 @@ fn test_install_variants_from_one_zip() {
     let archive = staging.path().join("qsv-30.0.0-test.zip");
     let mut zw = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
     for name in ["qsvlite", "qsvmcp"] {
-        zw.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
+        // a non-executable mode in the zip must not replace the installed binary's mode
+        zw.start_file(
+            name,
+            zip::write::SimpleFileOptions::default().unix_permissions(0o644),
+        )
+        .unwrap();
         zw.write_all(format!("new {name}").as_bytes()).unwrap();
     }
     zw.finish().unwrap();
@@ -949,6 +959,15 @@ fn test_install_variants_from_one_zip() {
         version:   semver::Version::new(29, 0, 0),
     };
     fs::write(dir.path().join("qsvlite"), "old").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("qsvlite"),
+            fs::Permissions::from_mode(0o750),
+        )
+        .unwrap();
+    }
     fs::write(dir.path().join("qsvdp"), "old").unwrap();
     // a non-empty directory where qsvmcp should go makes its install fail
     fs::create_dir(dir.path().join("qsvmcp")).unwrap();
@@ -971,6 +990,15 @@ fn test_install_variants_from_one_zip() {
         fs::read_to_string(dir.path().join("qsvlite")).unwrap(),
         "new qsvlite"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir.path().join("qsvlite"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o750);
+    }
     assert_eq!(fs::read_to_string(dir.path().join("qsvdp")).unwrap(), "old");
 }
 

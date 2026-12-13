@@ -1592,6 +1592,69 @@ fn validate_replaced_error_report_keeps_its_mode() {
 }
 
 #[test]
+#[cfg(unix)]
+fn validate_read_only_error_report_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("validate_read_only_error_report_is_an_error");
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    wrk.create_from_string("data.csv", "n,s\n1,a\n9,b\n");
+    let report_path = wrk.path("data.csv.validation-errors.tsv");
+    wrk.create_from_string("data.csv.validation-errors.tsv", "earlier report\n");
+    std::fs::set_permissions(&report_path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // root can write a read-only file, so there is nothing to refuse
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&report_path)
+        .is_ok()
+    {
+        return;
+    }
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["data.csv", "schema.json"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+
+    let report: String = wrk.from_str(&report_path);
+    assert_eq!(report, "earlier report\n");
+    assert_no_error_report_temp(&wrk);
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_symlinked_error_report_writes_its_target() {
+    for target_exists in [true, false] {
+        let wrk = Workdir::new("validate_symlinked_error_report_writes_its_target");
+        wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+        wrk.create_from_string("data.csv", "n,s\n1,a\n9,b\n");
+        if target_exists {
+            wrk.create_from_string("target.tsv", "earlier report\n");
+        }
+        let link_path = wrk.path("data.csv.validation-errors.tsv");
+        std::os::unix::fs::symlink("target.tsv", &link_path).unwrap();
+
+        let mut cmd = wrk.command("validate");
+        cmd.args(["data.csv", "schema.json"]);
+        wrk.assert_err(&mut cmd);
+
+        assert!(
+            std::fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the report link was replaced (target_exists: {target_exists})"
+        );
+        let report: String = wrk.from_str(&wrk.path("target.tsv"));
+        assert_eq!(
+            report,
+            "row_number\tfield\terror\n2\tn\t9 is greater than the maximum of 5\n"
+        );
+        assert_no_error_report_temp(&wrk);
+    }
+}
+
+#[test]
 fn validate_adur_public_toilets_dataset_with_json_schema_valid_output() {
     let wrk = Workdir::new("validate_valid_output").flexible(true);
 

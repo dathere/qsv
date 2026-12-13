@@ -3449,7 +3449,25 @@ struct ErrorReport {
 
 impl ErrorReport {
     fn create(output_base: &str) -> CliResult<Self> {
-        let dest = PathBuf::from(format!("{output_base}.validation-errors.tsv"));
+        let mut dest = PathBuf::from(format!("{output_base}.validation-errors.tsv"));
+        // File::create wrote through a symlinked report; replace its target, not the link
+        if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+            dest = match std::fs::canonicalize(&dest) {
+                Ok(target) => target,
+                // dangling: File::create would have created the target
+                Err(_) => {
+                    let target = std::fs::read_link(&dest)?;
+                    dest.parent().unwrap_or_else(|| Path::new("")).join(target)
+                },
+            };
+        }
+        // File::create refused a report it couldn't write (e.g. read-only); so must we, rather
+        // than rename over it. Opening for write without truncating leaves its contents alone.
+        if let Err(e) = std::fs::OpenOptions::new().write(true).open(&dest)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
         let dir = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())

@@ -1558,6 +1558,39 @@ fn validate_read_error_keeps_earlier_error_report() {
     assert_no_error_report_temp(&wrk);
 }
 
+// a report being replaced keeps the mode it had - restricted (0600) or wider than the umask
+// allows a new file (0666) - as it did when it was truncated in place
+#[cfg(unix)]
+#[test]
+fn validate_replaced_error_report_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for mode in [0o600, 0o666] {
+        let wrk = Workdir::new("validate_replaced_error_report_keeps_its_mode");
+        wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+        wrk.create_from_string("data.csv", "n,s\n1,a\n9,b\n");
+        let report_path = wrk.path("data.csv.validation-errors.tsv");
+        wrk.create_from_string("data.csv.validation-errors.tsv", "earlier report\n");
+        std::fs::set_permissions(&report_path, std::fs::Permissions::from_mode(mode)).unwrap();
+
+        let mut cmd = wrk.command("validate");
+        cmd.args(["data.csv", "schema.json"]);
+        wrk.assert_err(&mut cmd);
+
+        let report: String = wrk.from_str(&report_path);
+        assert_eq!(
+            report,
+            "row_number\tfield\terror\n2\tn\t9 is greater than the maximum of 5\n"
+        );
+        let got = std::fs::metadata(&report_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(got, mode, "report mode {got:o}, expected {mode:o}");
+    }
+}
+
 #[test]
 fn validate_adur_public_toilets_dataset_with_json_schema_valid_output() {
     let wrk = Workdir::new("validate_valid_output").flexible(true);

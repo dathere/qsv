@@ -3456,13 +3456,28 @@ impl ErrorReport {
             .unwrap_or_else(|| Path::new("."));
         let mut builder = tempfile::Builder::new();
         builder.prefix(".qsv-validate-errors-");
-        // tempfile's default is 0600; ask for File::create's mode so the report's is unchanged
+        // Give the report the mode File::create used to: a new one gets 0666 & !umask
+        // (tempfile's own default is 0600), and one being replaced keeps its own mode, which
+        // truncating it in place used to keep. The temp is created at that mode, so the data it
+        // holds is never readable more widely than the report it replaces.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
-        }
+        let existing_mode = {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let existing_mode = std::fs::metadata(&dest).ok().map(|m| m.mode() & 0o7777);
+            builder.permissions(std::fs::Permissions::from_mode(
+                existing_mode.unwrap_or(0o666),
+            ));
+            existing_mode
+        };
         let tmp = builder.tempfile_in(dir)?;
+        // the umask applied at creation may have narrowed an existing report's mode;
+        // File::create left it exactly as it was
+        #[cfg(unix)]
+        if let Some(mode) = existing_mode {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
         let wtr_buffer_size = env::var("QSV_WTR_BUFFER_CAPACITY")
             .ok()
             .and_then(|s| s.parse().ok())

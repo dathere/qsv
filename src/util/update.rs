@@ -14,6 +14,12 @@ use super::{
 };
 use crate::{CliError, CliResult};
 
+// Upper bound on the bytes self-update will stream for a release asset. The largest
+// prebuilt zip was ~450 MB as of 30.0.0, so 1 GiB leaves headroom for growth while still
+// stopping a runaway/malicious response from filling the disk.
+#[cfg(feature = "self_update")]
+const MAX_UPDATE_DOWNLOAD_SIZE: u64 = 1024 * 1024 * 1024;
+
 pub fn init_logger() -> CliResult<(String, flexi_logger::LoggerHandle)> {
     use flexi_logger::{Cleanup, Criterion, FileSpec, Logger, Naming};
 
@@ -77,11 +83,10 @@ fn describe_self_update_error(e: &self_update::errors::Error) -> String {
     use self_update::errors::Error;
 
     match e {
-        // 429 (and 403 below) are how GitHub signals secondary/primary rate limits
-        Error::HttpStatus { status: 429, .. } => {
-            format!(
-                "GitHub is rate-limiting self-update checks (HTTP 429). Try again in an hour: {e}"
-            )
+        // 429s, and 403s carrying exhausted-quota/Retry-After headers, arrive as RateLimited;
+        // its Display already includes the server-requested wait.
+        Error::RateLimited { status, .. } => {
+            format!("GitHub is rate-limiting self-update checks (HTTP {status}): {e}")
         },
         Error::Unauthorized { status: 403, .. } => {
             format!("GitHub returned HTTP 403 - likely rate-limiting. Try again in an hour: {e}")
@@ -91,6 +96,11 @@ fn describe_self_update_error(e: &self_update::errors::Error) -> String {
         },
         Error::HttpStatus { status, .. } => format!("GitHub returned HTTP {status}: {e}"),
         Error::NotFound { .. } => format!("Release not found on GitHub: {e}"),
+        Error::DownloadTooLarge { max_bytes, .. } => format!(
+            "Release download exceeds the {} MiB self-update size cap; aborted before writing \
+             past the cap. Download it manually from https://github.com/dathere/qsv/releases/latest: {e}",
+            max_bytes / (1024 * 1024)
+        ),
         Error::Transport(_) => {
             format!("Network error reaching GitHub (timeout or connection failure): {e}")
         },
@@ -174,6 +184,7 @@ pub fn qsv_check_for_update(check_only: bool, no_confirm: bool) -> Result<bool, 
                 // retries() only re-attempts before any bytes are streamed to disk.
                 .timeout(Duration::from_secs(600))
                 .retries(2)
+                .max_download_size(MAX_UPDATE_DOWNLOAD_SIZE)
                 .build()
             {
                 Ok(update_job) => match update_job.update() {
@@ -366,4 +377,32 @@ fn send_hwsurvey(
 fn test_hw_survey() {
     // we have this test primarily to exercise the sysinfo module
     assert!(send_hwsurvey("qsv", false, "0.0.2", "0.0.1", true).is_ok());
+}
+
+#[test]
+#[cfg(feature = "self_update")]
+fn test_describe_rate_limited() {
+    use self_update::{errors::Error, http_client::HeaderMap};
+
+    let url = "https://api.github.com/repos/dathere/qsv/releases";
+
+    // self_update classifies every 429 as RateLimited, headers or not
+    let e = Error::http_status_error(429, url);
+    assert!(
+        describe_self_update_error(&e)
+            .starts_with("GitHub is rate-limiting self-update checks (HTTP 429)")
+    );
+
+    // a 403 with an exhausted primary quota is RateLimited too
+    let mut headers = HeaderMap::new();
+    headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
+    let e = Error::http_status_error_with_headers(403, url, &headers);
+    assert!(
+        describe_self_update_error(&e)
+            .starts_with("GitHub is rate-limiting self-update checks (HTTP 403)")
+    );
+
+    // a bare 403 stays Unauthorized
+    let e = Error::http_status_error(403, url);
+    assert!(describe_self_update_error(&e).starts_with("GitHub returned HTTP 403"));
 }

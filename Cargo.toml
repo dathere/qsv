@@ -480,7 +480,7 @@ rfd = { version = "0.18", optional = true }
 rust_decimal = { version = "1.42", default-features = false }
 sanitize-filename = { version = "0.6", optional = true }
 simd-json = "0.18"
-self_update = { version = "1.3", features = [
+self_update = { version = "1.4", features = [
     "archive-zip",
     "compression-zip-deflate",
     "github",

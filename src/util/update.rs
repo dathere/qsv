@@ -587,9 +587,13 @@ fn update_all_variants(
     }
     if outcome.updated > 0 {
         winfo!(
-            "Updated {} qsv binar{} to {latest}.",
+            "Updated {} qsv {} to {latest}.",
             outcome.updated,
-            if outcome.updated == 1 { "y" } else { "ies" }
+            if outcome.updated == 1 {
+                "binary"
+            } else {
+                "binaries"
+            }
         );
     }
     if outcome.failures.is_empty() {

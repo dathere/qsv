@@ -4,11 +4,11 @@ DataTables — license and attribution
 The files `datatables.min.js` and `datatables.min.css` in this directory are a
 vendored, unmodified copy of the DataTables download-builder bundle:
 
-    dt-3.1.6/b-4.1.3/cc-2.1.3/date-2.2.0/sb-2.1.1
+    dt-3.1.8/b-4.1.3/cc-2.1.3/date-2.2.0/sb-2.1.1
 
 comprising:
 
-    DataTables    3.1.6
+    DataTables    3.1.8
     Buttons       4.1.3
     ColumnControl 2.1.3
     DateTime      2.2.0

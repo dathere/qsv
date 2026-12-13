@@ -14468,7 +14468,7 @@ const THIRD_PARTY_NOTICES_URL: &str =
 /// artifact. This comment (and `third_party_footer`) restore that visibility.
 fn third_party_comment(datatables: bool, driverjs: bool, basemap: bool) -> String {
     let datatables_line = if datatables {
-        "\n     DataTables 3.1.6 + Buttons/ColumnControl/DateTime/SearchBuilder\n       (c) \
+        "\n     DataTables 3.1.8 + Buttons/ColumnControl/DateTime/SearchBuilder\n       (c) \
          SpryMedia Ltd - MIT"
     } else {
         ""
@@ -17630,7 +17630,7 @@ fn plotly_locale_suffix() -> String {
 const DATATABLES_JS: &str = include_str!("assets/datatables.min.js");
 const DATATABLES_CSS: &str = include_str!("assets/datatables.min.css");
 
-/// The download-builder combination the vendored bundle was built from: DataTables core 3.1.6 +
+/// The download-builder combination the vendored bundle was built from: DataTables core 3.1.8 +
 /// Buttons 4.1.3 (for the popover SearchBuilder "Filter" button) + `ColumnControl` 2.1.3 (the
 /// in-header per-column search widgets) + `DateTime` 2.2.0 + SearchBuilder 2.1.1, default
 /// DataTables styling. Also the path segment of the version-pinned CDN URLs.
@@ -17640,9 +17640,10 @@ const DATATABLES_CSS: &str = include_str!("assets/datatables.min.css");
 /// focused SearchBuilder `<select>`/`<input>` counts as outside the popover and Tab jumps to
 /// "Clear All" instead of the next field in the Advanced Filter. The cost of holding: 4.1.4 also
 /// widens the CSV export's formula guard to leading `+`/`-` (non-numeric), which 4.1.3 lacks.
-/// Reported upstream as <https://github.com/DataTables/Buttons/issues/218>; check whether it is
-/// fixed, and re-check a later release's `keydown.dtb-collection` handler, before moving past
-/// 4.1.3.
+/// Reported upstream as <https://github.com/DataTables/Buttons/issues/218>, which was closed with
+/// a fix in commit `5e41bd0`. As of 2026-12-12 no release contains that fix (the latest is still
+/// 4.1.4). Move past 4.1.3 only once a release ships it, and re-check that release's
+/// `keydown.dtb-collection` handler first.
 ///
 /// Two components are deliberately ABSENT and must not be added back when re-fetching:
 /// - **Responsive**, dropped when horizontal scrolling (`scrollX`) replaced it.
@@ -17657,11 +17658,11 @@ const DATATABLES_CSS: &str = include_str!("assets/datatables.min.css");
 ///   the out-of-range index guard, and `__qsvDataPageTo` — while adding ~21 KB to the bundle and
 ///   re-testing the rows <-> map cross-link. Row selection therefore stays hand-rolled in
 ///   `DATA_DRAWER_SCRIPT`; revisit if Select grows a feature that seam needs.
-const DATATABLES_CDN_COMBO: &str = "dt-3.1.6/b-4.1.3/cc-2.1.3/date-2.2.0/sb-2.1.1";
+const DATATABLES_CDN_COMBO: &str = "dt-3.1.8/b-4.1.3/cc-2.1.3/date-2.2.0/sb-2.1.1";
 const DATATABLES_CDN_JS_SRI: &str =
-    "sha384-RVCK0kx2WGwQMXjY6mbUSjnH1vAwuCpxvJI+9+Sx/nytAhWM59HfeD6xLvhcZJ0b";
+    "sha384-hbiZK3svBMpy/76wUGDzB7nRWsklpZHBEQ6Robxn1xwzVP2yNMv/sQFGXIXVfXvn";
 const DATATABLES_CDN_CSS_SRI: &str =
-    "sha384-iBsrAkbpFRo3FG9tquOHFdi6QGQZZPMS/24IoKm9Bo3r2iOd4lmP7JNzxPdiSkEn";
+    "sha384-0PchzPOnsfQfHqMOtreXcF2JOBB4aWPgtpUAVr6qwNYIOQKM3qPvrq2MFOwO2QqD";
 
 /// The DataTables bundle gzipped at max compression + base64 (~300 KB -> ~112 KB b64), computed
 /// once per process like `PLOTLY_GZ_B64`. Empty on (never-expected) gzip failure — callers then

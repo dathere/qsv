@@ -184,7 +184,7 @@ For macOS, ["ad-hoc" signatures](https://users.rust-lang.org/t/distributing-cli-
 sudo xattr -d com.apple.quarantine qsv
 ```
 
-An additional benefit of using the prebuilt binaries is that they have the `self_update` feature enabled, allowing you to quickly update qsv to the latest version with a simple `qsv --update`. For further security, the `self_update` feature only fetches [releases from this GitHub repo](https://github.com/dathere/qsv/releases) and automatically verifies the signature of the downloaded zip archive before installing the update.
+An additional benefit of using the prebuilt binaries is that they have the `self_update` feature enabled, allowing you to quickly update qsv to the latest version with a simple `qsv --update`. If you keep several variants (`qsv`, `qsvlite`, `qsvdp`, `qsvmcp`, `qsvpy`) in the same directory, `qsv --update-all` updates them all from one download (in releases after 30.0.0; when coming from 30.0.0 or earlier, run `qsv --update` once first, then `qsv --update-all`). For further security, the `self_update` feature only fetches [releases from this GitHub repo](https://github.com/dathere/qsv/releases) and automatically verifies the signature of the downloaded zip archive before installing the update.
 
 > [!NOTE]
 > The `luau` feature is not available in `musl` prebuilt binaries[^3].

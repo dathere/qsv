@@ -7070,6 +7070,7 @@ dependencies = [
  "rust_decimal",
  "same-file",
  "sanitize-filename",
+ "self-replace",
  "self_update",
  "semver",
  "serde",

@@ -109,7 +109,11 @@ fn describe_self_update_error(e: &self_update::errors::Error) -> String {
 }
 
 #[cfg(feature = "self_update")]
-pub fn qsv_check_for_update(check_only: bool, no_confirm: bool) -> Result<bool, String> {
+pub fn qsv_check_for_update(
+    check_only: bool,
+    no_confirm: bool,
+    update_all: bool,
+) -> Result<bool, String> {
     use self_update::cargo_crate_version;
 
     if get_envvar_flag("QSV_NO_UPDATE") {
@@ -164,6 +168,31 @@ pub fn qsv_check_for_update(check_only: bool, no_confirm: bool) -> Result<bool, 
     let Ok(curr_version_sv) = semver::Version::parse(curr_version) else {
         return fail_format!("Can't parse current version: {curr_version}");
     };
+
+    if update_all && !check_only {
+        if !is_release_zip_variant(&bin_name) {
+            winfo!(
+                "--update-all won't update {bin_name}: it only updates binaries named like the \
+                 release zip's (qsv, qsvlite, qsvdp, qsvmcp, qsvpy3NN) in the same directory."
+            );
+        }
+        let result = update_all_variants(
+            first_release,
+            &latest_release_sv,
+            &curr_version_sv,
+            no_confirm,
+        );
+        if let Ok(status_code) = send_hwsurvey(
+            &bin_name,
+            matches!(result, Ok(true)),
+            latest_release,
+            curr_version,
+            false,
+        ) {
+            log::info!("HW survey sent. Status code: {status_code}");
+        }
+        return result;
+    }
 
     if latest_release_sv > curr_version_sv {
         eprintln!("Update {latest_release} available. Current version is {curr_version}.");
@@ -228,8 +257,358 @@ Self-update only works with prebuilt binaries released on GitHub https://github.
     Ok(updated)
 }
 
+/// Whether a binary's file stem names a variant shipped in the release zip: qsv, qsvlite,
+/// qsvdp, qsvmcp, or a qsvpy build such as qsvpy313. Which ones a zip holds varies by
+/// target, so installs also check the downloaded zip.
+#[cfg(feature = "self_update")]
+fn is_release_zip_variant(stem: &str) -> bool {
+    match stem.strip_prefix("qsv") {
+        Some("" | "lite" | "dp" | "mcp") => true,
+        Some(rest) => rest
+            .strip_prefix("py")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    }
+}
+
+/// What a qsv binary reports about itself in its `--version` line.
+#[cfg(feature = "self_update")]
+#[derive(Debug, PartialEq)]
+struct VariantInfo {
+    version: semver::Version,
+    target:  String,
+    kind:    String,
+}
+
+/// Parse the version, target and `QSV_KIND` out of a `--version` line, e.g.
+/// `qsvlite 30.0.0-mimalloc-...-16;... (x86_64-unknown-linux-gnu compiled with Rust 1.100;...)
+/// prebuilt`. Feature tokens and the CPU brand can contain spaces and parentheses, so the
+/// target is anchored on " compiled with Rust " and the kind on the last ')'.
+#[cfg(feature = "self_update")]
+fn parse_version_line(line: &str) -> Option<VariantInfo> {
+    let line = line.trim();
+    let mut tokens = line.split_whitespace();
+    tokens.next()?; // binary name
+    let version = semver::Version::parse(tokens.next()?.split('-').next()?).ok()?;
+    let (before_compiled, _) = line.split_once(" compiled with Rust ")?;
+    let target = before_compiled
+        .rsplit(char::is_whitespace)
+        .next()?
+        .trim_start_matches('(');
+    let (_, kind) = line.rsplit_once(')')?;
+    let kind = kind.trim();
+    if target.is_empty() || kind.is_empty() {
+        return None;
+    }
+    Some(VariantInfo {
+        version,
+        target: target.to_string(),
+        kind: kind.to_string(),
+    })
+}
+
+#[cfg(feature = "self_update")]
+fn probe_variant(path: &std::path::Path) -> Option<VariantInfo> {
+    let output = std::process::Command::new(path)
+        .arg("--version")
+        .env("QSV_NO_UPDATE", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_version_line(String::from_utf8_lossy(&output.stdout).lines().next()?)
+}
+
+#[cfg(feature = "self_update")]
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}
+
+/// A binary in the install directory that --update-all will replace.
+#[cfg(feature = "self_update")]
+#[derive(Debug)]
+struct StaleVariant {
+    path:      std::path::PathBuf,
+    file_name: String,
+    is_self:   bool,
+    version:   semver::Version,
+}
+
+/// Find the release-zip variants in `dir` that are prebuilt for `target` and older than
+/// `latest`. The running binary is described by `self_info` instead of being probed.
+/// Returns the binaries to update and a note for each one skipped.
+#[cfg(feature = "self_update")]
+fn find_stale_variants(
+    dir: &std::path::Path,
+    current_exe: &std::path::Path,
+    self_info: &VariantInfo,
+    latest: &semver::Version,
+    target: &str,
+    probe: impl Fn(&std::path::Path) -> Option<VariantInfo>,
+) -> (Vec<StaleVariant>, Vec<String>) {
+    let mut stale = Vec::new();
+    let mut notes = Vec::new();
+    let mut file_names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| {
+            name.strip_suffix(env::consts::EXE_SUFFIX)
+                .is_some_and(is_release_zip_variant)
+        })
+        .collect();
+    file_names.sort_unstable();
+    for file_name in file_names {
+        let path = dir.join(&file_name);
+        // only regular files: a symlink is typically a package manager's, so leave it alone
+        match fs::symlink_metadata(&path) {
+            Ok(md) if md.is_file() => {},
+            Ok(_) => {
+                notes.push(format!("{file_name}: skipped, not a regular file"));
+                continue;
+            },
+            Err(_) => continue,
+        }
+        let is_self = same_file(&path, current_exe);
+        let probed;
+        let info = if is_self {
+            self_info
+        } else if let Some(info) = probe(&path) {
+            probed = info;
+            &probed
+        } else {
+            notes.push(format!("{file_name}: skipped, couldn't read its --version"));
+            continue;
+        };
+        if !info.kind.starts_with("prebuilt") {
+            notes.push(format!(
+                "{file_name}: skipped, it was {} (only prebuilt binaries are updated)",
+                info.kind
+            ));
+        } else if info.target != target {
+            notes.push(format!(
+                "{file_name}: skipped, it was built for {}, not {target}",
+                info.target
+            ));
+        } else if info.version >= *latest {
+            notes.push(format!("{file_name}: already {}", info.version));
+        } else {
+            stale.push(StaleVariant {
+                path,
+                file_name,
+                is_self,
+                version: info.version.clone(),
+            });
+        }
+    }
+    (stale, notes)
+}
+
+#[cfg(feature = "self_update")]
+#[derive(Debug, Default)]
+struct InstallOutcome {
+    updated:      usize,
+    self_updated: bool,
+    skipped:      Vec<String>,
+    failures:     Vec<String>,
+}
+
+/// Replace each stale variant with its copy from the downloaded, signature-verified release
+/// zip. A variant the zip doesn't include is skipped. Siblings are installed before the
+/// running binary, and one failure doesn't stop the rest.
+#[cfg(feature = "self_update")]
+fn install_variants(
+    archive: &std::path::Path,
+    staging: &std::path::Path,
+    stale: &[StaleVariant],
+) -> InstallOutcome {
+    let mut outcome = InstallOutcome::default();
+    let in_archive: std::collections::HashSet<String> = match fs::File::open(archive)
+        .map_err(|e| e.to_string())
+        .and_then(|f| zip::ZipArchive::new(f).map_err(|e| e.to_string()))
+    {
+        Ok(zip) => zip
+            .file_names()
+            .filter_map(|name| name.ok().map(std::borrow::Cow::into_owned))
+            .collect(),
+        Err(e) => {
+            outcome
+                .failures
+                .push(format!("can't read {}: {e}", archive.display()));
+            return outcome;
+        },
+    };
+    let ordered = stale
+        .iter()
+        .filter(|v| !v.is_self)
+        .chain(stale.iter().filter(|v| v.is_self));
+    for variant in ordered {
+        if !in_archive.contains(&variant.file_name) {
+            outcome.skipped.push(format!(
+                "{}: skipped, this release's zip doesn't include it",
+                variant.file_name
+            ));
+            continue;
+        }
+        let new_exe = staging.join(&variant.file_name);
+        let result = self_update::Extract::from_source(archive)
+            .archive(self_update::ArchiveKind::Zip)
+            .extract_file(staging, &variant.file_name)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                if variant.is_self {
+                    self_replace::self_replace(&new_exe).map_err(|e| e.to_string())
+                } else {
+                    // extract_file applies the zip entry's mode (or the umask default if it
+                    // has none), so carry over the installed binary's permissions, as
+                    // self_replace does for the running binary.
+                    fs::metadata(&variant.path)
+                        .and_then(|meta| fs::set_permissions(&new_exe, meta.permissions()))
+                        .map_err(|e| e.to_string())?;
+                    self_update::Move::from_source(&new_exe)
+                        .to_dest(&variant.path)
+                        .map_err(|e| e.to_string())
+                }
+            });
+        match result {
+            Ok(()) => {
+                outcome.updated += 1;
+                outcome.self_updated |= variant.is_self;
+            },
+            Err(e) => outcome
+                .failures
+                .push(format!("{}: {e}", variant.path.display())),
+        }
+    }
+    outcome
+}
+
+#[cfg(feature = "self_update")]
+fn confirm_update_all() -> bool {
+    use std::io::Write;
+    eprint!("Do you want to continue? [Y/n] ");
+    _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    // a closed stdin (0 bytes read) is not a yes
+    if !matches!(std::io::stdin().read_line(&mut answer), Ok(n) if n > 0) {
+        return false;
+    }
+    matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes")
+}
+
+/// --update-all: update the running binary and the other release-zip variants in its
+/// directory from a single download of the release zip. Returns whether the running binary
+/// itself was updated.
+#[cfg(feature = "self_update")]
+fn update_all_variants(
+    release: &self_update::update::Release,
+    latest: &semver::Version,
+    curr_version: &semver::Version,
+    no_confirm: bool,
+) -> Result<bool, String> {
+    let exe = current_exe().map_err(|e| format!("Can't get the exec path: {e}"))?;
+    // resolve a symlinked invocation to the real binary and the directory it lives in
+    let current_exe = fs::canonicalize(&exe).unwrap_or(exe);
+    let Some(dir) = current_exe.parent() else {
+        return fail!("Can't get the directory of the qsv binary");
+    };
+    let self_info = VariantInfo {
+        version: curr_version.clone(),
+        target:  TARGET.to_string(),
+        kind:    QSV_KIND.to_string(),
+    };
+    let (stale, notes) =
+        find_stale_variants(dir, &current_exe, &self_info, latest, TARGET, probe_variant);
+    for note in &notes {
+        winfo!("  {note}");
+    }
+    if stale.is_empty() {
+        winfo!(
+            "No qsv binaries in {} need updating to {latest}.",
+            dir.display()
+        );
+        return Ok(false);
+    }
+
+    let asset_name = format!("qsv-{latest}-{TARGET}.zip");
+    let Some(asset) = release.assets().iter().find(|a| a.name() == asset_name) else {
+        return fail_format!("Release {latest} has no {asset_name} download.");
+    };
+
+    eprintln!(
+        "\nThese binaries in {} will be updated to {latest}:",
+        dir.display()
+    );
+    for variant in &stale {
+        eprintln!("  * {} ({})", variant.file_name, variant.version);
+    }
+    eprintln!("from one download of {asset_name}.");
+    if !no_confirm && !confirm_update_all() {
+        winfo!("Update cancelled.");
+        return Ok(false);
+    }
+
+    // extract in the install directory so the final renames stay on one filesystem; this
+    // also fails early, before the download, if the directory isn't writable
+    let staging = tempfile::Builder::new()
+        .prefix(".qsv-update-all")
+        .tempdir_in(dir)
+        .map_err(|e| format!("Can't write to {}: {e}", dir.display()))?;
+    // the archive goes in the system temp dir, so an interrupted download doesn't leave
+    // hundreds of MB beside the binaries
+    let download_dir =
+        tempfile::tempdir().map_err(|e| format!("Can't create a temp directory: {e}"))?;
+    // zipsign binds the signature to the file name, so keep the asset's name
+    let archive_path = download_dir.path().join(&asset_name);
+    let archive_file = fs::File::create(&archive_path)
+        .map_err(|e| format!("Can't create {}: {e}", archive_path.display()))?;
+    self_update::Download::from_url(asset.download_url())
+        .request_header("Accept", "application/octet-stream")
+        .show_download_progress(true)
+        .timeout(Duration::from_secs(600))
+        .max_download_size(MAX_UPDATE_DOWNLOAD_SIZE)
+        .download_to(&archive_file)
+        .map_err(|e| format!("Download failed: {}", describe_self_update_error(&e)))?;
+    drop(archive_file);
+    self_update::verify_signature(
+        &archive_path,
+        &[*include_bytes!("../qsv-zipsign-public.key")],
+    )
+    .map_err(|e| format!("Signature verification failed: {e}"))?;
+
+    let outcome = install_variants(&archive_path, staging.path(), &stale);
+    for note in &outcome.skipped {
+        winfo!("  {note}");
+    }
+    if outcome.updated > 0 {
+        winfo!(
+            "Updated {} qsv {} to {latest}.",
+            outcome.updated,
+            if outcome.updated == 1 {
+                "binary"
+            } else {
+                "binaries"
+            }
+        );
+    }
+    if outcome.failures.is_empty() {
+        Ok(outcome.self_updated)
+    } else {
+        fail_format!("Failed to update:\n  {}", outcome.failures.join("\n  "))
+    }
+}
+
 #[cfg(not(feature = "self_update"))]
-pub fn qsv_check_for_update(_check_only: bool, _no_confirm: bool) -> Result<bool, String> {
+pub fn qsv_check_for_update(
+    _check_only: bool,
+    _no_confirm: bool,
+    _update_all: bool,
+) -> Result<bool, String> {
     Err("Self-update is disabled in this build.".to_string())
 }
 
@@ -267,7 +646,7 @@ pub fn qsv_check_for_update_throttled() {
     // on a genuine IO error reading the stamp, DON'T check (avoid hammering GitHub);
     // a missing/corrupt stamp already yields Ok(true), so first run still checks.
     if guard.should_check().unwrap_or(false) {
-        _ = qsv_check_for_update(true, false); // best-effort; ignore network errors
+        _ = qsv_check_for_update(true, false, false); // best-effort; ignore network errors
         _ = guard.record_check(); // record regardless of outcome => real throttle
     }
 }
@@ -405,4 +784,246 @@ fn test_describe_rate_limited() {
     // a bare 403 stays Unauthorized
     let e = Error::http_status_error(403, url);
     assert!(describe_self_update_error(&e).starts_with("GitHub returned HTTP 403"));
+}
+
+#[test]
+#[cfg(feature = "self_update")]
+fn test_parse_version_line() {
+    // a real 30.0.0 line: feature tokens contain a space ("Luau 0.748")
+    let line = "qsv 30.0.0-jemalloc-apply;fetch;Luau \
+                0.748;polars-0.55.1:py-2.2.0:a7162da;self_update-16-16;51.20 GiB-0 B-42.06 \
+                GiB-64.00 GiB (aarch64-apple-darwin compiled with Rust 1.100;macOS 27.3-Darwin \
+                27.3.0;Apple M4 Max-16) compiled";
+    assert_eq!(
+        parse_version_line(line),
+        Some(VariantInfo {
+            version: semver::Version::new(30, 0, 0),
+            target:  "aarch64-apple-darwin".to_string(),
+            kind:    "compiled".to_string(),
+        })
+    );
+
+    // parentheses in the CPU brand must not move the target or kind
+    let line = "qsvlite 29.0.0-mimalloc--16-8;1 GiB-0 B-8 GiB-16 GiB (x86_64-pc-windows-msvc \
+                compiled with Rust 1.99;Windows 11-26100;Intel(R) Core(TM) i7-8) prebuilt";
+    assert_eq!(
+        parse_version_line(line),
+        Some(VariantInfo {
+            version: semver::Version::new(29, 0, 0),
+            target:  "x86_64-pc-windows-msvc".to_string(),
+            kind:    "prebuilt".to_string(),
+        })
+    );
+
+    assert_eq!(parse_version_line(""), None);
+    assert_eq!(
+        parse_version_line("qsv not-a-version (x compiled with Rust 1) prebuilt"),
+        None
+    );
+    assert_eq!(
+        parse_version_line("qsv 30.0.0-jemalloc no target here"),
+        None
+    );
+}
+
+#[test]
+#[cfg(feature = "self_update")]
+fn test_find_stale_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = |name: &str| {
+        dir.path()
+            .join(format!("{name}{}", env::consts::EXE_SUFFIX))
+    };
+    for name in [
+        "qsv",
+        "qsvlite",
+        "qsvdp",
+        "qsvmcp",
+        "qsvpy313",
+        "qsv_nightly",
+    ] {
+        fs::write(exe(name), "old").unwrap();
+    }
+    // not a variant, even though the probe would call it stale
+    fs::write(dir.path().join("qsvlite.txt"), "notes").unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let info = |version: &str, target: &str, kind: &str| VariantInfo {
+        version: semver::Version::parse(version).unwrap(),
+        target:  target.to_string(),
+        kind:    kind.to_string(),
+    };
+    let self_info = info("29.0.0", target, "prebuilt");
+    let latest = semver::Version::new(30, 0, 0);
+    let probe = |path: &std::path::Path| match path.file_stem().unwrap().to_str().unwrap() {
+        "qsvlite" => Some(info("29.0.0", target, "prebuilt")),
+        "qsvdp" => Some(info("29.0.0", target, "compiled")),
+        "qsvmcp" => Some(info("30.0.0", target, "prebuilt")),
+        // everything else (qsvpy313, and qsv_nightly / qsvlite.txt if they were wrongly
+        // picked up) reports as stale
+        _ => Some(info("29.0.0", target, "prebuilt")),
+    };
+
+    let (stale, notes) =
+        find_stale_variants(dir.path(), &exe("qsv"), &self_info, &latest, target, probe);
+    let names: Vec<_> = stale
+        .iter()
+        .map(|v| (v.file_name.clone(), v.is_self))
+        .collect();
+    let suffixed = |name: &str| format!("{name}{}", env::consts::EXE_SUFFIX);
+    assert_eq!(
+        names,
+        [
+            (suffixed("qsv"), true),
+            (suffixed("qsvlite"), false),
+            (suffixed("qsvpy313"), false),
+        ]
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("qsvdp") && n.contains("compiled"))
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("qsvmcp") && n.contains("already 30.0.0"))
+    );
+
+    // a binary built for another target is skipped
+    let other = "aarch64-unknown-linux-gnu";
+    let (stale, notes) =
+        find_stale_variants(dir.path(), &exe("qsv"), &self_info, &latest, other, probe);
+    assert!(stale.is_empty());
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("built for x86_64-unknown-linux-gnu"))
+    );
+}
+
+#[test]
+#[cfg(all(feature = "self_update", unix))]
+fn test_find_stale_variants_skips_symlinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real-qsvlite");
+    fs::write(&real, "old").unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("qsvlite")).unwrap();
+    let self_info = VariantInfo {
+        version: semver::Version::new(30, 0, 0),
+        target:  "t".to_string(),
+        kind:    "prebuilt".to_string(),
+    };
+    let probe = |_: &std::path::Path| {
+        Some(VariantInfo {
+            version: semver::Version::new(29, 0, 0),
+            target:  "t".to_string(),
+            kind:    "prebuilt".to_string(),
+        })
+    };
+    let (stale, notes) = find_stale_variants(
+        dir.path(),
+        &dir.path().join("qsv"),
+        &self_info,
+        &semver::Version::new(30, 0, 0),
+        "t",
+        probe,
+    );
+    assert!(stale.is_empty());
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("qsvlite") && n.contains("not a regular file"))
+    );
+}
+
+#[test]
+#[cfg(feature = "self_update")]
+fn test_install_variants_from_one_zip() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let staging = tempfile::tempdir_in(dir.path()).unwrap();
+    let archive = staging.path().join("qsv-30.0.0-test.zip");
+    let mut zw = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    for name in ["qsvlite", "qsvmcp"] {
+        // a non-executable mode in the zip must not replace the installed binary's mode
+        zw.start_file(
+            name,
+            zip::write::SimpleFileOptions::default().unix_permissions(0o644),
+        )
+        .unwrap();
+        zw.write_all(format!("new {name}").as_bytes()).unwrap();
+    }
+    zw.finish().unwrap();
+
+    let variant = |name: &str| StaleVariant {
+        path:      dir.path().join(name),
+        file_name: name.to_string(),
+        is_self:   false,
+        version:   semver::Version::new(29, 0, 0),
+    };
+    fs::write(dir.path().join("qsvlite"), "old").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("qsvlite"),
+            fs::Permissions::from_mode(0o750),
+        )
+        .unwrap();
+    }
+    fs::write(dir.path().join("qsvdp"), "old").unwrap();
+    // a non-empty directory where qsvmcp should go makes its install fail
+    fs::create_dir(dir.path().join("qsvmcp")).unwrap();
+    fs::write(dir.path().join("qsvmcp").join("keep"), "x").unwrap();
+
+    let outcome = install_variants(
+        &archive,
+        staging.path(),
+        &[variant("qsvdp"), variant("qsvmcp"), variant("qsvlite")],
+    );
+    // qsvdp isn't in the zip: skipped, not a failure
+    assert_eq!(outcome.skipped.len(), 1);
+    assert!(outcome.skipped[0].contains("qsvdp"));
+    // qsvmcp's failure must not stop qsvlite's update
+    assert_eq!(outcome.failures.len(), 1);
+    assert!(outcome.failures[0].contains("qsvmcp"));
+    assert_eq!(outcome.updated, 1);
+    assert!(!outcome.self_updated);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("qsvlite")).unwrap(),
+        "new qsvlite"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir.path().join("qsvlite"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o750);
+    }
+    assert_eq!(fs::read_to_string(dir.path().join("qsvdp")).unwrap(), "old");
+}
+
+#[test]
+#[cfg(feature = "self_update")]
+fn test_is_release_zip_variant() {
+    for stem in [
+        "qsv", "qsvlite", "qsvdp", "qsvmcp", "qsvpy311", "qsvpy314", "qsvpy4",
+    ] {
+        assert!(is_release_zip_variant(stem), "{stem}");
+    }
+    for stem in [
+        "qsvpy",
+        "qsvpy3a",
+        "qsv_nightly",
+        "qsvlite_nightly",
+        "qsv.pdb",
+        "qsvx",
+        "xqsv",
+        "",
+    ] {
+        assert!(!is_release_zip_variant(stem), "{stem}");
+    }
 }

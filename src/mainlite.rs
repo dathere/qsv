@@ -96,6 +96,9 @@ Options:
     --capabilities       Print version, features & installed commands as JSON.
     -u, --update         Update qsv to the latest release from GitHub.
     -U, --updatenow      Update qsv to the latest release from GitHub without confirming.
+    --update-all         Update this binary and the other qsv variants in its
+                         directory (qsv, qsvlite, qsvdp, qsvmcp, qsvpy) from one
+                         download. Asks first unless combined with -U.
     -h, --help           Display this message
     <command> -h         Display the command help message
     -v, --version        Print version info, mem allocator, features installed, 
@@ -110,6 +113,7 @@ struct Args {
     flag_capabilities: bool,
     flag_update:       bool,
     flag_updatenow:    bool,
+    flag_update_all:   bool,
 }
 
 fn main() -> QsvExitCode {
@@ -157,9 +161,10 @@ fn main() -> QsvExitCode {
         util::log_end(qsv_args, now);
         return QsvExitCode::Good;
     }
-    if args.flag_update || args.flag_updatenow {
+    if args.flag_update || args.flag_updatenow || args.flag_update_all {
         util::log_end(qsv_args, now);
-        if let Err(e) = util::qsv_check_for_update(false, args.flag_updatenow) {
+        if let Err(e) = util::qsv_check_for_update(false, args.flag_updatenow, args.flag_update_all)
+        {
             eprintln!("{e}");
             return QsvExitCode::Bad;
         }

@@ -489,6 +489,7 @@ self_update = { version = "1.4", features = [
     "rustls",
     "signatures",
 ], default-features = false, optional = true }
+self-replace = { version = "1.5", optional = true }
 semver = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
@@ -837,7 +838,7 @@ datapusher_plus = [
 ui = ["clipboard", "color", "prompt", "lens"]
 jemallocator = ["tikv-jemallocator", "tikv-jemalloc-ctl"]
 mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
-self_update = ["dep:self_update", "semver"]
+self_update = ["dep:self_update", "dep:self-replace", "semver"]
 # feature_capable backs the always-compiled commands that consume lookup tables
 # (validate/template/describegpt). Pull flate2 + zstd so their remote lookups
 # auto-decompress .gz/.zlib/.zst (alongside the always-available .zip/.sz). #1417.

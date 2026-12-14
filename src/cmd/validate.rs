@@ -2388,7 +2388,8 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
     let batch_size = util::optimal_batch_size(&rconfig, args.flag_batch, num_jobs);
     let mut batch = Vec::with_capacity(batch_size);
     let mut batch_validation_results: Vec<Option<Vec<FieldError>>> = Vec::with_capacity(batch_size);
-    let mut validation_error_messages: Vec<String> = Vec::with_capacity(50);
+    // opened at the first invalid row, so an all-valid run leaves an earlier report untouched
+    let mut error_report: Option<ErrorReport> = None;
     let mut sarif_results: Option<Vec<SarifResult>> = args.flag_sarif.as_ref().map(|_| Vec::new());
     let mut sarif_truncated = false;
     let sarif_max_results = match args.flag_sarif_max_results {
@@ -2545,15 +2546,11 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
             // the row number is always the last appended field, regardless of raggedness
             // safety: row number was appended via itoa, so it is always valid ASCII
             let row_number_string = simdutf8::basic::from_utf8(&record[record.len() - 1]).unwrap();
-            // there can be multiple validation errors for a single record,
-            // squash them into one String with linebreaks
-            validation_error_messages.push(
-                field_errors
-                    .iter()
-                    .map(|fe| format!("{row_number_string}\t{}\t{}", fe.field, fe.message))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            let report = match error_report.as_mut() {
+                Some(report) => report,
+                None => error_report.insert(ErrorReport::create(&output_base)?),
+            };
+            report.write_row(row_number_string, &field_errors)?;
             if let Some(sarif_results) = sarif_results.as_mut() {
                 if sarif_results.len() == sarif_max_results {
                     sarif_truncated = true;
@@ -2649,7 +2646,9 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
 
         let input_path = output_base;
 
-        write_error_report(&input_path, validation_error_messages)?;
+        if let Some(report) = error_report {
+            report.install()?;
+        }
 
         let valid_suffix = args.flag_valid.unwrap_or_else(|| "valid".to_string());
         let invalid_suffix = args.flag_invalid.unwrap_or_else(|| "invalid".to_string());
@@ -3437,6 +3436,98 @@ fn split_invalid_records(
     invalid_wtr.flush()?;
 
     Ok(())
+}
+
+/// The `.validation-errors.tsv` report of a JSON Schema run, streamed to a sibling temp as rows
+/// fail and renamed into place by `install` once the run gets that far. Its messages are never
+/// all held in memory, and a run that aborts leaves an earlier report as it was rather than a
+/// partial one: the temp is removed when this is dropped uninstalled.
+struct ErrorReport {
+    wtr:  BufWriter<tempfile::NamedTempFile>,
+    dest: PathBuf,
+}
+
+impl ErrorReport {
+    fn create(output_base: &str) -> CliResult<Self> {
+        let mut dest = PathBuf::from(format!("{output_base}.validation-errors.tsv"));
+        // File::create wrote through a symlinked report; replace its target, not the link
+        if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+            dest = match std::fs::canonicalize(&dest) {
+                Ok(target) => target,
+                // dangling: File::create would have created the target
+                Err(_) => {
+                    let target = std::fs::read_link(&dest)?;
+                    dest.parent().unwrap_or_else(|| Path::new("")).join(target)
+                },
+            };
+        }
+        // File::create refused a report it couldn't write (e.g. read-only); so must we, rather
+        // than rename over it. Opening for write without truncating leaves its contents alone.
+        if let Err(e) = std::fs::OpenOptions::new().write(true).open(&dest)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        let dir = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".qsv-validate-errors-");
+        // Give the report the mode File::create used to: a new one gets 0666 & !umask
+        // (tempfile's own default is 0600), and one being replaced keeps its own mode, which
+        // truncating it in place used to keep. The temp is created at that mode, so the data it
+        // holds is never readable more widely than the report it replaces.
+        #[cfg(unix)]
+        let existing_mode = {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let existing_mode = std::fs::metadata(&dest).ok().map(|m| m.mode() & 0o7777);
+            builder.permissions(std::fs::Permissions::from_mode(
+                existing_mode.unwrap_or(0o666),
+            ));
+            existing_mode
+        };
+        let tmp = builder.tempfile_in(dir)?;
+        // the umask applied at creation may have narrowed an existing report's mode;
+        // File::create left it exactly as it was
+        #[cfg(unix)]
+        if let Some(mode) = existing_mode {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        let wtr_buffer_size = env::var("QSV_WTR_BUFFER_CAPACITY")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_WTR_BUFFER_CAPACITY);
+        let mut wtr = BufWriter::with_capacity(wtr_buffer_size, tmp);
+        wtr.write_all(b"row_number\tfield\terror\n")?;
+        Ok(Self { wtr, dest })
+    }
+
+    fn write_row(&mut self, row_number: &str, field_errors: &[FieldError]) -> std::io::Result<()> {
+        for fe in field_errors {
+            self.wtr.write_all(row_number.as_bytes())?;
+            self.wtr.write_all(b"\t")?;
+            self.wtr.write_all(fe.field.as_bytes())?;
+            self.wtr.write_all(b"\t")?;
+            self.wtr.write_all(fe.message.as_bytes())?;
+            self.wtr.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+
+    fn install(self) -> CliResult<()> {
+        let Self { wtr, dest } = self;
+        // into_inner flushes; a dropped BufWriter would swallow a failed flush
+        let tmp = wtr
+            .into_inner()
+            .map_err(std::io::IntoInnerError::into_error)?;
+        tmp.persist(&dest).map_err(|e| {
+            CliError::Other(format!("Cannot write {}: {}", dest.display(), e.error))
+        })?;
+        Ok(())
+    }
 }
 
 fn write_error_report(input_path: &str, validation_error_messages: Vec<String>) -> CliResult<()> {

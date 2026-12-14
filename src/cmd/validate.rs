@@ -2222,8 +2222,6 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     } else {
         input_path.to_string_lossy().to_string()
     };
-    // the file the outputs take their mode from; the stdin spool is ours, not the user's
-    let output_source = (!stdin_input).then_some(input_path.as_path());
 
     let mut rconfig = Config::new(Some(&input_path.to_string_lossy().to_string()))
         .no_headers_flag(args.flag_no_headers)
@@ -2240,6 +2238,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // ignore the "already set" error so re-entrant calls (e.g., qsv used as a library)
     // don't panic; first-call value wins, which is fine for a single-shot command.
     let _ = DELIMITER.set(args.flag_delimiter);
+
+    // the file the outputs take their mode from: the input as Config resolved it (a `dc:`
+    // reference is the cached file). The stdin spool is ours, not the user's.
+    let output_source: Option<PathBuf> = if stdin_input {
+        None
+    } else {
+        Some(rconfig.path.clone().unwrap_or_else(|| input_path.clone()))
+    };
 
     // in --split-ragged mode, read flexibly so ragged rows don't abort; we detect and
     // quarantine them ourselves. rconfig stays flexible so split_invalid_records' re-read
@@ -2550,7 +2556,8 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
             let row_number_string = simdutf8::basic::from_utf8(&record[record.len() - 1]).unwrap();
             let report = match error_report.as_mut() {
                 Some(report) => report,
-                None => error_report.insert(ErrorReport::create(output_source, &output_base)?),
+                None => error_report
+                    .insert(ErrorReport::create(output_source.as_deref(), &output_base)?),
             };
             report.write_row(row_number_string, &field_errors)?;
             if let Some(sarif_results) = sarif_results.as_mut() {
@@ -2657,7 +2664,7 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
 
         split_invalid_records(
             &rconfig,
-            output_source,
+            output_source.as_deref(),
             &valid_flags[..],
             &headers,
             &input_path,

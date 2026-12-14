@@ -1305,7 +1305,7 @@ fn load_valid_pschema_honors_freshness() {
 // with --jobs 1 it used to be the entire file
 #[test]
 fn batch_size_for_rows_is_capped() {
-    use super::{DEFAULT_BATCH_SIZE, batch_size_for_rows};
+    use super::{batch_size_for_rows, json_out::DEFAULT_BATCH_SIZE};
     assert_eq!(
         batch_size_for_rows(1_000_000, DEFAULT_BATCH_SIZE, 1),
         DEFAULT_BATCH_SIZE
@@ -1323,7 +1323,7 @@ fn batch_size_for_rows_is_capped() {
 
 #[test]
 fn batch_size_for_rows_explicit_sizes() {
-    use super::{DEFAULT_BATCH_SIZE, batch_size_for_rows};
+    use super::{batch_size_for_rows, json_out::DEFAULT_BATCH_SIZE};
     // --batch 0 still loads every row in one batch
     assert_eq!(batch_size_for_rows(1_000_000, 0, 1), 1_000_000);
     // an explicit size above the default is honoured

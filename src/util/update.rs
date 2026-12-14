@@ -9,10 +9,13 @@ use sysinfo::System;
 use super::get_envvar_flag;
 #[cfg(feature = "self_update")]
 use super::{
-    QSV_KIND, TARGET, UPDATE_CHECK_INTERVAL, create_reqwest_blocking_client, current_exe,
-    default_user_agent, expand_tilde,
+    QSV_KIND, TARGET, create_reqwest_blocking_client, current_exe, default_user_agent, expand_tilde,
 };
 use crate::{CliError, CliResult};
+
+// how often a background (non-flag) update check is allowed to hit GitHub: ~twice a month
+#[cfg(feature = "self_update")]
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_hours(360);
 
 // Upper bound on the bytes self-update will stream for a release asset. The largest
 // prebuilt zip was ~450 MB as of 30.0.0, so 1 GiB leaves headroom for growth while still

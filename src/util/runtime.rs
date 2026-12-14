@@ -9,8 +9,36 @@ use super::BACKGROUND_THREADS_ACTIVE;
     all(feature = "mimalloc", not(feature = "jemallocator"))
 ))]
 use super::get_envvar_flag;
-use super::{JOBS_TO_USE, WHITESPACE_MARKERS, num_cpus};
+use super::num_cpus;
 use crate::{CliResult, QsvExitCode};
+
+static JOBS_TO_USE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+// Add constant for whitespace visualization
+// the whitespace markers as as defined in
+// https://doc.rust-lang.org/reference/whitespace.html
+const WHITESPACE_MARKERS: &[(char, &str)] = &[
+    // common whitespace markers other than space
+    ('\t', "《→》"), // tab
+    ('\n', "《¶》"), // newline
+    ('\r', "《⏎》"), // carriage return
+    // more obscure whitespace markers
+    ('\u{000B}', "《⋮》"), // vertical tab
+    ('\u{000C}', "《␌》"), // form feed
+    // note: the horizontal tab (U+0009) is the same code point as '\t' above,
+    // so it is intentionally not repeated here (the '\t' entry already covers it).
+    ('\u{0085}', "《␤》"), // next line
+    ('\u{200E}', "《␎》"), // left-to-right mark
+    ('\u{200F}', "《␏》"), // right-to-left mark
+    ('\u{2028}', "《␊》"), // line separator
+    ('\u{2029}', "《␍》"), // paragraph separator
+    // additional common whitespace markers beyond
+    // https://doc.rust-lang.org/reference/whitespace.html
+    ('\u{00A0}', "《⍽》"),     // non-breaking space
+    ('\u{2003}', "《emsp》"),  // em space
+    ('\u{2007}', "《figsp》"), // figure space
+    ('\u{200B}', "《zwsp》"),  // zero width space
+];
 
 /// Render a duration in seconds as a compact, single-unit string: "28d", "6h", "45m", "3s".
 ///

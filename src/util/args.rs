@@ -11,11 +11,14 @@ use docopt::{ArgvMap, Value};
 use serde::{de::Deserialize, de::Deserializer, de::Error};
 use sysinfo::System;
 
-use super::{DEFAULT_FREEMEMORY_HEADROOM_PCT, Idx, SAFETY_MARGIN, get_envvar_flag};
+use super::{Idx, SAFETY_MARGIN, get_envvar_flag};
 use crate::{
     CliResult,
     config::{Config, Delimiter},
 };
+
+// leave at least 20% of the available memory free
+const DEFAULT_FREEMEMORY_HEADROOM_PCT: u8 = 20;
 
 /// Refuse to run when `--output` names one of the command's own inputs.
 ///

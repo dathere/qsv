@@ -1860,6 +1860,48 @@ fn validate_read_only_invalid_replaces_nothing() {
 }
 
 #[test]
+#[cfg(feature = "get")]
+fn validate_dc_input_writes_its_outputs() {
+    // a `dc:` reference is not a file: the outputs take their mode from the cached file Config
+    // resolves it to, not from the reference itself
+    let wrk = Workdir::new("validate_dc_input_writes_its_outputs");
+    let cache_dir = wrk.path("qsvcache");
+    let tmp_dir = wrk.path("tmp");
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let confined = |command: &str| {
+        let mut cmd = wrk.command(command);
+        cmd.env("QSV_CACHE_DIR", &cache_dir)
+            .env("TMPDIR", &tmp_dir)
+            .env("TMP", &tmp_dir)
+            .env("TEMP", &tmp_dir);
+        cmd
+    };
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    wrk.create_from_string("src.csv", "n,s\n1,a\n9,b\n");
+    let mut get = confined("get");
+    get.args(["--name", "dvtest.csv", "src.csv"]);
+    wrk.assert_success(&mut get);
+
+    let mut cmd = confined("validate");
+    cmd.args(["dc:dvtest.csv", "schema.json"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("1 out of 2 records invalid."),
+        "stderr: {stderr}"
+    );
+
+    let invalid: String = wrk.from_str(&wrk.path("dc:dvtest.csv.invalid"));
+    assert_eq!(invalid, "n,s\n9,b\n");
+    let valid: String = wrk.from_str(&wrk.path("dc:dvtest.csv.valid"));
+    assert_eq!(valid, "n,s\n1,a\n");
+    let report: String = wrk.from_str(&wrk.path("dc:dvtest.csv.validation-errors.tsv"));
+    assert_eq!(
+        report,
+        "row_number\tfield\terror\n2\tn\t9 is greater than the maximum of 5\n"
+    );
+}
+
+#[test]
 #[cfg(unix)]
 fn validate_stdin_outputs_keep_their_mode() {
     use std::os::unix::fs::PermissionsExt;

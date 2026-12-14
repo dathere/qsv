@@ -1008,6 +1008,46 @@ fn geoconvert_geojson_reproject_to_utm() {
     assert_eq!(round_numbers(&got[1][0], 2), "POINT(583959.37 4507351.00)");
 }
 
+#[test]
+fn geoconvert_geojson_to_geojsonl_every_line_is_valid() {
+    // geozero's GeoJSON reader passes each feature's index as its geometry's,
+    // and GeoJsonLineWriter wrote `"geometry": ,{` for every feature after the
+    // first (#5201). Nested members must keep their separators.
+    let wrk = Workdir::new("geoconvert_geojson_to_geojsonl_every_line_is_valid");
+    let geometries = [
+        r#"{"type":"Point","coordinates":[0,0]}"#,
+        r#"{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]],[[0.2,0.2],[0.3,0.2],[0.3,0.3],[0.2,0.2]]]}"#,
+        r#"{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]},{"type":"MultiPolygon","coordinates":[[[[0,0],[1,0],[1,1],[0,0]]],[[[5,5],[6,5],[6,6],[5,5]]]]}]}"#,
+        r#"{"type":"MultiLineString","coordinates":[[[0,0],[1,1]],[[2,2],[3,3]]]}"#,
+    ];
+    let features: Vec<String> = geometries
+        .iter()
+        .enumerate()
+        .map(|(i, geometry)| {
+            format!(r#"{{"type":"Feature","properties":{{"id":{i}}},"geometry":{geometry}}}"#)
+        })
+        .collect();
+    wrk.create_from_string(
+        "data.geojson",
+        &format!(
+            r#"{{"type":"FeatureCollection","features":[{}]}}"#,
+            features.join(",")
+        ),
+    );
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "geojsonl"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let lines: Vec<&str> = got.lines().collect();
+    assert_eq!(lines.len(), geometries.len(), "got: {got}");
+    for (line, geometry) in lines.iter().zip(geometries) {
+        let feature: serde_json::Value =
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        let expected: serde_json::Value = serde_json::from_str(geometry).unwrap();
+        assert_eq!(feature["geometry"], expected, "line: {line}");
+    }
+}
+
 // geoconvert_points_poles: "south" (0,-90), "origin" (0,0), "north" (45,90), "east" (10,10)
 const POLE_WARNING: &str = "Skipped 2 feature(s) with a vertex at a pole (latitude 90 or -90), \
                             which the target CRS (--to-crs) cannot represent.";

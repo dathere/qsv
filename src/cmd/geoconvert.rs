@@ -758,6 +758,8 @@ struct Reproject<'a, P> {
     skip:        &'a BTreeSet<u64>,
     skipping:    bool,
     skipped:     u64,
+    /// How deeply nested the current geometry call is (see `geometry_idx`).
+    depth:       usize,
     failure:     Option<TransformFailure>,
 }
 
@@ -773,6 +775,7 @@ impl<'a, P> Reproject<'a, P> {
             skip,
             skipping: false,
             skipped: 0,
+            depth: 0,
             failure: None,
         }
     }
@@ -785,6 +788,15 @@ impl<'a, P> Reproject<'a, P> {
             self.failure.get_or_insert(TransformFailure { kind, x, y });
             geozero::error::GeozeroError::Geometry(format!("cannot reproject ({x}, {y})"))
         })
+    }
+
+    /// The index to give a geometry: 0 for a top-level one. geozero's GeoJSON
+    /// reader passes a feature's index as its geometry's, and GeoJsonLineWriter
+    /// then writes a separating comma before every feature's geometry but the
+    /// first, breaking the JSON (#5201). A feature's top-level geometry is its
+    /// only one, as other readers have it.
+    const fn geometry_idx(&self, idx: usize) -> usize {
+        if self.depth == 0 { 0 } else { idx }
     }
 
     fn take_error(&mut self) -> CliResult<()> {
@@ -907,6 +919,40 @@ fn warn_skipped_pole_features(skip: &BTreeSet<u64>) {
     }
 }
 
+/// Forward a geometry's `*_begin` methods (whose last argument is `idx`) to
+/// `self.inner`, one level deeper.
+macro_rules! forward_begin {
+    ($($method:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(
+            fn $method(&mut self, $($arg: $ty,)* idx: usize) -> geozero::error::Result<()> {
+                if self.skipping {
+                    return Ok(());
+                }
+                let idx = self.geometry_idx(idx);
+                self.depth += 1;
+                self.inner.$method($($arg,)* idx)
+            }
+        )*
+    };
+}
+
+/// Forward a geometry's `*_end` methods (whose last argument is `idx`) to
+/// `self.inner`, one level up.
+macro_rules! forward_end {
+    ($($method:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(
+            fn $method(&mut self, $($arg: $ty,)* idx: usize) -> geozero::error::Result<()> {
+                if self.skipping {
+                    return Ok(());
+                }
+                self.depth = self.depth.saturating_sub(1);
+                let idx = self.geometry_idx(idx);
+                self.inner.$method($($arg,)* idx)
+            }
+        )*
+    };
+}
+
 /// Forward `GeomProcessor`/`FeatureProcessor` methods to `self.inner`.
 macro_rules! forward {
     ($($method:ident($($arg:ident: $ty:ty),*);)*) => {
@@ -965,38 +1011,48 @@ impl<P: FeatureProcessor> FeatureProcessor for Reproject<'_, P> {
 }
 
 impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
-    forward! {
-        empty_point(idx: usize);
-        point_begin(idx: usize);
-        point_end(idx: usize);
-        multipoint_begin(size: usize, idx: usize);
-        multipoint_end(idx: usize);
-        linestring_begin(tagged: bool, size: usize, idx: usize);
-        linestring_end(tagged: bool, idx: usize);
-        multilinestring_begin(size: usize, idx: usize);
-        multilinestring_end(idx: usize);
-        polygon_begin(tagged: bool, size: usize, idx: usize);
-        polygon_end(tagged: bool, idx: usize);
-        multipolygon_begin(size: usize, idx: usize);
-        multipolygon_end(idx: usize);
-        geometrycollection_begin(size: usize, idx: usize);
-        geometrycollection_end(idx: usize);
-        circularstring_begin(size: usize, idx: usize);
-        circularstring_end(idx: usize);
-        compoundcurve_begin(size: usize, idx: usize);
-        compoundcurve_end(idx: usize);
-        curvepolygon_begin(size: usize, idx: usize);
-        curvepolygon_end(idx: usize);
-        multicurve_begin(size: usize, idx: usize);
-        multicurve_end(idx: usize);
-        multisurface_begin(size: usize, idx: usize);
-        multisurface_end(idx: usize);
-        triangle_begin(tagged: bool, size: usize, idx: usize);
-        triangle_end(tagged: bool, idx: usize);
-        polyhedralsurface_begin(size: usize, idx: usize);
-        polyhedralsurface_end(idx: usize);
-        tin_begin(size: usize, idx: usize);
-        tin_end(idx: usize);
+    forward_begin! {
+        point_begin();
+        multipoint_begin(size: usize);
+        linestring_begin(tagged: bool, size: usize);
+        multilinestring_begin(size: usize);
+        polygon_begin(tagged: bool, size: usize);
+        multipolygon_begin(size: usize);
+        geometrycollection_begin(size: usize);
+        circularstring_begin(size: usize);
+        compoundcurve_begin(size: usize);
+        curvepolygon_begin(size: usize);
+        multicurve_begin(size: usize);
+        multisurface_begin(size: usize);
+        triangle_begin(tagged: bool, size: usize);
+        polyhedralsurface_begin(size: usize);
+        tin_begin(size: usize);
+    }
+
+    forward_end! {
+        point_end();
+        multipoint_end();
+        linestring_end(tagged: bool);
+        multilinestring_end();
+        polygon_end(tagged: bool);
+        multipolygon_end();
+        geometrycollection_end();
+        circularstring_end();
+        compoundcurve_end();
+        curvepolygon_end();
+        multicurve_end();
+        multisurface_end();
+        triangle_end(tagged: bool);
+        polyhedralsurface_end();
+        tin_end();
+    }
+
+    fn empty_point(&mut self, idx: usize) -> geozero::error::Result<()> {
+        if self.skipping {
+            return Ok(());
+        }
+        let idx = self.geometry_idx(idx);
+        self.inner.empty_point(idx)
     }
 
     fn dimensions(&self) -> CoordDimensions {

@@ -23,21 +23,50 @@ Convert latitude/longitude columns into a WKT geometry column, reading a TSV fil
 
 For CSV input, rows whose geometry cannot be used are skipped: an empty geometry, latitude
 or longitude cell, WKT that does not parse, a latitude or longitude that is not a finite
-number, or a latitude outside -90..90 or longitude outside -180..180. A warning on stderr
-counts the skipped rows and gives the line of the first one. If EVERY row is skipped,
-geoconvert fails instead, as the columns are then most likely wrong - swapped, or holding
-projected coordinates such as State Plane feet. Latitude and longitude values may be
-padded with spaces.
+number, a latitude outside -90..90 or longitude outside -180..180 (when the coordinates
+are longitude/latitude - see REPROJECTION below), or a coordinate that cannot be reprojected.
+A warning on stderr counts the skipped rows and gives the line of the first one. If EVERY row
+is skipped, geoconvert fails instead, as the columns are then most likely wrong - swapped, or
+holding projected coordinates such as State Plane feet without the --from-crs that names
+their CRS. Latitude and longitude values may be padded with spaces.
 
 Swapped latitude/longitude columns are only caught when the swapped values fall out of
 range (e.g. US West Coast longitudes near -122). Where both values are within +/-90
 (e.g. New York: 40.7, -74), swapped columns are NOT detected - check a few rows on a map.
 
 A shapefile needs its .shp, .shx and .dbf files side by side. If its .prj file describes a
-projected coordinate system (e.g. NY State Plane), geoconvert warns: the coordinates are
-output unchanged, so they are not the WGS-84 longitude/latitude that GeoJSON requires.
-Reprojection is not done by geoconvert; reproject the shapefile first, e.g. with
-ogr2ogr -t_srs EPSG:4326 out.shp in.shp
+projected coordinate system (e.g. NY State Plane) and no CRS option is given, geoconvert
+warns: the coordinates are output unchanged, so they are not the WGS-84 longitude/latitude
+that GeoJSON requires. Add --to-crs EPSG:4326 to reproject them from the .prj's CRS.
+
+REPROJECTION
+
+The --from-crs and --to-crs options reproject coordinates from one coordinate reference
+system (CRS) to another, for every input and output format. For example, to turn NY State
+Plane Long Island (US feet) easting/northing columns into GeoJSON longitude/latitude:
+
+  $ qsv geoconvert file.csv csv geojson -x easting -y northing --from-crs EPSG:2263
+
+To output a shapefile's features in Web Mercator, reprojecting from its .prj's CRS:
+
+  $ qsv geoconvert file.shp shp geojson --to-crs EPSG:3857
+
+A CRS is an EPSG code (EPSG:2263), a PROJ string (+proj=utm +zone=18 +datum=WGS84), or
+WKT such as the contents of a .prj file. Nearly 6,000 EPSG codes are built in; ones that
+need datum-shift grid files (e.g. NAD27) are not supported. If the source CRS is not given
+with --from-crs, it is the .prj's CRS for SHP input, and EPSG:4326
+(WGS-84 longitude/latitude) for CSV and GeoJSON input. The target CRS defaults to EPSG:4326.
+With a projected source CRS, the --longitude and --latitude columns hold eastings and
+northings, in the CRS's units.
+
+Reprojection is built in (proj4rs, a pure-Rust port of PROJ.4) and works offline. Within
+a CRS's area of use it agrees with PROJ to within millimetres, but datum shifts use the
+CRS's PROJ.4 parameters, not grid files, so a coordinate can differ by up to a few metres
+from what PROJ computes with grids. A coordinate that cannot
+be reprojected skips its row for CSV input, and fails the conversion for SHP and GeoJSON
+input - except a vertex at a pole (latitude 90 or -90) that the target CRS cannot represent
+(e.g. Antarctica in Web Mercator, EPSG:3857): its feature is skipped, with a warning. GeoJSON output in a CRS other than EPSG:4326 does not follow RFC 7946, which
+requires WGS-84 longitude/latitude.
 
 Coordinates are converted as 64-bit floating point numbers, which hold 15-17 significant
 digits in all (whole and decimal digits together). A coordinate written with more digits
@@ -65,8 +94,16 @@ geoconvert options:
                                  REQUIRED FOR CSV INPUT
     -g, --geometry <geometry>    The name of the column that has WKT geometry.
                                  Alternative to --latitude and --longitude.
-    -y, --latitude <col>         The name of the column with northing values.
-    -x, --longitude <col>        The name of the column with easting values.
+    -y, --latitude <col>         The name of the column with latitude values
+                                 (northing, with a projected source CRS).
+    -x, --longitude <col>        The name of the column with longitude values
+                                 (easting, with a projected source CRS).
+
+                                 REPROJECTION
+    --from-crs <crs>             The CRS of the input coordinates: EPSG:<code>, a PROJ
+                                 string or WKT. See REPROJECTION above for defaults.
+    --to-crs <crs>               The CRS to output coordinates in: EPSG:<code>, a PROJ
+                                 string or WKT. (default: EPSG:4326)
 
     -l, --max-length <length>    The maximum column length in bytes when the output format
                                  is CSV. Oftentimes, the geometry column is too long to fit
@@ -83,6 +120,7 @@ Common options:
 "#;
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
     path::Path,
@@ -203,6 +241,8 @@ struct Args {
     arg_output_format: OutputFormat,
     flag_latitude:     Option<String>,
     flag_longitude:    Option<String>,
+    flag_from_crs:     Option<String>,
+    flag_to_crs:       Option<String>,
     flag_geometry:     Option<String>,
     flag_output:       Option<String>,
     flag_max_length:   Option<usize>,
@@ -284,14 +324,18 @@ enum SkipReason {
     Empty,
     Invalid,
     OutOfRange,
+    Reprojection,
 }
 
 /// Decide whether a CSV row has usable geometry. WKT is first parsed into a
-/// no-op processor, so a malformed cell is skipped before anything is written
-/// for its row, instead of failing after half a feature has been emitted.
+/// no-op processor (through the reprojection, if any), so a malformed or
+/// unreprojectable cell is skipped before anything is written for its row,
+/// instead of failing after half a feature has been emitted. The returned
+/// geometry is still in the source CRS: the output's `Reproject` converts it.
 fn row_geometry<'a>(
     record: &'a StringRecord,
     source: &GeomSource,
+    transformer: Option<&Transformer>,
 ) -> Result<RowGeometry<'a>, SkipReason> {
     match *source {
         GeomSource::Wkt(idx) => {
@@ -300,8 +344,11 @@ fn row_geometry<'a>(
                 return Err(SkipReason::Empty);
             }
             let mut bytes = wkt.as_bytes();
-            geozero::wkt::read_wkt(&mut bytes, &mut ProcessorSink)
-                .map_err(|_| SkipReason::Invalid)?;
+            let mut sink = ProcessorSink;
+            let mut check = Reproject::new(&mut sink, transformer, &NO_SKIP);
+            if geozero::wkt::read_wkt(&mut bytes, &mut check).is_err() {
+                return Err(check.failure.map_or(SkipReason::Invalid, |f| f.kind.into()));
+            }
             Ok(RowGeometry::Wkt(wkt))
         },
         GeomSource::LatLon { lat, lon } => {
@@ -318,8 +365,14 @@ fn row_geometry<'a>(
             if !y.is_finite() || !x.is_finite() {
                 return Err(SkipReason::Invalid);
             }
-            if y.abs() > 90.0 || x.abs() > 180.0 {
-                return Err(SkipReason::OutOfRange);
+            match transformer {
+                Some(transformer) => {
+                    transformer.convert(x, y).map_err(SkipReason::from)?;
+                },
+                None if y.abs() > 90.0 || x.abs() > 180.0 => {
+                    return Err(SkipReason::OutOfRange);
+                },
+                None => {},
             }
             Ok(RowGeometry::Point(x, y))
         },
@@ -334,6 +387,7 @@ struct SkipStats {
     empty:              u64,
     invalid:            u64,
     out_of_range:       u64,
+    reprojection:       u64,
     first_skipped_line: Option<u64>,
 }
 
@@ -343,6 +397,7 @@ impl SkipStats {
             SkipReason::Empty => self.empty += 1,
             SkipReason::Invalid => self.invalid += 1,
             SkipReason::OutOfRange => self.out_of_range += 1,
+            SkipReason::Reprojection => self.reprojection += 1,
         }
         self.first_skipped_line.get_or_insert(line);
     }
@@ -350,12 +405,12 @@ impl SkipStats {
     /// Warn about skipped rows. Fails if every row was skipped, as the geometry
     /// columns are then almost certainly wrong.
     fn report(&self, source: &GeomSource) -> CliResult<()> {
-        let skipped = self.empty + self.invalid + self.out_of_range;
+        let skipped = self.empty + self.invalid + self.out_of_range + self.reprojection;
         if skipped == 0 {
             return Ok(());
         }
         let latlon = matches!(source, GeomSource::LatLon { .. });
-        let mut reasons = Vec::with_capacity(3);
+        let mut reasons = Vec::with_capacity(4);
         if self.empty > 0 {
             reasons.push(format!("{} empty", self.empty));
         }
@@ -366,13 +421,18 @@ impl SkipStats {
         if self.out_of_range > 0 {
             reasons.push(format!("{} out of range", self.out_of_range));
         }
+        if self.reprojection > 0 {
+            reasons.push(format!("{} not reprojectable", self.reprojection));
+        }
         let reasons = reasons.join(", ");
         let first = self.first_skipped_line.unwrap_or_default();
 
         if self.written == 0 {
             let hint = if latlon && self.out_of_range > 0 {
                 " Are --latitude and --longitude swapped, or do they hold projected coordinates \
-                 (e.g. State Plane)?"
+                 (e.g. State Plane)? Name a projected CRS with --from-crs."
+            } else if self.reprojection > 0 {
+                " Is --from-crs the CRS the coordinates are in?"
             } else {
                 ""
             };
@@ -468,6 +528,7 @@ fn open_csv_input(args: &Args) -> CliResult<CsvInput> {
 fn write_csv_features<P: FeatureProcessor>(
     input: &mut CsvInput,
     processor: &mut P,
+    transformer: Option<&Transformer>,
     stats: &mut SkipStats,
 ) -> CliResult<()> {
     processor.dataset_begin(None)?;
@@ -478,7 +539,7 @@ fn write_csv_features<P: FeatureProcessor>(
         let line = record
             .position()
             .map_or(stats.rows + 1, csv::Position::line);
-        let geometry = match row_geometry(&record, &input.source) {
+        let geometry = match row_geometry(&record, &input.source, transformer) {
             Ok(geometry) => geometry,
             Err(reason) => {
                 stats.skip(&reason, line);
@@ -528,6 +589,460 @@ fn projected_crs_name(prj: &str) -> Option<&str> {
         return None;
     }
     Some(wkt.split('"').nth(1).unwrap_or("unknown"))
+}
+
+/// A --from-crs/--to-crs coordinate transform. Coordinates in a geographic
+/// (longitude/latitude) CRS are in degrees; proj4rs works in radians.
+struct Transformer {
+    from: proj4rs::Proj,
+    to:   proj4rs::Proj,
+}
+
+/// Why a coordinate could not be reprojected.
+#[derive(Clone, Copy)]
+enum TransformErrorKind {
+    /// A longitude/latitude outside -180..180/-90..90, in a geographic source CRS.
+    OutOfRange,
+    Failed,
+}
+
+impl From<TransformErrorKind> for SkipReason {
+    fn from(kind: TransformErrorKind) -> Self {
+        match kind {
+            TransformErrorKind::OutOfRange => SkipReason::OutOfRange,
+            TransformErrorKind::Failed => SkipReason::Reprojection,
+        }
+    }
+}
+
+impl Transformer {
+    /// Whether (x, y) is a longitude/latitude at a pole, where longitude is undefined.
+    fn at_pole(&self, y: f64) -> bool {
+        self.from.is_latlong() && (0.0..=1e-9).contains(&(90.0 - y.abs()))
+    }
+
+    fn convert(&self, x: f64, y: f64) -> Result<(f64, f64), TransformErrorKind> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(TransformErrorKind::Failed);
+        }
+        let from_latlong = self.from.is_latlong();
+        let mut point = if from_latlong {
+            // proj4rs silently wraps an out-of-range longitude instead of failing.
+            if y.abs() > 90.0 || x.abs() > 180.0 {
+                return Err(TransformErrorKind::OutOfRange);
+            }
+            (x.to_radians(), y.to_radians(), 0.0)
+        } else {
+            (x, y, 0.0)
+        };
+        proj4rs::transform::transform(&self.from, &self.to, &mut point)
+            .map_err(|_| TransformErrorKind::Failed)?;
+        let output = point;
+
+        // A coordinate far outside its projection's domain can still "succeed":
+        // 1e12 State Plane feet lands on the South Pole. Such a point does not
+        // survive the inverse transform, while a real one comes back within
+        // ~0.2mm (datum shifts included), so require it back to within ~1cm.
+        proj4rs::transform::transform(&self.to, &self.from, &mut point)
+            .map_err(|_| TransformErrorKind::Failed)?;
+        let round_trips = if from_latlong {
+            let (back_x, back_y) = (point.0.to_degrees(), point.1.to_degrees());
+            // Longitudes are compared modulo 360 (180 can come back as -180),
+            // and not at all at a pole, where longitude is undefined.
+            let lon_diff = (back_x - x + 180.0).rem_euclid(360.0) - 180.0;
+            (back_y - y).abs() <= 1e-7 && (self.at_pole(y) || lon_diff.abs() <= 1e-7)
+        } else {
+            (point.0 - x).abs() <= 1e-2 && (point.1 - y).abs() <= 1e-2
+        };
+        if !round_trips {
+            return Err(TransformErrorKind::Failed);
+        }
+
+        let (x, y) = if self.to.is_latlong() {
+            (output.0.to_degrees(), output.1.to_degrees())
+        } else {
+            (output.0, output.1)
+        };
+        if !x.is_finite()
+            || !y.is_finite()
+            || (self.to.is_latlong() && (y.abs() > 90.0 || x.abs() > 180.0))
+        {
+            return Err(TransformErrorKind::Failed);
+        }
+        Ok((x, y))
+    }
+}
+
+/// Parse a CRS given as EPSG:<code>, a PROJ string (+proj=...) or WKT.
+fn parse_crs(spec: &str) -> Result<proj4rs::Proj, String> {
+    let spec = spec.trim();
+    if let Some(code) = spec
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("EPSG:"))
+        .map(|_| spec[5..].trim())
+    {
+        let unknown = || format!("EPSG:{code} is not a known coordinate reference system");
+        let code = code
+            .parse::<u32>()
+            .map_err(|_| format!("'{code}' is not an EPSG code"))?;
+        // the built-in EPSG definitions are keyed by u16
+        let code = u16::try_from(code).map_err(|_| unknown())?;
+        proj4rs::Proj::from_epsg_code(code).map_err(|e| match e {
+            proj4rs::errors::Error::ProjectionNotFound => unknown(),
+            proj4rs::errors::Error::NadGridNotAvailable => format!(
+                "EPSG:{code} needs datum-shift grid files (e.g. NAD27), which are not supported"
+            ),
+            e => format!("EPSG:{code} is not supported: {e}"),
+        })
+    } else if spec.starts_with('+') {
+        proj4rs::Proj::from_proj_string(spec).map_err(|e| format!("invalid PROJ string: {e}"))
+    } else if spec.contains('[') {
+        let projstring =
+            proj4wkt::wkt_to_projstring(spec).map_err(|e| format!("unsupported WKT: {e}"))?;
+        proj4rs::Proj::from_proj_string(&projstring)
+            .map_err(|e| format!("unsupported WKT ({projstring}): {e}"))
+    } else {
+        Err(format!(
+            "'{spec}' is not EPSG:<code>, a PROJ string (+proj=...) or WKT"
+        ))
+    }
+}
+
+/// The --from-crs/--to-crs transform, or None if neither option is given.
+/// `prj` is a shapefile's .prj path: its CRS is the source when --from-crs is
+/// not given. Without either, the source is EPSG:4326, as is the target
+/// without --to-crs.
+fn build_transformer(args: &Args, prj: Option<&Path>) -> CliResult<Option<Transformer>> {
+    if args.flag_from_crs.is_none() && args.flag_to_crs.is_none() {
+        return Ok(None);
+    }
+    let from = match (&args.flag_from_crs, prj) {
+        (Some(spec), _) => {
+            parse_crs(spec).map_err(|e| CliError::IncorrectUsage(format!("--from-crs: {e}")))?
+        },
+        (None, Some(prj)) if prj.is_file() => {
+            parse_crs(&fs::read_to_string(prj)?).map_err(|e| {
+                CliError::Other(format!(
+                    "{}: {e}. Give the source CRS with --from-crs.",
+                    prj.display()
+                ))
+            })?
+        },
+        (None, _) => parse_crs("EPSG:4326").map_err(CliError::Other)?,
+    };
+    let to = parse_crs(args.flag_to_crs.as_deref().unwrap_or("EPSG:4326"))
+        .map_err(|e| CliError::IncorrectUsage(format!("--to-crs: {e}")))?;
+    Ok(Some(Transformer { from, to }))
+}
+
+/// For a `Reproject` that drops no features.
+static NO_SKIP: BTreeSet<u64> = BTreeSet::new();
+
+/// The first coordinate a `Reproject` could not reproject.
+struct TransformFailure {
+    kind: TransformErrorKind,
+    x:    f64,
+    y:    f64,
+}
+
+/// Sits in front of an output writer and reprojects every coordinate with
+/// `transformer`; without one, it passes everything through unchanged. Some
+/// readers (the shapefile reader) discard processor errors, so the first
+/// failure is also kept, for `take_error`.
+///
+/// The features in `skip` (see `pole_features`) are dropped, and the rest
+/// renumbered so the output stays contiguous.
+struct Reproject<'a, P> {
+    inner:       &'a mut P,
+    transformer: Option<&'a Transformer>,
+    skip:        &'a BTreeSet<u64>,
+    skipping:    bool,
+    skipped:     u64,
+    failure:     Option<TransformFailure>,
+}
+
+impl<'a, P> Reproject<'a, P> {
+    const fn new(
+        inner: &'a mut P,
+        transformer: Option<&'a Transformer>,
+        skip: &'a BTreeSet<u64>,
+    ) -> Self {
+        Self {
+            inner,
+            transformer,
+            skip,
+            skipping: false,
+            skipped: 0,
+            failure: None,
+        }
+    }
+
+    fn convert(&mut self, x: f64, y: f64) -> geozero::error::Result<(f64, f64)> {
+        let Some(transformer) = self.transformer else {
+            return Ok((x, y));
+        };
+        transformer.convert(x, y).map_err(|kind| {
+            self.failure.get_or_insert(TransformFailure { kind, x, y });
+            geozero::error::GeozeroError::Geometry(format!("cannot reproject ({x}, {y})"))
+        })
+    }
+
+    fn take_error(&mut self) -> CliResult<()> {
+        let Some(TransformFailure { kind, x, y }) = self.failure.take() else {
+            return Ok(());
+        };
+        let why = match kind {
+            TransformErrorKind::OutOfRange => {
+                "it is not a longitude/latitude within -180..180/-90..90"
+            },
+            TransformErrorKind::Failed => "the transformation failed",
+        };
+        fail_clierror!(
+            "Cannot reproject the coordinate ({x}, {y}): {why}. Is the source CRS (--from-crs) \
+             the one the coordinates are in?"
+        )
+    }
+}
+
+/// Run `convert` with `writer` behind a `Reproject`. A reprojection failure is
+/// reported in preference to the error it caused, or that the reader swallowed.
+fn with_reprojection<P: FeatureProcessor>(
+    writer: &mut P,
+    transformer: Option<&Transformer>,
+    skip: &BTreeSet<u64>,
+    convert: impl FnOnce(&mut Reproject<'_, P>) -> CliResult<()>,
+) -> CliResult<()> {
+    let mut reproject = Reproject::new(writer, transformer, skip);
+    let result = convert(&mut reproject);
+    reproject.take_error()?;
+    result
+}
+
+/// Finds the features with a vertex at a pole that the target CRS cannot
+/// represent (e.g. latitude -90 in Web Mercator), for `pole_features`.
+struct PoleScan<'a> {
+    transformer: &'a Transformer,
+    feature:     Option<u64>,
+    found:       BTreeSet<u64>,
+}
+
+impl PoleScan<'_> {
+    fn check(&mut self, x: f64, y: f64) {
+        if let Some(idx) = self.feature
+            && self.transformer.at_pole(y)
+            && self.transformer.convert(x, y).is_err()
+        {
+            self.found.insert(idx);
+        }
+    }
+}
+
+impl PropertyProcessor for PoleScan<'_> {
+    fn property(&mut self, _: usize, _: &str, _: &ColumnValue) -> geozero::error::Result<bool> {
+        Ok(false)
+    }
+}
+
+impl FeatureProcessor for PoleScan<'_> {
+    fn feature_begin(&mut self, idx: u64) -> geozero::error::Result<()> {
+        self.feature = Some(idx);
+        Ok(())
+    }
+
+    fn feature_end(&mut self, _idx: u64) -> geozero::error::Result<()> {
+        self.feature = None;
+        Ok(())
+    }
+}
+
+impl GeomProcessor for PoleScan<'_> {
+    fn xy(&mut self, x: f64, y: f64, _idx: usize) -> geozero::error::Result<()> {
+        self.check(x, y);
+        Ok(())
+    }
+
+    fn coordinate(
+        &mut self,
+        x: f64,
+        y: f64,
+        _z: Option<f64>,
+        _m: Option<f64>,
+        _t: Option<f64>,
+        _tm: Option<u64>,
+        _idx: usize,
+    ) -> geozero::error::Result<()> {
+        self.check(x, y);
+        Ok(())
+    }
+}
+
+/// The indexes of the features `Reproject` should drop rather than fail on:
+/// those with a vertex at a pole that the target CRS cannot represent, such as
+/// a world dataset's Antarctica (latitude -90) in Web Mercator. `scan` runs a
+/// reader over the input. Only a geographic-to-projected transform has them.
+fn pole_features(
+    transformer: Option<&Transformer>,
+    scan: impl FnOnce(&mut PoleScan<'_>) -> CliResult<()>,
+) -> CliResult<BTreeSet<u64>> {
+    let Some(transformer) = transformer.filter(|t| t.from.is_latlong() && !t.to.is_latlong())
+    else {
+        return Ok(BTreeSet::new());
+    };
+    let mut pole_scan = PoleScan {
+        transformer,
+        feature: None,
+        found: BTreeSet::new(),
+    };
+    scan(&mut pole_scan)?;
+    Ok(pole_scan.found)
+}
+
+fn warn_skipped_pole_features(skip: &BTreeSet<u64>) {
+    if !skip.is_empty() {
+        wwarn!(
+            "Skipped {} feature(s) with a vertex at a pole (latitude 90 or -90), which the target \
+             CRS (--to-crs) cannot represent.",
+            skip.len()
+        );
+    }
+}
+
+/// Forward `GeomProcessor`/`FeatureProcessor` methods to `self.inner`.
+macro_rules! forward {
+    ($($method:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(
+            fn $method(&mut self, $($arg: $ty),*) -> geozero::error::Result<()> {
+                if self.skipping {
+                    return Ok(());
+                }
+                self.inner.$method($($arg),*)
+            }
+        )*
+    };
+}
+
+impl<P: FeatureProcessor> PropertyProcessor for Reproject<'_, P> {
+    fn property(
+        &mut self,
+        idx: usize,
+        name: &str,
+        value: &ColumnValue,
+    ) -> geozero::error::Result<bool> {
+        if self.skipping {
+            return Ok(false);
+        }
+        self.inner.property(idx, name, value)
+    }
+}
+
+impl<P: FeatureProcessor> FeatureProcessor for Reproject<'_, P> {
+    forward! {
+        dataset_begin(name: Option<&str>);
+        dataset_end();
+        properties_begin();
+        properties_end();
+        geometry_begin();
+        geometry_end();
+    }
+
+    fn feature_begin(&mut self, idx: u64) -> geozero::error::Result<()> {
+        if self.skip.contains(&idx) {
+            self.skipping = true;
+            return Ok(());
+        }
+        // GeoJsonWriter writes a separating comma before every feature but idx 0.
+        self.inner.feature_begin(idx - self.skipped)
+    }
+
+    fn feature_end(&mut self, idx: u64) -> geozero::error::Result<()> {
+        if self.skipping {
+            self.skipping = false;
+            self.skipped += 1;
+            return Ok(());
+        }
+        self.inner.feature_end(idx - self.skipped)
+    }
+}
+
+impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
+    forward! {
+        empty_point(idx: usize);
+        point_begin(idx: usize);
+        point_end(idx: usize);
+        multipoint_begin(size: usize, idx: usize);
+        multipoint_end(idx: usize);
+        linestring_begin(tagged: bool, size: usize, idx: usize);
+        linestring_end(tagged: bool, idx: usize);
+        multilinestring_begin(size: usize, idx: usize);
+        multilinestring_end(idx: usize);
+        polygon_begin(tagged: bool, size: usize, idx: usize);
+        polygon_end(tagged: bool, idx: usize);
+        multipolygon_begin(size: usize, idx: usize);
+        multipolygon_end(idx: usize);
+        geometrycollection_begin(size: usize, idx: usize);
+        geometrycollection_end(idx: usize);
+        circularstring_begin(size: usize, idx: usize);
+        circularstring_end(idx: usize);
+        compoundcurve_begin(size: usize, idx: usize);
+        compoundcurve_end(idx: usize);
+        curvepolygon_begin(size: usize, idx: usize);
+        curvepolygon_end(idx: usize);
+        multicurve_begin(size: usize, idx: usize);
+        multicurve_end(idx: usize);
+        multisurface_begin(size: usize, idx: usize);
+        multisurface_end(idx: usize);
+        triangle_begin(tagged: bool, size: usize, idx: usize);
+        triangle_end(tagged: bool, idx: usize);
+        polyhedralsurface_begin(size: usize, idx: usize);
+        polyhedralsurface_end(idx: usize);
+        tin_begin(size: usize, idx: usize);
+        tin_end(idx: usize);
+    }
+
+    fn dimensions(&self) -> CoordDimensions {
+        self.inner.dimensions()
+    }
+
+    fn multi_dim(&self) -> bool {
+        self.inner.multi_dim()
+    }
+
+    fn srid(&mut self, srid: Option<i32>) -> geozero::error::Result<()> {
+        if self.skipping {
+            return Ok(());
+        }
+        // A reprojected geometry is no longer in its input SRID.
+        self.inner.srid(if self.transformer.is_some() {
+            None
+        } else {
+            srid
+        })
+    }
+
+    fn xy(&mut self, x: f64, y: f64, idx: usize) -> geozero::error::Result<()> {
+        if self.skipping {
+            return Ok(());
+        }
+        let (x, y) = self.convert(x, y)?;
+        self.inner.xy(x, y, idx)
+    }
+
+    fn coordinate(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: Option<f64>,
+        m: Option<f64>,
+        t: Option<f64>,
+        tm: Option<u64>,
+        idx: usize,
+    ) -> geozero::error::Result<()> {
+        if self.skipping {
+            return Ok(());
+        }
+        let (x, y) = self.convert(x, y)?;
+        self.inner.coordinate(x, y, z, m, t, tm, idx)
+    }
 }
 
 /// An owned copy of a geozero property value, so a feature's properties can be
@@ -953,11 +1468,18 @@ fn geojson_property_names(geojson: &str) -> Vec<String> {
 
 /// Convert a GeoJSON document to CSV, with every feature's properties in the
 /// same columns (see `FieldOrder`).
-fn convert_geojson_to_csv<W: Write>(geojson: &str, wtr: W) -> CliResult<()> {
+fn convert_geojson_to_csv<W: Write>(
+    geojson: &str,
+    wtr: W,
+    transformer: Option<&Transformer>,
+    skip: &BTreeSet<u64>,
+) -> CliResult<()> {
     let mut csv_writer = CsvWriter::new(wtr);
-    let mut ordered = FieldOrder::new(&mut csv_writer, geojson_property_names(geojson), true);
-    geozero::geojson::GeoJson(geojson).process(&mut ordered)?;
-    ordered.take_error()
+    with_reprojection(&mut csv_writer, transformer, skip, |writer| {
+        let mut ordered = FieldOrder::new(writer, geojson_property_names(geojson), true);
+        geozero::geojson::GeoJson(geojson).process(&mut ordered)?;
+        ordered.take_error()
+    })
 }
 
 pub fn run(argv: &[&str]) -> CliResult<()> {
@@ -975,34 +1497,46 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     match args.arg_input_format {
         InputFormat::Geojson => {
-            let mut buf_reader = open_input_reader(args.arg_input.as_deref())?;
+            let transformer = build_transformer(&args, None)?;
+            let transformer = transformer.as_ref();
+            // geozero reads the whole document into memory anyway. Read it here, so
+            // it can be scanned for pole features and (for CSV) property names first.
+            let mut geojson = String::new();
+            open_input_reader(args.arg_input.as_deref())?.read_to_string(&mut geojson)?;
+            let skip = pole_features(transformer, |scan| {
+                Ok(geozero::geojson::GeoJson(&geojson).process(scan)?)
+            })?;
             let mut wtr = create_writer(args.flag_output.as_deref())?;
 
             match args.arg_output_format {
                 OutputFormat::Csv => {
-                    // geozero reads the whole document into memory anyway. CSV needs
-                    // every property name before the header row is written, so read it
-                    // here and scan it for them first.
-                    let mut geojson = String::new();
-                    buf_reader.read_to_string(&mut geojson)?;
                     if let Some(max_len) = max_length {
                         process_csv_with_max_length(&mut wtr, max_len, |writer| {
-                            convert_geojson_to_csv(&geojson, writer)
+                            convert_geojson_to_csv(&geojson, writer, transformer, &skip)
                         })?;
                     } else {
-                        convert_geojson_to_csv(&geojson, &mut wtr)?;
+                        convert_geojson_to_csv(&geojson, &mut wtr, transformer, &skip)?;
                     }
                 },
                 OutputFormat::Svg => {
-                    geozero::geojson::GeoJsonReader(&mut buf_reader)
-                        .process(&mut SvgWriter::new(&mut wtr, false))?;
+                    with_reprojection(
+                        &mut SvgWriter::new(&mut wtr, false),
+                        transformer,
+                        &skip,
+                        |w| Ok(geozero::geojson::GeoJson(&geojson).process(w)?),
+                    )?;
                 },
                 OutputFormat::Geojsonl => {
-                    geozero::geojson::GeoJsonReader(&mut buf_reader)
-                        .process(&mut GeoJsonLineWriter::new(&mut wtr))?;
+                    with_reprojection(
+                        &mut GeoJsonLineWriter::new(&mut wtr),
+                        transformer,
+                        &skip,
+                        |w| Ok(geozero::geojson::GeoJson(&geojson).process(w)?),
+                    )?;
                 },
                 OutputFormat::Geojson => unreachable!("rejected above"),
             }
+            warn_skipped_pole_features(&skip);
             Ok(wtr.flush()?)
         },
         InputFormat::Shp => {
@@ -1024,17 +1558,40 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 }
             }
             let prj_path = shp_input_path.with_extension("prj");
-            if let Ok(prj) = fs::read_to_string(&prj_path)
+            let transformer = build_transformer(&args, Some(&prj_path))?;
+            let transformer = transformer.as_ref();
+            if transformer.is_none()
+                && let Ok(prj) = fs::read_to_string(&prj_path)
                 && let Some(crs) = projected_crs_name(&prj)
             {
                 wwarn!(
                     "{}: the coordinates are in the projected CRS \"{crs}\", not WGS-84 \
-                     longitude/latitude, and are output unchanged. GeoJSON requires WGS-84 - \
-                     reproject first, e.g. ogr2ogr -t_srs EPSG:4326 out.shp {}",
-                    prj_path.display(),
-                    shp_input_path.display()
+                     longitude/latitude, and are output unchanged. GeoJSON requires WGS-84 - add \
+                     --to-crs EPSG:4326 to reproject them.",
+                    prj_path.display()
                 );
             }
+
+            let open_shapefile = || -> CliResult<_> {
+                let mut reader =
+                    geozero::shp::ShpReader::new(BufReader::new(File::open(shp_input_path)?))?;
+                reader.add_index_source(BufReader::new(File::open(&shx_path)?))?;
+                reader.add_dbf_source(BufReader::new(File::open(&dbf_path)?))?;
+                Ok(reader)
+            };
+            let skip = pole_features(transformer, |scan| {
+                let reader = open_shapefile()?;
+                // The header's bounding box spares a pass over a shapefile that
+                // doesn't reach a pole, as most don't.
+                let bbox = &reader.header().bbox;
+                if !scan.transformer.at_pole(bbox.min.y) && !scan.transformer.at_pole(bbox.max.y) {
+                    return Ok(());
+                }
+                for feature in reader.iter_features(scan)? {
+                    feature?;
+                }
+                Ok(())
+            })?;
 
             let mut shp_buf_reader = BufReader::new(File::open(shp_input_path)?);
             let mut reader = geozero::shp::ShpReader::new(&mut shp_buf_reader)?;
@@ -1054,56 +1611,105 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             // malformed SHP records don't silently produce truncated output.
             match args.arg_output_format {
                 OutputFormat::Geojson => {
-                    convert_shp(reader, &mut GeoJsonWriter::new(&mut wtr), fields, false)?;
+                    with_reprojection(
+                        &mut GeoJsonWriter::new(&mut wtr),
+                        transformer,
+                        &skip,
+                        |w| convert_shp(reader, w, fields, false),
+                    )?;
                 },
                 OutputFormat::Geojsonl => {
-                    convert_shp(reader, &mut GeoJsonLineWriter::new(&mut wtr), fields, false)?;
+                    with_reprojection(
+                        &mut GeoJsonLineWriter::new(&mut wtr),
+                        transformer,
+                        &skip,
+                        |w| convert_shp(reader, w, fields, false),
+                    )?;
                 },
                 OutputFormat::Svg => {
-                    convert_shp(reader, &mut SvgWriter::new(&mut wtr, false), fields, false)?;
+                    with_reprojection(
+                        &mut SvgWriter::new(&mut wtr, false),
+                        transformer,
+                        &skip,
+                        |w| convert_shp(reader, w, fields, false),
+                    )?;
                 },
                 OutputFormat::Csv => {
                     if let Some(max_len) = max_length {
                         process_csv_with_max_length(&mut wtr, max_len, |writer| {
-                            convert_shp(reader, &mut CsvWriter::new(writer), fields, true)
+                            with_reprojection(
+                                &mut CsvWriter::new(writer),
+                                transformer,
+                                &skip,
+                                |w| convert_shp(reader, w, fields, true),
+                            )
                         })?;
                     } else {
-                        convert_shp(reader, &mut CsvWriter::new(&mut wtr), fields, true)?;
+                        with_reprojection(
+                            &mut CsvWriter::new(&mut wtr),
+                            transformer,
+                            &skip,
+                            |w| convert_shp(reader, w, fields, true),
+                        )?;
                     }
                 },
             }
+            warn_skipped_pole_features(&skip);
             Ok(wtr.flush()?)
         },
         InputFormat::Csv => {
+            let transformer = build_transformer(&args, None)?;
+            let transformer = transformer.as_ref();
             let mut input = open_csv_input(&args)?;
             let mut wtr = create_writer(args.flag_output.as_deref())?;
             let mut stats = SkipStats::default();
+            // CSV rows at a pole are skipped and counted by row_geometry instead.
+            let skip = BTreeSet::new();
 
+            // Rows that cannot be reprojected are skipped by row_geometry before they
+            // are written, so the output's Reproject never fails on a CSV row.
             match args.arg_output_format {
                 OutputFormat::Geojson => {
-                    write_csv_features(&mut input, &mut GeoJsonWriter::new(&mut wtr), &mut stats)?;
+                    with_reprojection(
+                        &mut GeoJsonWriter::new(&mut wtr),
+                        transformer,
+                        &skip,
+                        |w| write_csv_features(&mut input, w, transformer, &mut stats),
+                    )?;
                 },
                 OutputFormat::Geojsonl => {
-                    write_csv_features(
-                        &mut input,
+                    with_reprojection(
                         &mut GeoJsonLineWriter::new(&mut wtr),
-                        &mut stats,
+                        transformer,
+                        &skip,
+                        |w| write_csv_features(&mut input, w, transformer, &mut stats),
                     )?;
                 },
                 OutputFormat::Svg => {
-                    write_csv_features(
-                        &mut input,
+                    with_reprojection(
                         &mut SvgWriter::new(&mut wtr, false),
-                        &mut stats,
+                        transformer,
+                        &skip,
+                        |w| write_csv_features(&mut input, w, transformer, &mut stats),
                     )?;
                 },
                 OutputFormat::Csv => {
                     if let Some(max_len) = max_length {
                         process_csv_with_max_length(&mut wtr, max_len, |writer| {
-                            write_csv_features(&mut input, &mut CsvWriter::new(writer), &mut stats)
+                            with_reprojection(
+                                &mut CsvWriter::new(writer),
+                                transformer,
+                                &skip,
+                                |w| write_csv_features(&mut input, w, transformer, &mut stats),
+                            )
                         })?;
                     } else {
-                        write_csv_features(&mut input, &mut CsvWriter::new(&mut wtr), &mut stats)?;
+                        with_reprojection(
+                            &mut CsvWriter::new(&mut wtr),
+                            transformer,
+                            &skip,
+                            |w| write_csv_features(&mut input, w, transformer, &mut stats),
+                        )?;
                     }
                 },
             }

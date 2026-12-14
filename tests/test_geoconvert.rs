@@ -626,3 +626,604 @@ fn geoconvert_shp_missing_component_names_file() {
     );
     assert!(!wrk.path("out.geojson").exists());
 }
+
+/// Every number in `text` (WKT or JSON), rounded to `dp` decimal places, so
+/// reprojected coordinates can be compared exactly.
+fn round_numbers(text: &str, dp: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() || (c == '-' && chars.peek().is_some_and(char::is_ascii_digit)) {
+            let mut token = String::from(c);
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() || matches!(next, '.' | 'e' | 'E' | '+' | '-') {
+                    token.push(next);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let value: f64 = token.parse().unwrap();
+            out.push_str(&format!("{value:.dp$}"));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// Expected coordinates below were cross-checked against PROJ 9 (the C library):
+// proj4rs agrees with it to 1e-9 degrees for these CRSs.
+
+#[test]
+fn geoconvert_csv_reproject_state_plane_to_geojson() {
+    let wrk = Workdir::new("geoconvert_csv_reproject_state_plane_to_geojson");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "easting", "northing"],
+            svec!["Manhattan", "984000", "204000"],
+            svec!["empty", "", ""],
+            // far outside the projection's domain: "succeeds" forward onto the
+            // South Pole, but must be skipped
+            svec!["absurd", "1e12", "1e12"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv",
+        "csv",
+        "geojson",
+        "-x",
+        "easting",
+        "-y",
+        "northing",
+        "--from-crs",
+        "EPSG:2263",
+    ]);
+
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(feature_names(&stdout), vec!["Manhattan"]);
+    assert!(
+        round_numbers(&stdout, 6).contains("[-74.000902,40.726610]"),
+        "got: {stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Skipped 2 of 3 rows") && stderr.contains("1 not reprojectable"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_csv_reproject_wkt_crs_matches_epsg() {
+    // --from-crs as WKT: an ESRI .prj's NY State Plane (EPSG:2263) definition.
+    let wrk = Workdir::new("geoconvert_csv_reproject_wkt_crs_matches_epsg");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "easting", "northing"],
+            svec!["Manhattan", "984000", "204000"],
+        ],
+    );
+    let prj = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/test/geoconvert_points_nysp.prj"),
+    )
+    .unwrap();
+    assert!(prj.starts_with("PROJCS["), "got: {prj}");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "csv", "-x", "easting", "-y", "northing"])
+        .args(["--from-crs", &prj]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(round_numbers(&got[1][0], 6), "POINT(-74.000902 40.726610)");
+}
+
+#[test]
+fn geoconvert_shp_reproject_to_svg() {
+    let wrk = Workdir::new("geoconvert_shp_reproject_to_svg");
+    let shp = load_shapefile(&wrk, "geoconvert_points_wgs84");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "svg", "--to-crs", "EPSG:3857"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let paths: Vec<String> = got
+        .lines()
+        .filter(|line| line.starts_with("<path"))
+        .map(|line| round_numbers(line, 2))
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            r#"<path d="M -8234436.32 4980401.41 Z"/>"#,
+            r#"<path d="M -8231430.69 4964991.48 Z"/>"#,
+            r#"<path d="M -8214810.69 4972333.51 Z"/>"#,
+        ]
+    );
+}
+
+#[test]
+fn geoconvert_csv_reproject_wkt_utm_to_csv() {
+    // lowercase epsg: prefix, and every vertex of a LINESTRING is reprojected
+    let wrk = Workdir::new("geoconvert_csv_reproject_wkt_utm_to_csv");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["id", "geom"],
+            svec!["1", "POINT (583959.37 4507350.99)"],
+            svec!["2", "LINESTRING (583959.37 4507350.99, 584000 4507400)"],
+            // parses, but cannot be reprojected: skipped before any of it is written
+            svec!["3", "LINESTRING (583959.37 4507350.99, 1e12 1e12)"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv",
+        "csv",
+        "csv",
+        "-g",
+        "geom",
+        "--from-crs",
+        "epsg:32618",
+    ]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let got: Vec<Vec<String>> = got
+        .into_iter()
+        .map(|row| vec![round_numbers(&row[0], 6), row[1].clone()])
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            svec!["geometry", "id"],
+            svec!["POINT(-74.006000 40.712800)", "1"],
+            svec!["LINESTRING(-74.006000 40.712800,-74.005513 40.713237)", "2"],
+        ]
+    );
+}
+
+#[test]
+fn geoconvert_csv_reproject_proj_string_matches_epsg() {
+    let wrk = Workdir::new("geoconvert_csv_reproject_proj_string_matches_epsg");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["id", "geom"],
+            svec!["1", "POINT (583959.37 4507350.99)"],
+        ],
+    );
+    let run = |crs: &str| -> String {
+        let mut cmd = wrk.command("geoconvert");
+        cmd.args([
+            "data.csv",
+            "csv",
+            "geojsonl",
+            "-g",
+            "geom",
+            "--from-crs",
+            crs,
+        ]);
+        wrk.stdout(&mut cmd)
+    };
+    let from_epsg = run("EPSG:32618");
+    assert!(
+        round_numbers(&from_epsg, 6).contains("[-74.006000,40.712800]"),
+        "got: {from_epsg}"
+    );
+    assert_eq!(run("+proj=utm +zone=18 +datum=WGS84 +units=m"), from_epsg);
+}
+
+#[test]
+fn geoconvert_csv_reproject_latlon_to_web_mercator() {
+    // --to-crs alone: the source is EPSG:4326, so its range check still applies
+    let wrk = Workdir::new("geoconvert_csv_reproject_latlon_to_web_mercator");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "lat", "lon"],
+            svec!["A", "40.7128", "-74.006"],
+            svec!["B", "95", "10"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv",
+        "csv",
+        "csv",
+        "-y",
+        "lat",
+        "-x",
+        "lon",
+        "--to-crs",
+        "EPSG:3857",
+    ]);
+
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        round_numbers(&stdout, 2),
+        "geometry,name\nPOINT(-8238310.24 4970071.58),A\n"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Skipped 1 of 2 rows") && stderr.contains("1 out of range"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_csv_reproject_all_unreprojectable_is_an_error() {
+    let wrk = Workdir::new("geoconvert_csv_reproject_all_unreprojectable_is_an_error");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "x", "y"],
+            svec!["A", "1e12", "1e12"],
+            svec!["B", "-1e12", "1e12"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv",
+        "csv",
+        "geojson",
+        "-x",
+        "x",
+        "-y",
+        "y",
+        "--from-crs",
+        "EPSG:2263",
+    ]);
+
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("All 2 rows were skipped")
+            && stderr.contains("2 not reprojectable")
+            && stderr.contains("--from-crs"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_reproject_bad_crs_is_a_usage_error() {
+    let wrk = Workdir::new("geoconvert_reproject_bad_crs_is_a_usage_error");
+    wrk.create(
+        "data.csv",
+        vec![svec!["name", "lat", "lon"], svec!["A", "40.7", "-74"]],
+    );
+    for (flag, crs, message) in [
+        ("--from-crs", "foo", "is not EPSG:<code>, a PROJ string"),
+        (
+            "--to-crs",
+            "EPSG:1",
+            "EPSG:1 is not a known coordinate reference system",
+        ),
+        // beyond the u16 the built-in EPSG definitions are keyed by
+        (
+            "--to-crs",
+            "EPSG:99999",
+            "EPSG:99999 is not a known coordinate reference system",
+        ),
+        ("--to-crs", "EPSG:abc", "'abc' is not an EPSG code"),
+        ("--from-crs", "PROJCS[nonsense", "unsupported WKT"),
+        // NAD27 UTM 18N: a built-in code, but it needs NADCON grids
+        (
+            "--from-crs",
+            "EPSG:26718",
+            "EPSG:26718 needs datum-shift grid files",
+        ),
+    ] {
+        let mut cmd = wrk.command("geoconvert");
+        cmd.args([
+            "data.csv", "csv", "csv", "-y", "lat", "-x", "lon", flag, crs,
+        ]);
+        let output = wrk.output(&mut cmd);
+        assert_eq!(output.status.code(), Some(2), "{flag} {crs}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("{flag}: ")) && stderr.contains(message),
+            "{flag} {crs} got: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn geoconvert_shp_reproject_uses_prj_as_source() {
+    let wrk = Workdir::new("geoconvert_shp_reproject_uses_prj_as_source");
+    let shp = load_shapefile(&wrk, "geoconvert_points_nysp");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp)
+        .args(["shp", "geojsonl", "--to-crs", "EPSG:4326"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let rounded = round_numbers(&stdout, 6);
+    assert!(
+        rounded.contains("[-73.972019,40.773267]") && rounded.contains("[-73.946830,40.668957]"),
+        "got: {stdout}"
+    );
+    // reprojecting, so no "output unchanged" warning
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("projected CRS"), "got: {stderr}");
+}
+
+#[test]
+fn geoconvert_shp_reproject_from_crs_overrides_prj() {
+    // An explicit --from-crs wins over the .prj. Here it is wrong (State Plane
+    // feet are not longitude/latitude), which must fail, not write nonsense.
+    let wrk = Workdir::new("geoconvert_shp_reproject_from_crs_overrides_prj");
+    let shp = load_shapefile(&wrk, "geoconvert_points_nysp");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args([
+        "shp",
+        "csv",
+        "--from-crs",
+        "EPSG:4326",
+        "--to-crs",
+        "EPSG:3857",
+    ]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("Cannot reproject the coordinate (992000, 221000)"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_shp_reproject_wgs84_to_web_mercator() {
+    let wrk = Workdir::new("geoconvert_shp_reproject_wgs84_to_web_mercator");
+    let shp = load_shapefile(&wrk, "geoconvert_points_wgs84");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "csv", "--to-crs", "EPSG:3857"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let got: Vec<String> = got.iter().map(|row| round_numbers(&row[0], 2)).collect();
+    assert_eq!(
+        got,
+        vec![
+            "geometry",
+            "POINT(-8234436.32 4980401.41)",
+            "POINT(-8231430.69 4964991.48)",
+            "POINT(-8214810.69 4972333.51)",
+        ]
+    );
+}
+
+#[test]
+fn geoconvert_geojson_reproject_to_utm() {
+    let wrk = Workdir::new("geoconvert_geojson_reproject_to_utm");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[-74.006,40.7128]}}]}"#,
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "csv", "--to-crs", "EPSG:32618"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(round_numbers(&got[1][0], 2), "POINT(583959.37 4507351.00)");
+}
+
+// geoconvert_points_poles: "south" (0,-90), "origin" (0,0), "north" (45,90), "east" (10,10)
+const POLE_WARNING: &str = "Skipped 2 feature(s) with a vertex at a pole (latitude 90 or -90), \
+                            which the target CRS (--to-crs) cannot represent.";
+
+#[test]
+fn geoconvert_shp_reproject_skips_pole_features() {
+    // Web Mercator cannot represent either pole. The first feature is skipped,
+    // so the GeoJSON must not start its features with a comma.
+    let wrk = Workdir::new("geoconvert_shp_reproject_skips_pole_features");
+    let shp = load_shapefile(&wrk, "geoconvert_points_poles");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp)
+        .args(["shp", "geojson", "--to-crs", "EPSG:3857"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let geojson: serde_json::Value = serde_json::from_str(&stdout).expect("valid GeoJSON");
+    let features: Vec<(String, String)> = geojson["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["properties"]["name"].as_str().unwrap().to_string(),
+                round_numbers(&f["geometry"]["coordinates"].to_string(), 2),
+            )
+        })
+        .collect();
+    assert_eq!(
+        features,
+        vec![
+            ("origin".to_string(), "[0.00,0.00]".to_string()),
+            ("east".to_string(), "[1113194.91,1118889.97]".to_string()),
+        ]
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(POLE_WARNING), "got: {stderr}");
+}
+
+#[test]
+fn geoconvert_shp_reproject_skips_only_unrepresentable_poles() {
+    // Antarctic polar stereographic has the South Pole at its origin, but not
+    // the North Pole; without --to-crs, nothing is reprojected or skipped.
+    let wrk = Workdir::new("geoconvert_shp_reproject_skips_only_unrepresentable_poles");
+    let shp = load_shapefile(&wrk, "geoconvert_points_poles");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "csv", "--to-crs", "EPSG:3031"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let got: Vec<String> = stdout.lines().map(|line| round_numbers(line, 2)).collect();
+    assert_eq!(
+        got,
+        vec![
+            "geometry,name",
+            "POINT(0.00 0.00),south",
+            "POINT(0.00 12367396.22),origin",
+            "POINT(2556407.53 14498107.53),east",
+        ]
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Skipped 1 feature(s) with a vertex at a pole"),
+        "got: {stderr}"
+    );
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "csv"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "geometry,name\nPOINT(0 -90),south\nPOINT(0 0),origin\nPOINT(45 90),north\nPOINT(10 \
+         10),east\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn geoconvert_geojson_reproject_skips_pole_features() {
+    // A world dataset's Antarctica polygon reaches latitude -90.
+    let wrk = Workdir::new("geoconvert_geojson_reproject_skips_pole_features");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[0,0]}},
+{"type":"Feature","properties":{"name":"Antarctica"},"geometry":{"type":"Polygon","coordinates":[[[-180,-90],[180,-90],[180,-80],[-180,-80],[-180,-90]]]}},
+{"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Point","coordinates":[10,10]}}]}"#,
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "csv", "--to-crs", "EPSG:3857"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let got: Vec<String> = stdout.lines().map(|line| round_numbers(line, 2)).collect();
+    assert_eq!(
+        got,
+        vec![
+            "geometry,name",
+            "POINT(0.00 0.00),A",
+            "POINT(1113194.91 1118889.97),B"
+        ]
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Skipped 1 feature(s) with a vertex at a pole"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_geojson_reproject_non_pole_failure_still_fails() {
+    // Only pole vertices are skipped; any other failure still stops the conversion.
+    let wrk = Workdir::new("geoconvert_geojson_reproject_non_pole_failure_still_fails");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[0,-90]}},
+{"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Point","coordinates":[0,-91]}}]}"#,
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "csv", "--to-crs", "EPSG:3857"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("Cannot reproject the coordinate (0, -91)"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn geoconvert_geojson_reproject_failure_is_an_error() {
+    let wrk = Workdir::new("geoconvert_geojson_reproject_failure_is_an_error");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[-74,95]}}]}"#,
+    );
+    for output_format in ["csv", "geojsonl", "svg"] {
+        let mut cmd = wrk.command("geoconvert");
+        cmd.args([
+            "data.geojson",
+            "geojson",
+            output_format,
+            "--to-crs",
+            "EPSG:3857",
+        ]);
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(
+            stderr.contains("Cannot reproject the coordinate (-74, 95)"),
+            "{output_format} got: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn geoconvert_csv_reproject_identity_keeps_coordinates() {
+    // --to-crs EPSG:4326 on longitude/latitude input is a no-op transform
+    let wrk = Workdir::new("geoconvert_csv_reproject_identity_keeps_coordinates");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "lat", "lon"],
+            svec!["A", "10", "180"],
+            svec!["B", "-10", "-180"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv",
+        "csv",
+        "csv",
+        "-y",
+        "lat",
+        "-x",
+        "lon",
+        "--to-crs",
+        "EPSG:4326",
+    ]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["geometry", "name"],
+            svec!["POINT(180 10)", "A"],
+            svec!["POINT(-180 -10)", "B"],
+        ]
+    );
+}
+
+#[test]
+fn geoconvert_csv_reproject_antimeridian_and_poles() {
+    // The round-trip check must not reject valid points whose longitude comes
+    // back as its +/-180 twin, or is undefined (at a pole). Expected values are
+    // PROJ's, rounded.
+    let wrk = Workdir::new("geoconvert_csv_reproject_antimeridian_and_poles");
+    for (crs, lon, lat, expected) in [
+        ("EPSG:32601", "180", "10", "POINT(171071.26 1106908.85)"),
+        ("EPSG:32601", "-180", "10", "POINT(171071.26 1106908.85)"),
+        ("EPSG:3035", "-180", "-45", "POINT(13659732.80 11813070.50)"),
+        ("EPSG:3031", "45", "-90", "POINT(0.00 0.00)"),
+        ("EPSG:3413", "100", "90", "POINT(0.00 0.00)"),
+    ] {
+        wrk.create(
+            "data.csv",
+            vec![svec!["name", "lat", "lon"], svec!["A", lat, lon]],
+        );
+        let mut cmd = wrk.command("geoconvert");
+        cmd.args([
+            "data.csv", "csv", "csv", "-y", "lat", "-x", "lon", "--to-crs", crs,
+        ]);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            round_numbers(&got[1][0], 2).replace("-0.00", "0.00"),
+            expected,
+            "{crs} ({lon}, {lat})"
+        );
+    }
+}

@@ -3435,9 +3435,8 @@ fn permission_source(source: &InputSource) -> Option<&Path> {
 }
 
 /// Where an output named `path` is written. `File::create` used to write these in place, and
-/// two of its behaviours are kept although they are now renamed into place: a symlinked output
-/// has its target replaced, not the link (a dangling one creates its target), and an output
-/// that can't be opened for writing (e.g. read-only) is an error rather than replaced.
+/// a symlinked output keeps that behaviour although it is now renamed into place: its target is
+/// replaced, not the link (a dangling one creates its target).
 fn output_dest(path: &str) -> CliResult<PathBuf> {
     let mut dest = PathBuf::from(path);
     if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -3449,12 +3448,6 @@ fn output_dest(path: &str) -> CliResult<PathBuf> {
             },
         };
     }
-    // opening for write without truncating leaves the contents alone
-    if let Err(e) = std::fs::OpenOptions::new().write(true).open(&dest)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(e.into());
-    }
     Ok(dest)
 }
 
@@ -3463,7 +3456,12 @@ fn output_dest(path: &str) -> CliResult<PathBuf> {
 /// Its mode follows the rules on `util::DerivedFile`, taken from `source`, the user's input
 /// file: these hold the input's rows and values, so a private CSV must not yield readable
 /// outputs (#4619). With no source (stdin) a new output gets the umask default.
-enum OutputFile {
+struct OutputFile {
+    sink: OutputSink,
+    dest: PathBuf,
+}
+
+enum OutputSink {
     Plain(util::DerivedFile),
     Snappy(Box<snap::write::FrameEncoder<util::DerivedFile>>),
 }
@@ -3476,11 +3474,12 @@ impl OutputFile {
             None => util::DerivedFile::create_unsourced(&dest, tag)?,
         };
         // as Config::writer() does for a `.sz` output path
-        Ok(if crate::config::is_snappy_extension(Path::new(path)) {
-            Self::Snappy(Box::new(snap::write::FrameEncoder::new(file)))
+        let sink = if crate::config::is_snappy_extension(Path::new(path)) {
+            OutputSink::Snappy(Box::new(snap::write::FrameEncoder::new(file)))
         } else {
-            Self::Plain(file)
-        })
+            OutputSink::Plain(file)
+        };
+        Ok(Self { sink, dest })
     }
 
     /// A CSV writer for the output, configured as `Config::writer()` would for `path`.
@@ -3497,9 +3496,18 @@ impl OutputFile {
     }
 
     fn install(self) -> CliResult<()> {
-        match self {
-            Self::Plain(file) => file.install(),
-            Self::Snappy(enc) => enc
+        // File::create refused an output it couldn't write (e.g. read-only); so must we, rather
+        // than rename over it. Checked here, not at creation, so that an output that is never
+        // installed (a clean --split-ragged run's .valid) never needs to be writable. Opening
+        // for write without truncating leaves the contents alone.
+        if let Err(e) = std::fs::OpenOptions::new().write(true).open(&self.dest)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        match self.sink {
+            OutputSink::Plain(file) => file.install(),
+            OutputSink::Snappy(enc) => enc
                 .into_inner()
                 .map_err(snap::write::IntoInnerError::into_error)?
                 .install(),
@@ -3516,16 +3524,16 @@ impl OutputFile {
 
 impl Write for OutputFile {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Plain(file) => file.write(buf),
-            Self::Snappy(enc) => enc.write(buf),
+        match &mut self.sink {
+            OutputSink::Plain(file) => file.write(buf),
+            OutputSink::Snappy(enc) => enc.write(buf),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::Plain(file) => file.flush(),
-            Self::Snappy(enc) => enc.flush(),
+        match &mut self.sink {
+            OutputSink::Plain(file) => file.flush(),
+            OutputSink::Snappy(enc) => enc.flush(),
         }
     }
 }

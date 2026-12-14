@@ -1724,6 +1724,84 @@ fn validate_outputs_no_wider_than_source() {
 
 #[test]
 #[cfg(unix)]
+fn validate_split_ragged_compressed_outputs_take_the_archive_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // the mode comes from the .sz file or zip archive as given, not the temp it is unpacked to
+    for source_mode in [0o600, 0o644] {
+        for zip in [false, true] {
+            let wrk =
+                Workdir::new("validate_split_ragged_compressed_outputs_take_the_archive_mode")
+                    .flexible(true);
+            let (input, base) = if zip {
+                create_zip(&wrk, "data.zip", &[("data.csv", "x,y\n1,2\n3\n")]);
+                ("data.zip", "data.zip.data.csv")
+            } else {
+                wrk.create_from_string("data.csv", "x,y\n1,2\n3\n");
+                let mut compress = wrk.command("snappy");
+                compress
+                    .args(["compress", "data.csv"])
+                    .args(["--output", "data.csv.sz"]);
+                wrk.assert_success(&mut compress);
+                ("data.csv.sz", "data.csv.sz")
+            };
+            std::fs::set_permissions(
+                wrk.path(input),
+                std::fs::Permissions::from_mode(source_mode),
+            )
+            .unwrap();
+            let outputs =
+                ["valid", "invalid", "validation-errors.tsv"].map(|s| format!("{base}.{s}"));
+            for output in &outputs {
+                wrk.create_from_string(output, "earlier\n");
+                std::fs::set_permissions(wrk.path(output), std::fs::Permissions::from_mode(0o644))
+                    .unwrap();
+            }
+
+            let mut cmd = wrk.command("validate");
+            cmd.args(["--split-ragged", input]);
+            wrk.assert_err(&mut cmd);
+
+            for output in &outputs {
+                let got = mode_of(&wrk.path(output));
+                assert_eq!(
+                    got,
+                    0o644 & source_mode,
+                    "{output} (source {source_mode:o}): mode {got:o}"
+                );
+            }
+            let invalid: String = wrk.from_str(&wrk.path(&outputs[1]));
+            assert_eq!(invalid, "x,y\n3\n");
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_split_ragged_clean_run_ignores_a_read_only_valid() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // a clean run replaces nothing, so an earlier .valid need not be writable
+    let wrk = Workdir::new("validate_split_ragged_clean_run_ignores_a_read_only_valid");
+    wrk.create_from_string("data.csv", "x,y\n1,2\n");
+    wrk.create_from_string("data.csv.valid", "earlier\n");
+    std::fs::set_permissions(
+        wrk.path("data.csv.valid"),
+        std::fs::Permissions::from_mode(0o444),
+    )
+    .unwrap();
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["--split-ragged", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+
+    let valid: String = wrk.from_str(&wrk.path("data.csv.valid"));
+    assert_eq!(valid, "earlier\n");
+    assert_no_error_report_temp(&wrk);
+}
+
+#[test]
+#[cfg(unix)]
 fn validate_stdin_outputs_keep_their_mode() {
     use std::os::unix::fs::PermissionsExt;
 

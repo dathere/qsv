@@ -1,7 +1,9 @@
 use std::{path::Path, process::Command, time::Instant};
 
-use super::{QSV_PATH, QUIET_FLAG, current_exe};
+use super::{QUIET_FLAG, current_exe};
 use crate::{CliError, CliResult};
+
+static QSV_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Pass this process's stdin spool on to a qsv subprocess, so the child also reads that temp
 /// `stdin.csv` with stdin's delimiter (`QSV_DEFAULT_DELIMITER`) rather than a comma: the child

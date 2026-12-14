@@ -13,10 +13,13 @@ use zip::read::root_dir_common_filter;
 
 #[cfg(feature = "polars")]
 use super::{SchemaArgs, StatsMode, current_exe, get_envvar_flag, get_stats_records, njobs};
-use super::{ZIP_TABULAR_EXTS, is_supported_file, unique_unpack_path};
+use super::{is_supported_file, unique_unpack_path};
 use crate::{CliError, CliResult, config::SpecialFormat};
 #[cfg(feature = "polars")]
 use crate::{cmd::stats::StatsData, config::Config};
+
+/// Tabular file extensions qsv recognizes for delimiter inference inside a zip.
+const ZIP_TABULAR_EXTS: [&str; 4] = ["csv", "tsv", "tab", "ssv"];
 
 /// Expand the tilde (`~`) from within the provided path.
 // consumed by non-lite commands (describegpt, fetchpost, geocode) and the

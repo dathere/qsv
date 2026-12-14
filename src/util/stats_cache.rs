@@ -12,14 +12,15 @@ use csv::ByteRecord;
 use log::info;
 
 use super::{
-    DEFAULT_STATSCACHE_MODE, DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, current_exe,
-    get_envvar_flag, njobs,
+    DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, current_exe, get_envvar_flag, njobs,
 };
 use crate::{
     CliError, CliResult,
     cmd::stats::{STATSDATA_TYPES_MAP, StatsData},
     config::{Config, DEFAULT_RDR_BUFFER_CAPACITY, Delimiter, SpecialFormat, get_special_format},
 };
+
+const DEFAULT_STATSCACHE_MODE: &str = "auto";
 
 /// get stats records from stats.csv.data.jsonl file, or if its invalid, by running the stats
 /// command returns tuple (`csv_fields`, `csv_stats`)

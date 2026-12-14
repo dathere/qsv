@@ -2,11 +2,15 @@ use std::{env, path::Path, str};
 
 use sysinfo::System;
 
+use super::{BACKGROUND_THREADS_ACTIVE, QSV_KIND, TARGET, max_jobs, mem_file_check, num_cpus};
+
 #[cfg(feature = "polars")]
-use super::QSV_POLARS_REV;
-use super::{
-    BACKGROUND_THREADS_ACTIVE, OTHER_ENV_VARS, QSV_KIND, TARGET, max_jobs, mem_file_check, num_cpus,
+const QSV_POLARS_REV: &str = match option_env!("QSV_POLARS_REV") {
+    Some(rev) => rev,
+    None => "",
 };
+
+const OTHER_ENV_VARS: &[&str] = &["all_proxy", "no_proxy", "http_proxy", "https_proxy"];
 
 /// A compiled-in optional feature, as reported by `--version` and `--capabilities`.
 pub struct EnabledFeature {

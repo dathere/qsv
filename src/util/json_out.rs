@@ -5,8 +5,10 @@ use std::{
     path::Path,
 };
 
-use super::{DEFAULT_BATCH_SIZE, DerivedFile, ROW_COUNT, bytes_to_cow_str};
+use super::{DerivedFile, ROW_COUNT, bytes_to_cow_str};
 use crate::{CliResult, cmd::stats::JsonTypes, config, config::Config};
+
+pub(super) const DEFAULT_BATCH_SIZE: usize = 50_000;
 
 pub fn create_json_writer(
     output: Option<&String>,

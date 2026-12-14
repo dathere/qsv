@@ -1084,7 +1084,7 @@ fn geoconvert_geojson_reproject_non_pole_failure_still_fails() {
     );
     let mut cmd = wrk.command("geoconvert");
     cmd.args(["data.geojson", "geojson", "csv", "--to-crs", "EPSG:3857"]);
-    let stderr = wrk.output_stderr(&mut cmd);
+    let stderr = wrk.stderr_on_error(&mut cmd);
     assert!(
         stderr.contains("Cannot reproject the coordinate (0, -91)"),
         "got: {stderr}"

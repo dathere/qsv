@@ -1048,6 +1048,231 @@ fn geoconvert_geojson_to_geojsonl_every_line_is_valid() {
     }
 }
 
+fn elevation_csv(wrk: &Workdir) {
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "lat", "lon", "elev"],
+            svec!["A", "52.0", "-1.0", "100"],
+            // an empty elevation gives a 2D point
+            svec!["B", "40.7", "-74.0", ""],
+            svec!["C", "10", "10", "high"],
+        ],
+    );
+}
+
+#[test]
+fn geoconvert_csv_elevation_keeps_z() {
+    let wrk = Workdir::new("geoconvert_csv_elevation_keeps_z");
+    elevation_csv(&wrk);
+    let latlon = ["-y", "lat", "-x", "lon", "-z", "elev"];
+
+    // the elevation column is geometry, not a property
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "csv"]).args(latlon);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "geometry,name\nPOINT Z (-1 52 100),A\nPOINT(-74 40.7),B\n"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Skipped 1 of 3 rows") && stderr.contains("1 invalid coordinates"),
+        "got: {stderr}"
+    );
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "geojsonl"]).args(latlon);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let coordinates: Vec<String> = got
+        .lines()
+        .map(|line| {
+            let feature: serde_json::Value = serde_json::from_str(line).unwrap();
+            feature["geometry"]["coordinates"].to_string()
+        })
+        .collect();
+    assert_eq!(coordinates, vec!["[-1,52,100]", "[-74,40.7]"]);
+
+    // SVG is 2D, but the point must not be lost
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "svg"]).args(latlon);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert!(got.contains(r#"<path d="M -1 52 Z"/>"#), "got: {got}");
+    assert!(got.contains(r#"<path d="M -74 40.7 Z"/>"#), "got: {got}");
+}
+
+#[test]
+fn geoconvert_csv_elevation_usage_errors() {
+    let wrk = Workdir::new("geoconvert_csv_elevation_usage_errors");
+    elevation_csv(&wrk);
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "csv", "-g", "lat", "-z", "elev"]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("--elevation must be used with --latitude and --longitude"),
+        "got: {got}"
+    );
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv", "csv", "csv", "-y", "lat", "-x", "lon", "-z", "nope",
+    ]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("Elevation column 'nope' not found"),
+        "got: {got}"
+    );
+}
+
+#[test]
+fn geoconvert_csv_wkt_z_round_trips() {
+    // CSV output writes ISO WKT (POINT Z (1 2 3)), which geozero's reader -
+    // and so qsv's own CSV input - requires: it rejects POINT(1 2 3). M values
+    // are dropped, so POINT M (1 2 4) must not come out as a Z of 4.
+    let wrk = Workdir::new("geoconvert_csv_wkt_z_round_trips");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "geometry"],
+            svec!["P", "POINT Z (1 2 3)"],
+            svec!["L", "LINESTRING Z (0 0 1, 1 1 2)"],
+            svec!["G", "POLYGON Z ((0 0 1, 1 0 1, 1 1 1, 0 0 1))"],
+            svec!["M", "POINT M (1 2 4)"],
+            svec!["ZM", "POINT ZM (1 2 3 4)"],
+            svec!["flat", "POINT (8 9)"],
+        ],
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "csv", "-g", "geometry", "-o", "out.csv"]);
+    wrk.assert_success(&mut cmd);
+    let got: Vec<Vec<String>> = wrk.read_csv("out.csv");
+    // read_csv leaves out the header row
+    let expected = vec![
+        svec!["POINT Z (1 2 3)", "P"],
+        svec!["LINESTRING Z (0 0 1,1 1 2)", "L"],
+        svec!["POLYGON Z ((0 0 1,1 0 1,1 1 1,0 0 1))", "G"],
+        svec!["POINT(1 2)", "M"],
+        svec!["POINT Z (1 2 3)", "ZM"],
+        svec!["POINT(8 9)", "flat"],
+    ];
+    assert_eq!(got, expected);
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["out.csv", "csv", "csv", "-g", "geometry"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reread: Vec<Vec<String>> = csv::Reader::from_reader(output.stdout.as_slice())
+        .records()
+        .map(|r| r.unwrap().iter().map(String::from).collect())
+        .collect();
+    assert_eq!(reread, expected);
+}
+
+#[test]
+fn geoconvert_shp_z_keeps_elevation() {
+    // PointZ: "summit" (-71.3033, 44.2706, 1916.6), "shore" (-70.2553, 43.6591, 2.5)
+    let wrk = Workdir::new("geoconvert_shp_z_keeps_elevation");
+    let shp = load_shapefile(&wrk, "geoconvert_points_z");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "csv"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        "geometry,name\nPOINT Z (-71.3033 44.2706 1916.6),summit\nPOINT Z (-70.2553 43.6591 \
+         2.5),shore"
+    );
+
+    // reprojecting to UTM leaves Z unchanged
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp)
+        .args(["shp", "geojsonl", "--to-crs", "EPSG:32619"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let coordinates: Vec<String> = got
+        .lines()
+        .map(|line| {
+            let feature: serde_json::Value = serde_json::from_str(line).unwrap();
+            round_numbers(&feature["geometry"]["coordinates"].to_string(), 2)
+        })
+        .collect();
+    assert_eq!(
+        coordinates,
+        vec![
+            "[316175.00,4904508.43,1916.60]",
+            "[398782.59,4834776.50,2.50]"
+        ]
+    );
+}
+
+#[test]
+fn geoconvert_geojson_z_to_csv() {
+    let wrk = Workdir::new("geoconvert_geojson_z_to_csv");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"LineString","coordinates":[[1,2,3],[4,5,6]]}},
+{"type":"Feature","properties":{"name":"B"},"geometry":{"type":"Point","coordinates":[7,8]}}]}"#,
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "csv"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        "geometry,name\n\"LINESTRING Z (1 2 3,4 5 6)\",A\nPOINT(7 8),B"
+    );
+}
+
+#[test]
+fn geoconvert_reproject_keeps_z_across_datums() {
+    // WGS-84 -> British National Grid (OSGB36) is a datum shift. PROJ leaves Z
+    // at 100; proj4rs would make it 52.22, the height above OSGB36's ellipsoid.
+    let wrk = Workdir::new("geoconvert_reproject_keeps_z_across_datums");
+    elevation_csv(&wrk);
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv", "csv", "csv", "-y", "lat", "-x", "lon", "-z", "elev",
+    ])
+    .args(["--to-crs", "EPSG:27700"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        round_numbers(&got[1][0], 2),
+        "POINT Z (468748.56 233978.34 100.00)"
+    );
+}
+
+#[test]
+fn geoconvert_reproject_geocentric_transforms_z() {
+    // A geocentric CRS (EPSG:4978) does transform Z, and gives a 2D point one
+    // (from a height of 0). PROJ gives (3934422.7099, -68675.6039, 5002882.1466)
+    // and (1334741.3418, -4654796.2343, 4137222.7169).
+    let wrk = Workdir::new("geoconvert_reproject_geocentric_transforms_z");
+    elevation_csv(&wrk);
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args([
+        "data.csv", "csv", "csv", "-y", "lat", "-x", "lon", "-z", "elev",
+    ])
+    .args(["--to-crs", "EPSG:4978"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let got: Vec<String> = got[1..]
+        .iter()
+        .map(|row| round_numbers(&row[0], 2))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            "POINT Z (3934422.71 -68675.60 5002882.15)",
+            "POINT Z (1334741.34 -4654796.23 4137222.72)",
+        ]
+    );
+}
+
 // geoconvert_points_poles: "south" (0,-90), "origin" (0,0), "north" (45,90), "east" (10,10)
 const POLE_WARNING: &str = "Skipped 2 feature(s) with a vertex at a pole (latitude 90 or -90), \
                             which the target CRS (--to-crs) cannot represent.";

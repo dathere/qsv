@@ -66,6 +66,13 @@ projected coordinate system (e.g. NY State Plane) and no CRS option is given, ge
 warns: the coordinates are output unchanged, so they are not the WGS-84 longitude/latitude
 that GeoJSON requires. Add --to-crs EPSG:4326 to reproject them from the .prj's CRS.
 
+### Elevation
+
+Z (elevation) values are kept: from 3D WKT (POINT Z (1 2 3)), 3D GeoJSON positions,
+shapefiles with Z (PointZ, PolylineZ, ...) and CSV input's --elevation column. GeoJSON and
+GeoJSONL output them as a third position value, and CSV output as 3D WKT (POINT Z (1 2 3)).
+SVG output is 2D. M (measure) values are dropped. See REPROJECTION for how Z is reprojected.
+
 ### Reprojection
 
 The --from-crs and --to-crs options reproject coordinates from one coordinate reference
@@ -98,8 +105,14 @@ CRS's PROJ.4 parameters, not grid files, so a coordinate can differ by up to a f
 from what PROJ computes with grids. A coordinate that cannot
 be reprojected skips its row for CSV input, and fails the conversion for SHP and GeoJSON
 input - except a vertex at a pole (latitude 90 or -90) that the target CRS cannot represent
-(e.g. Antarctica in Web Mercator, EPSG:3857): its feature is skipped, with a warning. GeoJSON output in a CRS other than EPSG:4326 does not follow RFC 7946, which
-requires WGS-84 longitude/latitude.
+(e.g. Antarctica in Web Mercator, EPSG:3857): its feature is skipped, with a warning.
+GeoJSON output in a CRS other than EPSG:4326 does not follow RFC 7946, which requires
+WGS-84 longitude/latitude.
+
+Reprojection leaves Z values unchanged, as PROJ does for a horizontal CRS - including
+across datums, and with a CRS in feet: a Z value is not a horizontal coordinate. Only a
+geocentric CRS (e.g. EPSG:4978) transforms it, taking a missing Z as 0. So a height above
+sea level stays one; to convert between vertical datums, use a tool with geoid grids.
 
 Coordinates are converted as 64-bit floating point numbers, which hold 15-17 significant
 digits in all (whole and decimal digits together). A coordinate written with more digits
@@ -138,6 +151,7 @@ qsv geoconvert --help
 | &nbsp;`‑g,`<br>`‑‑geometry`&nbsp; | string | The name of the column that has WKT geometry. Alternative to --latitude and --longitude. |  |
 | &nbsp;`‑y,`<br>`‑‑latitude`&nbsp; | string | The name of the column with latitude values (northing, with a projected source CRS). |  |
 | &nbsp;`‑x,`<br>`‑‑longitude`&nbsp; | string | The name of the column with longitude values (easting, with a projected source CRS). |  |
+| &nbsp;`‑z,`<br>`‑‑elevation`&nbsp; | string | The name of the column with elevation (Z) values. Optional, with --latitude and --longitude. A row with an empty elevation gets a 2D point. |  |
 | &nbsp;`‑‑from‑crs`&nbsp; | string | The CRS of the input coordinates: EPSG:&lt;code&gt;, a PROJ string or WKT. See REPROJECTION above for defaults. |  |
 | &nbsp;`‑‑to‑crs`&nbsp; | string | The CRS to output coordinates in: EPSG:&lt;code&gt;, a PROJ string or WKT. (default: EPSG:4326) |  |
 | &nbsp;`‑l,`<br>`‑‑max‑length`&nbsp; | integer | The maximum column length in bytes when the output format is CSV. Oftentimes, the geometry column is too long to fit in a CSV file, causing other tools like Python & PostgreSQL to fail. If a column is too long, it will be truncated to the specified length and an ellipsis ("...") will be appended, so a truncated value is up to 3 bytes longer. |  |

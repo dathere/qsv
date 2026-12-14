@@ -791,7 +791,7 @@ impl<'a, P> Reproject<'a, P> {
     }
 
     /// The index to give a geometry: 0 for a top-level one. geozero's GeoJSON
-    /// reader passes a feature's index as its geometry's, and GeoJsonLineWriter
+    /// reader passes a feature's index as its geometry's, and `GeoJsonLineWriter`
     /// then writes a separating comma before every feature's geometry but the
     /// first, breaking the JSON (#5201). A feature's top-level geometry is its
     /// only one, as other readers have it.

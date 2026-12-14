@@ -428,6 +428,10 @@ polars = { version = "0.55", features = [
     "sql",
     "timezones",
 ], optional = true }
+# geoconvert --from-crs/--to-crs. Pure Rust (no PROJ C/C++ build), so it can ship in every
+# prebuilt: crs-definitions supplies EPSG codes as PROJ.4 strings, proj4wkt parses WKT/.prj.
+proj4rs = { version = "0.3", features = ["crs-definitions"], optional = true }
+proj4wkt = { version = "0.2", optional = true }
 pyo3 = { version = "0.30", features = ["auto-initialize"], optional = true }
 # yaml_serde: serde_yaml fork maintained by The YAML Organization
 # https://github.com/yaml/yaml-serde - used by the `profile` command to parse
@@ -758,6 +762,8 @@ geocode = [
     "geosuggest-utils",
     "geozero",
     "governor",
+    "proj4rs",
+    "proj4wkt",
     # multipart: used by `geocode census` batch uploads (the Census batch endpoints take a
     # multipart file). Listed explicitly, like reqwest's `query`: never rely on another
     # dependent of reqwest to enable it.

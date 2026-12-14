@@ -39,6 +39,13 @@ projected coordinate system (e.g. NY State Plane) and no CRS option is given, ge
 warns: the coordinates are output unchanged, so they are not the WGS-84 longitude/latitude
 that GeoJSON requires. Add --to-crs EPSG:4326 to reproject them from the .prj's CRS.
 
+ELEVATION
+
+Z (elevation) values are kept: from 3D WKT (POINT Z (1 2 3)), 3D GeoJSON positions,
+shapefiles with Z (PointZ, PolylineZ, ...) and CSV input's --elevation column. GeoJSON and
+GeoJSONL output them as a third position value, and CSV output as 3D WKT (POINT Z (1 2 3)).
+SVG output is 2D. M (measure) values are dropped. See REPROJECTION for how Z is reprojected.
+
 REPROJECTION
 
 The --from-crs and --to-crs options reproject coordinates from one coordinate reference
@@ -65,8 +72,14 @@ CRS's PROJ.4 parameters, not grid files, so a coordinate can differ by up to a f
 from what PROJ computes with grids. A coordinate that cannot
 be reprojected skips its row for CSV input, and fails the conversion for SHP and GeoJSON
 input - except a vertex at a pole (latitude 90 or -90) that the target CRS cannot represent
-(e.g. Antarctica in Web Mercator, EPSG:3857): its feature is skipped, with a warning. GeoJSON output in a CRS other than EPSG:4326 does not follow RFC 7946, which
-requires WGS-84 longitude/latitude.
+(e.g. Antarctica in Web Mercator, EPSG:3857): its feature is skipped, with a warning.
+GeoJSON output in a CRS other than EPSG:4326 does not follow RFC 7946, which requires
+WGS-84 longitude/latitude.
+
+Reprojection leaves Z values unchanged, as PROJ does for a horizontal CRS - including
+across datums, and with a CRS in feet: a Z value is not a horizontal coordinate. Only a
+geocentric CRS (e.g. EPSG:4978) transforms it, taking a missing Z as 0. So a height above
+sea level stays one; to convert between vertical datums, use a tool with geoid grids.
 
 Coordinates are converted as 64-bit floating point numbers, which hold 15-17 significant
 digits in all (whole and decimal digits together). A coordinate written with more digits
@@ -98,6 +111,9 @@ geoconvert options:
                                  (northing, with a projected source CRS).
     -x, --longitude <col>        The name of the column with longitude values
                                  (easting, with a projected source CRS).
+    -z, --elevation <col>        The name of the column with elevation (Z) values.
+                                 Optional, with --latitude and --longitude. A row
+                                 with an empty elevation gets a 2D point.
 
                                  REPROJECTION
     --from-crs <crs>             The CRS of the input coordinates: EPSG:<code>, a PROJ
@@ -120,17 +136,18 @@ Common options:
 "#;
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
     path::Path,
+    rc::Rc,
 };
 
 use csv::{Reader, StringRecord, Writer};
 use geozero::{
     ColumnValue, CoordDimensions, FeatureProcessor, GeomProcessor, GeozeroDatasource,
     ProcessorSink, PropertyProcessor,
-    csv::CsvWriter,
     geojson::{GeoJsonLineWriter, GeoJsonWriter},
     svg::SvgWriter,
 };
@@ -241,6 +258,7 @@ struct Args {
     arg_output_format: OutputFormat,
     flag_latitude:     Option<String>,
     flag_longitude:    Option<String>,
+    flag_elevation:    Option<String>,
     flag_from_crs:     Option<String>,
     flag_to_crs:       Option<String>,
     flag_geometry:     Option<String>,
@@ -300,22 +318,30 @@ fn create_writer(output: Option<&str>) -> CliResult<Box<dyn Write>> {
 /// Where a CSV row's geometry comes from.
 enum GeomSource {
     Wkt(usize),
-    LatLon { lat: usize, lon: usize },
+    LatLon {
+        lat:       usize,
+        lon:       usize,
+        elevation: Option<usize>,
+    },
 }
 
 impl GeomSource {
     const fn is_geometry_column(&self, idx: usize) -> bool {
         match *self {
             GeomSource::Wkt(geom) => idx == geom,
-            GeomSource::LatLon { lat, lon } => idx == lat || idx == lon,
+            GeomSource::LatLon {
+                lat,
+                lon,
+                elevation,
+            } => idx == lat || idx == lon || matches!(elevation, Some(z) if z == idx),
         }
     }
 }
 
 /// A CSV row's usable geometry.
 enum RowGeometry<'a> {
-    /// (longitude, latitude)
-    Point(f64, f64),
+    /// (longitude, latitude, elevation)
+    Point(f64, f64, Option<f64>),
     Wkt(&'a str),
 }
 
@@ -351,7 +377,11 @@ fn row_geometry<'a>(
             }
             Ok(RowGeometry::Wkt(wkt))
         },
-        GeomSource::LatLon { lat, lon } => {
+        GeomSource::LatLon {
+            lat,
+            lon,
+            elevation,
+        } => {
             let lat_str = record.get(lat).unwrap_or_default().trim();
             let lon_str = record.get(lon).unwrap_or_default().trim();
             if lat_str.is_empty() || lon_str.is_empty() {
@@ -365,16 +395,24 @@ fn row_geometry<'a>(
             if !y.is_finite() || !x.is_finite() {
                 return Err(SkipReason::Invalid);
             }
+            // An empty elevation cell gives a 2D point.
+            let z = match elevation.map(|idx| record.get(idx).unwrap_or_default().trim()) {
+                None | Some("") => None,
+                Some(z) => match z.parse::<f64>() {
+                    Ok(z) if z.is_finite() => Some(z),
+                    _ => return Err(SkipReason::Invalid),
+                },
+            };
             match transformer {
                 Some(transformer) => {
-                    transformer.convert(x, y).map_err(SkipReason::from)?;
+                    transformer.convert(x, y, z).map_err(SkipReason::from)?;
                 },
                 None if y.abs() > 90.0 || x.abs() > 180.0 => {
                     return Err(SkipReason::OutOfRange);
                 },
                 None => {},
             }
-            Ok(RowGeometry::Point(x, y))
+            Ok(RowGeometry::Point(x, y, z))
         },
     }
 }
@@ -477,6 +515,11 @@ fn open_csv_input(args: &Args) -> CliResult<CsvInput> {
     {
         return fail_clierror!("--latitude and --longitude must be used together.");
     }
+    if args.flag_elevation.is_some() && args.flag_latitude.is_none() {
+        return fail_incorrectusage_clierror!(
+            "--elevation must be used with --latitude and --longitude."
+        );
+    }
     if args.flag_geometry.is_none() && args.flag_latitude.is_none() {
         return fail_clierror!(
             "Please specify a geometry column with the --geometry option or longitude/latitude \
@@ -508,8 +551,13 @@ fn open_csv_input(args: &Args) -> CliResult<CsvInput> {
     ) {
         (Some(geometry), ..) => GeomSource::Wkt(column(geometry, "Geometry")?),
         (None, Some(lat), Some(lon)) => GeomSource::LatLon {
-            lat: column(lat, "Latitude")?,
-            lon: column(lon, "Longitude")?,
+            lat:       column(lat, "Latitude")?,
+            lon:       column(lon, "Longitude")?,
+            elevation: args
+                .flag_elevation
+                .as_deref()
+                .map(|elevation| column(elevation, "Elevation"))
+                .transpose()?,
         },
         _ => unreachable!("geometry flag combinations are validated above"),
     };
@@ -562,9 +610,12 @@ fn write_csv_features<P: FeatureProcessor>(
 
         processor.geometry_begin()?;
         match geometry {
-            RowGeometry::Point(x, y) => {
+            RowGeometry::Point(x, y, z) => {
                 processor.point_begin(0)?;
-                processor.xy(x, y, 0)?;
+                match z {
+                    Some(z) => processor.coordinate(x, y, Some(z), None, None, None, 0)?,
+                    None => processor.xy(x, y, 0)?,
+                }
                 processor.point_end(0)?;
             },
             RowGeometry::Wkt(wkt) => {
@@ -621,19 +672,30 @@ impl Transformer {
         self.from.is_latlong() && (0.0..=1e-9).contains(&(90.0 - y.abs()))
     }
 
-    fn convert(&self, x: f64, y: f64) -> Result<(f64, f64), TransformErrorKind> {
-        if !x.is_finite() || !y.is_finite() {
+    /// Reproject (x, y) and elevation `z`. Like PROJ, a horizontal CRS leaves
+    /// `z` unchanged, even across a datum shift (proj4rs would turn it into a
+    /// height above the other datum's ellipsoid); only a geocentric CRS
+    /// transforms it, and then a missing `z` is taken as 0.
+    fn convert(
+        &self,
+        x: f64,
+        y: f64,
+        z: Option<f64>,
+    ) -> Result<(f64, f64, Option<f64>), TransformErrorKind> {
+        if !x.is_finite() || !y.is_finite() || z.is_some_and(|z| !z.is_finite()) {
             return Err(TransformErrorKind::Failed);
         }
+        let geocentric = self.from.is_geocent() || self.to.is_geocent();
+        let z_in = if geocentric { z.unwrap_or(0.0) } else { 0.0 };
         let from_latlong = self.from.is_latlong();
         let mut point = if from_latlong {
             // proj4rs silently wraps an out-of-range longitude instead of failing.
             if y.abs() > 90.0 || x.abs() > 180.0 {
                 return Err(TransformErrorKind::OutOfRange);
             }
-            (x.to_radians(), y.to_radians(), 0.0)
+            (x.to_radians(), y.to_radians(), z_in)
         } else {
-            (x, y, 0.0)
+            (x, y, z_in)
         };
         proj4rs::transform::transform(&self.from, &self.to, &mut point)
             .map_err(|_| TransformErrorKind::Failed)?;
@@ -663,13 +725,15 @@ impl Transformer {
         } else {
             (output.0, output.1)
         };
+        let z = if geocentric { Some(output.2) } else { z };
         if !x.is_finite()
             || !y.is_finite()
+            || z.is_some_and(|z| !z.is_finite())
             || (self.to.is_latlong() && (y.abs() > 90.0 || x.abs() > 180.0))
         {
             return Err(TransformErrorKind::Failed);
         }
-        Ok((x, y))
+        Ok((x, y, z))
     }
 }
 
@@ -735,6 +799,232 @@ fn build_transformer(args: &Args, prj: Option<&Path>) -> CliResult<Option<Transf
     Ok(Some(Transformer { from, to }))
 }
 
+/// Whether an output writer writes the Z (elevation) of a coordinate it gets
+/// through `GeomProcessor::coordinate`. `Reproject` asks readers for Z only
+/// for one that does: the default `coordinate` discards the whole coordinate.
+trait KeepsZ {
+    const KEEPS_Z: bool;
+}
+
+impl<W: Write> KeepsZ for GeoJsonWriter<W> {
+    const KEEPS_Z: bool = true;
+}
+
+impl<W: Write> KeepsZ for GeoJsonLineWriter<W> {
+    const KEEPS_Z: bool = true;
+}
+
+impl<W: Write> KeepsZ for CsvWktWriter<W> {
+    const KEEPS_Z: bool = true;
+}
+
+/// SVG is 2D.
+impl<W: Write> KeepsZ for SvgWriter<W> {
+    const KEEPS_Z: bool = false;
+}
+
+/// A `Write` into a buffer that its owner can also read.
+#[derive(Clone, Default)]
+struct SharedBuf(Rc<RefCell<Vec<u8>>>);
+
+impl Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// CSV output: a WKT `geometry` column, then the properties, as geozero's
+/// `CsvWriter` writes them - except that a geometry with Z is ISO WKT,
+/// `POINT Z (1 2 3)`. geozero writes `POINT(1 2 3)`, which its own WKT reader
+/// (and so qsv's CSV input) rejects.
+struct CsvWktWriter<W: Write> {
+    csv:            csv::Writer<W>,
+    headers:        Vec<String>,
+    header_written: bool,
+    properties:     Vec<String>,
+    wkt:            geozero::wkt::WktWriter<SharedBuf>,
+    wkt_out:        SharedBuf,
+    has_z:          bool,
+}
+
+impl<W: Write> CsvWktWriter<W> {
+    fn new(out: W) -> Self {
+        let wkt_out = SharedBuf::default();
+        Self {
+            csv: csv::Writer::from_writer(out),
+            headers: vec!["geometry".to_string()],
+            header_written: false,
+            properties: Vec::new(),
+            wkt: geozero::wkt::WktWriter::with_dims(wkt_out.clone(), CoordDimensions::xyz()),
+            wkt_out,
+            has_z: false,
+        }
+    }
+
+    /// 0 for a row's first geometry call, so it isn't prefixed with a comma.
+    fn geometry_idx(&self, idx: usize) -> usize {
+        if self.wkt_out.0.borrow().is_empty() {
+            0
+        } else {
+            idx
+        }
+    }
+}
+
+fn csv_error(err: csv::Error) -> geozero::error::GeozeroError {
+    geozero::error::GeozeroError::IoError(io::Error::other(err))
+}
+
+/// Add ISO WKT's Z tag to every geometry type in `wkt`, as written by geozero's
+/// `WktWriter`: `POINT(1 2 3)` becomes `POINT Z (1 2 3)`, and `POINT EMPTY`
+/// `POINT Z EMPTY`. Its keywords are its only uppercase letters: f64's
+/// Display writes no exponent, and `inf`/`NaN` in lowercase.
+fn tag_wkt_z(wkt: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(wkt.len() + 8);
+    let mut i = 0;
+    while i < wkt.len() {
+        let start = i;
+        while i < wkt.len() && wkt[i].is_ascii_uppercase() {
+            i += 1;
+        }
+        if i == start {
+            out.push(wkt[i]);
+            i += 1;
+            continue;
+        }
+        let word = &wkt[start..i];
+        out.extend_from_slice(word);
+        if word != b"EMPTY" {
+            out.extend_from_slice(b" Z");
+            if wkt.get(i) == Some(&b'(') {
+                out.push(b' ');
+            }
+        }
+    }
+    out
+}
+
+impl<W: Write> FeatureProcessor for CsvWktWriter<W> {
+    fn feature_end(&mut self, _idx: u64) -> geozero::error::Result<()> {
+        if !self.header_written {
+            self.header_written = true;
+            self.csv.write_record(&self.headers).map_err(csv_error)?;
+        }
+        let wkt = std::mem::take(&mut *self.wkt_out.0.borrow_mut());
+        let geometry = if self.has_z { tag_wkt_z(&wkt) } else { wkt };
+        self.has_z = false;
+        self.csv.write_field(geometry).map_err(csv_error)?;
+        for value in &self.properties {
+            self.csv.write_field(value).map_err(csv_error)?;
+        }
+        self.csv.write_record(None::<&[u8]>).map_err(csv_error)?;
+        self.properties.clear();
+        Ok(())
+    }
+}
+
+impl<W: Write> PropertyProcessor for CsvWktWriter<W> {
+    fn property(
+        &mut self,
+        idx: usize,
+        name: &str,
+        value: &ColumnValue,
+    ) -> geozero::error::Result<bool> {
+        if !self.header_written {
+            self.headers.push(name.to_string());
+        } else if self.headers.get(idx + 1).map(String::as_str) != Some(name) {
+            return Err(geozero::error::GeozeroError::Property(format!(
+                "CSV features must all have the same columns: '{name}' is not column {}",
+                idx + 2
+            )));
+        }
+        self.properties.push(value.to_string());
+        Ok(false)
+    }
+}
+
+/// Forward `GeomProcessor` methods whose last argument is `idx` to `self.wkt`.
+macro_rules! to_wkt {
+    ($($method:ident($($arg:ident: $ty:ty),*);)*) => {
+        $(
+            fn $method(&mut self, $($arg: $ty,)* idx: usize) -> geozero::error::Result<()> {
+                let idx = self.geometry_idx(idx);
+                self.wkt.$method($($arg,)* idx)
+            }
+        )*
+    };
+}
+
+impl<W: Write> GeomProcessor for CsvWktWriter<W> {
+    to_wkt! {
+        empty_point();
+        point_begin();
+        point_end();
+        multipoint_begin(size: usize);
+        multipoint_end();
+        linestring_begin(tagged: bool, size: usize);
+        linestring_end(tagged: bool);
+        multilinestring_begin(size: usize);
+        multilinestring_end();
+        polygon_begin(tagged: bool, size: usize);
+        polygon_end(tagged: bool);
+        multipolygon_begin(size: usize);
+        multipolygon_end();
+        geometrycollection_begin(size: usize);
+        geometrycollection_end();
+        circularstring_begin(size: usize);
+        circularstring_end();
+        compoundcurve_begin(size: usize);
+        compoundcurve_end();
+        curvepolygon_begin(size: usize);
+        curvepolygon_end();
+        multicurve_begin(size: usize);
+        multicurve_end();
+        multisurface_begin(size: usize);
+        multisurface_end();
+        triangle_begin(tagged: bool, size: usize);
+        triangle_end(tagged: bool);
+        polyhedralsurface_begin(size: usize);
+        polyhedralsurface_end();
+        tin_begin(size: usize);
+        tin_end();
+    }
+
+    fn dimensions(&self) -> CoordDimensions {
+        CoordDimensions::xyz()
+    }
+
+    fn xy(&mut self, x: f64, y: f64, idx: usize) -> geozero::error::Result<()> {
+        self.wkt.xy(x, y, idx)
+    }
+
+    fn coordinate(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: Option<f64>,
+        _m: Option<f64>,
+        _t: Option<f64>,
+        _tm: Option<u64>,
+        idx: usize,
+    ) -> geozero::error::Result<()> {
+        // Only Z is kept: the WKT reader passes M even when it isn't asked for,
+        // and WktWriter would print an M with no Z as if it were Z.
+        self.has_z |= z.is_some();
+        self.wkt.coordinate(x, y, z, None, None, None, idx)
+    }
+}
+
+/// Validating CSV WKT: Z takes part in a geocentric transform.
+impl KeepsZ for ProcessorSink {
+    const KEEPS_Z: bool = true;
+}
+
 /// For a `Reproject` that drops no features.
 static NO_SKIP: BTreeSet<u64> = BTreeSet::new();
 
@@ -780,11 +1070,16 @@ impl<'a, P> Reproject<'a, P> {
         }
     }
 
-    fn convert(&mut self, x: f64, y: f64) -> geozero::error::Result<(f64, f64)> {
+    fn convert(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: Option<f64>,
+    ) -> geozero::error::Result<(f64, f64, Option<f64>)> {
         let Some(transformer) = self.transformer else {
-            return Ok((x, y));
+            return Ok((x, y, z));
         };
-        transformer.convert(x, y).map_err(|kind| {
+        transformer.convert(x, y, z).map_err(|kind| {
             self.failure.get_or_insert(TransformFailure { kind, x, y });
             geozero::error::GeozeroError::Geometry(format!("cannot reproject ({x}, {y})"))
         })
@@ -818,7 +1113,7 @@ impl<'a, P> Reproject<'a, P> {
 
 /// Run `convert` with `writer` behind a `Reproject`. A reprojection failure is
 /// reported in preference to the error it caused, or that the reader swallowed.
-fn with_reprojection<P: FeatureProcessor>(
+fn with_reprojection<P: FeatureProcessor + KeepsZ>(
     writer: &mut P,
     transformer: Option<&Transformer>,
     skip: &BTreeSet<u64>,
@@ -842,7 +1137,7 @@ impl PoleScan<'_> {
     fn check(&mut self, x: f64, y: f64) {
         if let Some(idx) = self.feature
             && self.transformer.at_pole(y)
-            && self.transformer.convert(x, y).is_err()
+            && self.transformer.convert(x, y, None).is_err()
         {
             self.found.insert(idx);
         }
@@ -967,7 +1262,7 @@ macro_rules! forward {
     };
 }
 
-impl<P: FeatureProcessor> PropertyProcessor for Reproject<'_, P> {
+impl<P: FeatureProcessor + KeepsZ> PropertyProcessor for Reproject<'_, P> {
     fn property(
         &mut self,
         idx: usize,
@@ -981,7 +1276,7 @@ impl<P: FeatureProcessor> PropertyProcessor for Reproject<'_, P> {
     }
 }
 
-impl<P: FeatureProcessor> FeatureProcessor for Reproject<'_, P> {
+impl<P: FeatureProcessor + KeepsZ> FeatureProcessor for Reproject<'_, P> {
     forward! {
         dataset_begin(name: Option<&str>);
         dataset_end();
@@ -1010,7 +1305,7 @@ impl<P: FeatureProcessor> FeatureProcessor for Reproject<'_, P> {
     }
 }
 
-impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
+impl<P: FeatureProcessor + KeepsZ> GeomProcessor for Reproject<'_, P> {
     forward_begin! {
         point_begin();
         multipoint_begin(size: usize);
@@ -1055,12 +1350,17 @@ impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
         self.inner.empty_point(idx)
     }
 
+    // Readers send Z only when asked for it (see `KeepsZ`).
     fn dimensions(&self) -> CoordDimensions {
-        self.inner.dimensions()
+        if P::KEEPS_Z {
+            CoordDimensions::xyz()
+        } else {
+            self.inner.dimensions()
+        }
     }
 
     fn multi_dim(&self) -> bool {
-        self.inner.multi_dim()
+        P::KEEPS_Z || self.inner.multi_dim()
     }
 
     fn srid(&mut self, srid: Option<i32>) -> geozero::error::Result<()> {
@@ -1079,8 +1379,13 @@ impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
         if self.skipping {
             return Ok(());
         }
-        let (x, y) = self.convert(x, y)?;
-        self.inner.xy(x, y, idx)
+        match self.convert(x, y, None)? {
+            // a geocentric target gives a 2D input a Z
+            (x, y, Some(z)) if P::KEEPS_Z => {
+                self.inner.coordinate(x, y, Some(z), None, None, None, idx)
+            },
+            (x, y, _) => self.inner.xy(x, y, idx),
+        }
     }
 
     fn coordinate(
@@ -1096,8 +1401,13 @@ impl<P: FeatureProcessor> GeomProcessor for Reproject<'_, P> {
         if self.skipping {
             return Ok(());
         }
-        let (x, y) = self.convert(x, y)?;
-        self.inner.coordinate(x, y, z, m, t, tm, idx)
+        let (x, y, z) = self.convert(x, y, z)?;
+        if P::KEEPS_Z {
+            self.inner.coordinate(x, y, z, m, t, tm, idx)
+        } else {
+            // e.g. a CSV --elevation point: SvgWriter's `coordinate` would drop it
+            self.inner.xy(x, y, idx)
+        }
     }
 }
 
@@ -1530,7 +1840,7 @@ fn convert_geojson_to_csv<W: Write>(
     transformer: Option<&Transformer>,
     skip: &BTreeSet<u64>,
 ) -> CliResult<()> {
-    let mut csv_writer = CsvWriter::new(wtr);
+    let mut csv_writer = CsvWktWriter::new(wtr);
     with_reprojection(&mut csv_writer, transformer, skip, |writer| {
         let mut ordered = FieldOrder::new(writer, geojson_property_names(geojson), true);
         geozero::geojson::GeoJson(geojson).process(&mut ordered)?;
@@ -1694,7 +2004,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     if let Some(max_len) = max_length {
                         process_csv_with_max_length(&mut wtr, max_len, |writer| {
                             with_reprojection(
-                                &mut CsvWriter::new(writer),
+                                &mut CsvWktWriter::new(writer),
                                 transformer,
                                 &skip,
                                 |w| convert_shp(reader, w, fields, true),
@@ -1702,7 +2012,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                         })?;
                     } else {
                         with_reprojection(
-                            &mut CsvWriter::new(&mut wtr),
+                            &mut CsvWktWriter::new(&mut wtr),
                             transformer,
                             &skip,
                             |w| convert_shp(reader, w, fields, true),
@@ -1753,7 +2063,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     if let Some(max_len) = max_length {
                         process_csv_with_max_length(&mut wtr, max_len, |writer| {
                             with_reprojection(
-                                &mut CsvWriter::new(writer),
+                                &mut CsvWktWriter::new(writer),
                                 transformer,
                                 &skip,
                                 |w| write_csv_features(&mut input, w, transformer, &mut stats),
@@ -1761,7 +2071,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                         })?;
                     } else {
                         with_reprojection(
-                            &mut CsvWriter::new(&mut wtr),
+                            &mut CsvWktWriter::new(&mut wtr),
                             transformer,
                             &skip,
                             |w| write_csv_features(&mut input, w, transformer, &mut stats),

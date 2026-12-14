@@ -6844,11 +6844,10 @@ fn tu_fixture(wrk: &Workdir) {
 }
 
 #[test]
-#[ignore = "regressed upstream by pola-rs/polars#30363; un-ignore when pola-rs/polars#30523 is \
-            fixed"]
 fn sqlp_count_over_limited_union() {
     // pola-rs/polars#30150: len() is no longer pushed into a sliced union.
-    // Both queries panicked in polars-expr's sum reducer on c7da28c.
+    // Both queries panicked in polars-expr's sum reducer on c7da28c, and again from
+    // 0b47007 (pola-rs/polars#30523) until qsv enabled polars' `dtype-u128` feature.
     let wrk = Workdir::new("sqlp_count_over_limited_union");
     tu_fixture(&wrk);
 
@@ -6865,6 +6864,13 @@ fn sqlp_count_over_limited_union() {
     );
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, vec![svec!["n"], svec!["5"]]);
+
+    // without LIMIT it panicked too (UInt128), on every pin before `dtype-u128`
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["t.csv", "u.csv"])
+        .arg("SELECT COUNT(*) AS n FROM (SELECT g FROM t UNION ALL SELECT g FROM u)");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["n"], svec!["8"]]);
 }
 
 #[test]

@@ -3105,7 +3105,7 @@ fn validate_single_file_rfc4180(
         // ragged row is seen.
         let valid_path = format!("{output_base}.{valid_suffix}");
         let mut valid_wtr =
-            OutputFile::csv_writer(output_source, &valid_path, "validate-valid", false)?;
+            OutputFile::csv_writer(output_source, &valid_path, "validate-valid", false, false)?;
         if has_headers {
             valid_wtr.write_byte_record(&header_record)?;
         }
@@ -3148,6 +3148,7 @@ fn validate_single_file_rfc4180(
                                 &format!("{output_base}.{invalid_suffix}"),
                                 "validate-invalid",
                                 true,
+                                true,
                             )?;
                             if has_headers {
                                 w.write_byte_record(&header_record)?;
@@ -3178,7 +3179,10 @@ fn validate_single_file_rfc4180(
             // any pre-existing `.valid` file is left untouched, consistent with JSON Schema mode
             drop(valid_wtr);
         } else {
-            // rename the temp into place atomically; only now does `.valid` appear/get replaced
+            // rename the temp into place atomically; only now does `.valid` appear/get replaced.
+            // Its check was deferred, as a clean run never replaces it; it is installed first, so
+            // failing here leaves every earlier output as it was.
+            valid_wtr.get_ref().check_replaceable()?;
             OutputFile::install_csv(valid_wtr)?;
             if let Some(w) = invalid_wtr {
                 OutputFile::install_csv(w)?;
@@ -3388,6 +3392,7 @@ fn split_invalid_records(
         &format!("{input_path}.{valid_suffix}"),
         "validate-valid",
         false,
+        true,
     )?;
     valid_wtr.write_byte_record(headers)?;
 
@@ -3398,6 +3403,7 @@ fn split_invalid_records(
         &format!("{input_path}.{invalid_suffix}"),
         "validate-invalid",
         rconfig.flexible,
+        true,
     )?;
     invalid_wtr.write_byte_record(headers)?;
 
@@ -3451,6 +3457,17 @@ fn output_dest(path: &str) -> CliResult<PathBuf> {
     Ok(dest)
 }
 
+/// `File::create` refused an output it couldn't write (e.g. read-only); so must we, rather than
+/// rename over it. Opening for write without truncating leaves the contents alone.
+fn check_replaceable(dest: &Path) -> CliResult<()> {
+    if let Err(e) = std::fs::OpenOptions::new().write(true).open(dest)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 /// A `validate` output - `.valid`, `.invalid` or the error report - built in a sibling temp and
 /// renamed into place by `install`, so a run that aborts leaves an earlier output as it was.
 /// Its mode follows the rules on `util::DerivedFile`, taken from `source`, the user's input
@@ -3467,8 +3484,14 @@ enum OutputSink {
 }
 
 impl OutputFile {
-    fn create(source: Option<&Path>, path: &str, tag: &str) -> CliResult<Self> {
+    /// `check_now`: refuse an output that can't be replaced (see `check_replaceable`) here,
+    /// before anything has been written or installed. Only an output that may never be
+    /// installed defers it, and must call `check_replaceable` before installing it.
+    fn create(source: Option<&Path>, path: &str, tag: &str, check_now: bool) -> CliResult<Self> {
         let dest = output_dest(path)?;
+        if check_now {
+            check_replaceable(&dest)?;
+        }
         let file = match source {
             Some(source) => util::DerivedFile::create(source, &dest, tag)?,
             None => util::DerivedFile::create_unsourced(&dest, tag)?,
@@ -3488,23 +3511,19 @@ impl OutputFile {
         path: &str,
         tag: &str,
         flexible: bool,
+        check_now: bool,
     ) -> CliResult<csv::Writer<Self>> {
-        let file = Self::create(source, path, tag)?;
+        let file = Self::create(source, path, tag, check_now)?;
         Ok(Config::new(Some(&path.to_string()))
             .flexible(flexible)
             .from_writer(file))
     }
 
+    fn check_replaceable(&self) -> CliResult<()> {
+        check_replaceable(&self.dest)
+    }
+
     fn install(self) -> CliResult<()> {
-        // File::create refused an output it couldn't write (e.g. read-only); so must we, rather
-        // than rename over it. Checked here, not at creation, so that an output that is never
-        // installed (a clean --split-ragged run's .valid) never needs to be writable. Opening
-        // for write without truncating leaves the contents alone.
-        if let Err(e) = std::fs::OpenOptions::new().write(true).open(&self.dest)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e.into());
-        }
         match self.sink {
             OutputSink::Plain(file) => file.install(),
             OutputSink::Snappy(enc) => enc
@@ -3550,6 +3569,7 @@ impl ErrorReport {
             source,
             &format!("{output_base}.validation-errors.tsv"),
             "validate-errors",
+            true,
         )?;
         let wtr_buffer_size = env::var("QSV_WTR_BUFFER_CAPACITY")
             .ok()

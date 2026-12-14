@@ -1798,6 +1798,65 @@ fn validate_split_ragged_clean_run_ignores_a_read_only_valid() {
     let valid: String = wrk.from_str(&wrk.path("data.csv.valid"));
     assert_eq!(valid, "earlier\n");
     assert_no_error_report_temp(&wrk);
+
+    // a ragged run would replace it, so then it is refused, before anything is replaced
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(wrk.path("data.csv.valid"))
+        .is_ok()
+    {
+        return; // root can write a read-only file
+    }
+    wrk.create_from_string("data.csv", "x,y\n1,2\n3\n");
+    let mut cmd = wrk.command("validate");
+    cmd.args(["--split-ragged", "data.csv"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+    let valid: String = wrk.from_str(&wrk.path("data.csv.valid"));
+    assert_eq!(valid, "earlier\n");
+    assert!(!wrk.path("data.csv.invalid").exists());
+    assert_no_error_report_temp(&wrk);
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_read_only_invalid_replaces_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // the refusal comes before any output is replaced, so no mix of new and old is left
+    let runs = [(true, "n,s\n1,a\n9,b\n"), (false, "n,s\n1,a\n2\n")];
+    for (schema, data) in runs {
+        let wrk = Workdir::new("validate_read_only_invalid_replaces_nothing").flexible(true);
+        wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+        wrk.create_from_string("data.csv", data);
+        wrk.create_from_string("data.csv.valid", "earlier\n");
+        wrk.create_from_string("data.csv.invalid", "earlier\n");
+        std::fs::set_permissions(
+            wrk.path("data.csv.invalid"),
+            std::fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(wrk.path("data.csv.invalid"))
+            .is_ok()
+        {
+            return; // root can write a read-only file
+        }
+
+        let mut cmd = wrk.command("validate");
+        if schema {
+            cmd.args(["data.csv", "schema.json"]);
+        } else {
+            cmd.args(["--split-ragged", "data.csv"]);
+        }
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+
+        let valid: String = wrk.from_str(&wrk.path("data.csv.valid"));
+        assert_eq!(valid, "earlier\n", "schema: {schema}");
+        assert_no_error_report_temp(&wrk);
+    }
 }
 
 #[test]

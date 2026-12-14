@@ -151,6 +151,17 @@ impl DerivedFile {
     /// `source` as described on the type. `tag` names the temp (`.qsv-<tag>-<pid>-<seq>.tmp`)
     /// so a stray is attributable to the artifact that left it.
     pub fn create(source: &Path, dest: &Path, tag: &str) -> CliResult<Self> {
+        Self::create_from(Some(source), dest, tag)
+    }
+
+    /// Like `create`, for an artifact with no source file to take a mode from (piped stdin):
+    /// rule 1 alone applies, so a new artifact gets the umask default and a replaced one keeps
+    /// its mode.
+    pub fn create_unsourced(dest: &Path, tag: &str) -> CliResult<Self> {
+        Self::create_from(None, dest, tag)
+    }
+
+    fn create_from(source: Option<&Path>, dest: &Path, tag: &str) -> CliResult<Self> {
         let dir = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -162,8 +173,14 @@ impl DerivedFile {
         let (create_mode, target_mode, source_gid, source_group_as_other) = {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-            let src = std::fs::metadata(source)?;
-            let input_mode = src.permissions().mode() & 0o777;
+            let (input_mode, source_gid) = match source {
+                Some(source) => {
+                    let src = std::fs::metadata(source)?;
+                    (src.permissions().mode() & 0o777, Some(src.gid()))
+                },
+                // nothing to intersect with, and no group to compare against
+                None => (0o777, None),
+            };
             let base_mode = match std::fs::metadata(dest) {
                 // refreshing: start from the mode the user left on the artifact. No probe needed.
                 Ok(existing) => existing.permissions().mode() & 0o777,
@@ -176,7 +193,7 @@ impl DerivedFile {
             (
                 (base_mode & input_mode) & 0o700,
                 base_mode & input_mode,
-                src.gid(),
+                source_gid,
                 // the source's GROUP bits shifted into the OTHER position - rule 4
                 (input_mode & 0o070) >> 3,
             )
@@ -243,7 +260,7 @@ impl DerivedFile {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
             let meta = derived.file.metadata()?;
-            let allowed = if meta.gid() == source_gid {
+            let allowed = if source_gid.is_none_or(|gid| meta.gid() == gid) {
                 target_mode
             } else {
                 target_mode & (0o700 | source_group_as_other)

@@ -1487,7 +1487,7 @@ fn assert_no_error_report_temp(wrk: &Workdir) {
         .filter(|e| {
             e.file_name()
                 .to_string_lossy()
-                .starts_with(".qsv-validate-errors-")
+                .starts_with(".qsv-validate-")
         })
         .collect();
     assert!(strays.is_empty(), "stray temp files: {strays:?}");
@@ -1565,10 +1565,13 @@ fn validate_read_error_keeps_earlier_error_report() {
 fn validate_replaced_error_report_keeps_its_mode() {
     use std::os::unix::fs::PermissionsExt;
 
-    for mode in [0o600, 0o666] {
+    // a replaced report keeps its mode, but never beyond the source's (0644 here)
+    for (mode, expected) in [(0o600, 0o600), (0o666, 0o644)] {
         let wrk = Workdir::new("validate_replaced_error_report_keeps_its_mode");
         wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
         wrk.create_from_string("data.csv", "n,s\n1,a\n9,b\n");
+        std::fs::set_permissions(wrk.path("data.csv"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
         let report_path = wrk.path("data.csv.validation-errors.tsv");
         wrk.create_from_string("data.csv.validation-errors.tsv", "earlier report\n");
         std::fs::set_permissions(&report_path, std::fs::Permissions::from_mode(mode)).unwrap();
@@ -1587,7 +1590,7 @@ fn validate_replaced_error_report_keeps_its_mode() {
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(got, mode, "report mode {got:o}, expected {mode:o}");
+        assert_eq!(got, expected, "report mode {got:o}, expected {expected:o}");
     }
 }
 
@@ -1652,6 +1655,102 @@ fn validate_symlinked_error_report_writes_its_target() {
         );
         assert_no_error_report_temp(&wrk);
     }
+}
+
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_outputs_no_wider_than_source() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // (JSON Schema mode?, data); both write .valid, .invalid and the report
+    let runs = [(true, "n,s\n1,a\n9,b\n"), (false, "n,s\n1,a\n2\n")];
+    for (schema, data) in runs {
+        for source_mode in [0o600, 0o644] {
+            for replacing in [false, true] {
+                let wrk = Workdir::new("validate_outputs_no_wider_than_source").flexible(true);
+                wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+                wrk.create_from_string("data.csv", data);
+                std::fs::set_permissions(
+                    wrk.path("data.csv"),
+                    std::fs::Permissions::from_mode(source_mode),
+                )
+                .unwrap();
+                let outputs = [
+                    "data.csv.valid",
+                    "data.csv.invalid",
+                    "data.csv.validation-errors.tsv",
+                ];
+                if replacing {
+                    for output in outputs {
+                        wrk.create_from_string(output, "earlier\n");
+                        std::fs::set_permissions(
+                            wrk.path(output),
+                            std::fs::Permissions::from_mode(0o644),
+                        )
+                        .unwrap();
+                    }
+                }
+
+                let mut cmd = wrk.command("validate");
+                if schema {
+                    cmd.args(["data.csv", "schema.json"]);
+                } else {
+                    cmd.args(["--split-ragged", "data.csv"]);
+                }
+                wrk.assert_err(&mut cmd);
+
+                for output in outputs {
+                    let got = mode_of(&wrk.path(output));
+                    let case = format!(
+                        "{output} (schema: {schema}, source {source_mode:o}, replacing: \
+                         {replacing})"
+                    );
+                    assert_eq!(got & !source_mode, 0, "{case}: mode {got:o}");
+                    if replacing {
+                        assert_eq!(got, 0o644 & source_mode, "{case}: mode {got:o}");
+                    }
+                }
+                assert_no_error_report_temp(&wrk);
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_stdin_outputs_keep_their_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // stdin has no file to take a mode from; its spool is ours, not the user's
+    let wrk = Workdir::new("validate_stdin_outputs_keep_their_mode");
+    wrk.create_from_string("schema.json", STREAMED_REPORT_SCHEMA);
+    let outputs = [
+        "stdin.csv.valid",
+        "stdin.csv.invalid",
+        "stdin.csv.validation-errors.tsv",
+    ];
+    for output in outputs {
+        wrk.create_from_string(output, "earlier\n");
+        std::fs::set_permissions(wrk.path(output), std::fs::Permissions::from_mode(0o666)).unwrap();
+    }
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["-", "schema.json"]);
+    let output = output_with_stdin(&mut cmd, b"n,s\n1,a\n9,b\n");
+    assert!(!output.status.success());
+
+    for output in outputs {
+        let got = mode_of(&wrk.path(output));
+        assert_eq!(got, 0o666, "{output}: mode {got:o}");
+    }
+    let invalid: String = wrk.from_str(&wrk.path("stdin.csv.invalid"));
+    assert_eq!(invalid, "n,s\n9,b\n");
 }
 
 #[test]

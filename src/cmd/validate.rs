@@ -2222,6 +2222,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     } else {
         input_path.to_string_lossy().to_string()
     };
+    // the file the outputs take their mode from; the stdin spool is ours, not the user's
+    let output_source = (!stdin_input).then_some(input_path.as_path());
 
     let mut rconfig = Config::new(Some(&input_path.to_string_lossy().to_string()))
         .no_headers_flag(args.flag_no_headers)
@@ -2548,7 +2550,7 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
             let row_number_string = simdutf8::basic::from_utf8(&record[record.len() - 1]).unwrap();
             let report = match error_report.as_mut() {
                 Some(report) => report,
-                None => error_report.insert(ErrorReport::create(&output_base)?),
+                None => error_report.insert(ErrorReport::create(output_source, &output_base)?),
             };
             report.write_row(row_number_string, &field_errors)?;
             if let Some(sarif_results) = sarif_results.as_mut() {
@@ -2655,6 +2657,7 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
 
         split_invalid_records(
             &rconfig,
+            output_source,
             &valid_flags[..],
             &headers,
             &input_path,
@@ -2836,6 +2839,7 @@ fn validate_rfc4180_mode(args: &Args) -> CliResult<()> {
             &valid_suffix,
             &invalid_suffix,
             &output_base,
+            permission_source(&source),
         );
         // remove_dir only removes an empty folder, so this never removes split files
         for dir in &created_dirs {
@@ -3002,6 +3006,7 @@ fn validate_single_file_rfc4180(
     valid_suffix: &str,
     invalid_suffix: &str,
     output_base: &str,
+    output_source: Option<&Path>,
 ) -> CliResult<u64> {
     // first, let's validate the header row
     let mut header_msg = String::new();
@@ -3092,42 +3097,19 @@ fn validate_single_file_rfc4180(
             ByteRecord::new()
         };
 
-        // Stream valid rows to a temp file in the target directory, then rename it into
-        // `<output_base>.<valid_suffix>` only if we actually quarantine a ragged row. This way a
-        // clean file never truncates or deletes a pre-existing `.valid` file (matching JSON Schema
-        // mode's "no output when all valid"), and an aborted run leaves no stray files — the
-        // NamedTempFile removes itself on drop. The `.invalid` writer and error report are likewise
-        // created lazily, only once the first ragged row is seen.
+        // Stream valid rows to a temp `OutputFile`, renamed into `<output_base>.<valid_suffix>`
+        // only if we actually quarantine a ragged row. This way a clean file never truncates or
+        // deletes a pre-existing `.valid` file (matching JSON Schema mode's "no output when all
+        // valid"), and an aborted run leaves no stray files - the temp is removed on drop. The
+        // `.invalid` writer and error report are likewise created lazily, only once the first
+        // ragged row is seen.
         let valid_path = format!("{output_base}.{valid_suffix}");
-        let valid_dir = std::path::Path::new(&valid_path)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map_or_else(
-                || std::path::PathBuf::from("."),
-                std::path::Path::to_path_buf,
-            );
-        let valid_tmp = tempfile::Builder::new()
-            .prefix(".qsv-validate-")
-            .tempfile_in(&valid_dir)?;
-        // clone the temp file's handle so `valid_tmp` still owns the NamedTempFile for persist().
-        // Mirror Config::writer()'s io_writer(): snappy-compress the temp when the final path is
-        // `.sz` (e.g. `--valid csv.sz`), so the valid output stays consistent with the invalid
-        // writer (which goes through Config::writer()).
-        let valid_cfg = Config::new(Some(&valid_path));
-        let valid_handle = valid_tmp.as_file().try_clone()?;
-        // use the unconditional `is_snappy_extension` helper rather than `Config::is_snappy()`,
-        // which is `#[cfg(feature = "polars")]`-gated and would break non-polars builds (qsvlite).
-        let valid_sink: Box<dyn std::io::Write + 'static> =
-            if crate::config::is_snappy_extension(std::path::Path::new(&valid_path)) {
-                Box::new(snap::write::FrameEncoder::new(valid_handle))
-            } else {
-                Box::new(valid_handle)
-            };
-        let mut valid_wtr = valid_cfg.from_writer(valid_sink);
+        let mut valid_wtr =
+            OutputFile::csv_writer(output_source, &valid_path, "validate-valid", false)?;
         if has_headers {
             valid_wtr.write_byte_record(&header_record)?;
         }
-        let mut invalid_wtr: Option<csv::Writer<Box<dyn std::io::Write + 'static>>> = None;
+        let mut invalid_wtr: Option<csv::Writer<OutputFile>> = None;
 
         // expected width = header count, or (with --no-headers) the first data record's width
         let mut expected_len = header_len; // 0 until first record sets it when --no-headers
@@ -3161,10 +3143,12 @@ fn validate_single_file_rfc4180(
                         // lazily create the invalid writer on the first ragged row; it must be
                         // flexible since ragged rows vary in width
                         if invalid_wtr.is_none() {
-                            let mut w =
-                                Config::new(Some(&format!("{output_base}.{invalid_suffix}")))
-                                    .flexible(true)
-                                    .writer()?;
+                            let mut w = OutputFile::csv_writer(
+                                output_source,
+                                &format!("{output_base}.{invalid_suffix}"),
+                                "validate-invalid",
+                                true,
+                            )?;
                             if has_headers {
                                 w.write_byte_record(&header_record)?;
                             }
@@ -3189,21 +3173,17 @@ fn validate_single_file_rfc4180(
             }
         }
 
-        valid_wtr.flush()?;
-        drop(valid_wtr); // release the cloned handle before persisting/dropping the temp (Windows)
         if split_count == 0 {
-            // clean file: drop the temp (NamedTempFile removes it) so no output is produced and
+            // clean file: dropping the writer removes the temp, so no output is produced and
             // any pre-existing `.valid` file is left untouched, consistent with JSON Schema mode
-            drop(valid_tmp);
+            drop(valid_wtr);
         } else {
             // rename the temp into place atomically; only now does `.valid` appear/get replaced
-            valid_tmp
-                .persist(&valid_path)
-                .map_err(|e| CliError::Other(format!("Cannot write {valid_path}: {e}")))?;
-            if let Some(mut w) = invalid_wtr {
-                w.flush()?;
+            OutputFile::install_csv(valid_wtr)?;
+            if let Some(w) = invalid_wtr {
+                OutputFile::install_csv(w)?;
             }
-            write_error_report(output_base, error_messages)?;
+            write_error_report(output_source, output_base, error_messages)?;
         }
 
         if !quiet {
@@ -3391,6 +3371,7 @@ Alternatively, transcode your data to UTF-8 first using `iconv` or `recode`."
 /// Only called when there is at least one invalid record.
 fn split_invalid_records(
     rconfig: &Config,
+    source: Option<&Path>,
     valid_flags: &BitSlice,
     headers: &ByteRecord,
     input_path: &str,
@@ -3402,15 +3383,22 @@ fn split_invalid_records(
     let mut split_row_num: usize = 0;
 
     // prepare output writers
-    let mut valid_wtr =
-        Config::new(Some(input_path.to_owned() + "." + valid_suffix).as_ref()).writer()?;
+    let mut valid_wtr = OutputFile::csv_writer(
+        source,
+        &format!("{input_path}.{valid_suffix}"),
+        "validate-valid",
+        false,
+    )?;
     valid_wtr.write_byte_record(headers)?;
 
     // the invalid writer must be flexible when quarantining ragged rows (--split-ragged),
     // since those rows have field counts that differ from the header width.
-    let mut invalid_wtr = Config::new(Some(input_path.to_owned() + "." + invalid_suffix).as_ref())
-        .flexible(rconfig.flexible)
-        .writer()?;
+    let mut invalid_wtr = OutputFile::csv_writer(
+        source,
+        &format!("{input_path}.{invalid_suffix}"),
+        "validate-invalid",
+        rconfig.flexible,
+    )?;
     invalid_wtr.write_byte_record(headers)?;
 
     let mut rdr = rconfig.reader()?;
@@ -3432,77 +3420,136 @@ fn split_invalid_records(
         split_row_num += 1;
     }
 
-    valid_wtr.flush()?;
-    invalid_wtr.flush()?;
-
-    Ok(())
+    OutputFile::install_csv(valid_wtr)?;
+    OutputFile::install_csv(invalid_wtr)
 }
 
-/// The `.validation-errors.tsv` report of a JSON Schema run, streamed to a sibling temp as rows
-/// fail and renamed into place by `install` once the run gets that far. Its messages are never
-/// all held in memory, and a run that aborts leaves an earlier report as it was rather than a
-/// partial one: the temp is removed when this is dropped uninstalled.
+/// The user's file a `--split-ragged` input came from, which its outputs take their mode from:
+/// the archive for a zip entry, the `.sz` file for a decompressed one, and none for stdin.
+fn permission_source(source: &InputSource) -> Option<&Path> {
+    match source {
+        InputSource::Stdin => None,
+        InputSource::File(p) | InputSource::Snappy(p) => Some(p),
+        InputSource::ZipEntry { archive, .. } => Some(archive),
+    }
+}
+
+/// Where an output named `path` is written. `File::create` used to write these in place, and
+/// two of its behaviours are kept although they are now renamed into place: a symlinked output
+/// has its target replaced, not the link (a dangling one creates its target), and an output
+/// that can't be opened for writing (e.g. read-only) is an error rather than replaced.
+fn output_dest(path: &str) -> CliResult<PathBuf> {
+    let mut dest = PathBuf::from(path);
+    if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+        dest = match std::fs::canonicalize(&dest) {
+            Ok(target) => target,
+            Err(_) => {
+                let target = std::fs::read_link(&dest)?;
+                dest.parent().unwrap_or_else(|| Path::new("")).join(target)
+            },
+        };
+    }
+    // opening for write without truncating leaves the contents alone
+    if let Err(e) = std::fs::OpenOptions::new().write(true).open(&dest)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    Ok(dest)
+}
+
+/// A `validate` output - `.valid`, `.invalid` or the error report - built in a sibling temp and
+/// renamed into place by `install`, so a run that aborts leaves an earlier output as it was.
+/// Its mode follows the rules on `util::DerivedFile`, taken from `source`, the user's input
+/// file: these hold the input's rows and values, so a private CSV must not yield readable
+/// outputs (#4619). With no source (stdin) a new output gets the umask default.
+enum OutputFile {
+    Plain(util::DerivedFile),
+    Snappy(Box<snap::write::FrameEncoder<util::DerivedFile>>),
+}
+
+impl OutputFile {
+    fn create(source: Option<&Path>, path: &str, tag: &str) -> CliResult<Self> {
+        let dest = output_dest(path)?;
+        let file = match source {
+            Some(source) => util::DerivedFile::create(source, &dest, tag)?,
+            None => util::DerivedFile::create_unsourced(&dest, tag)?,
+        };
+        // as Config::writer() does for a `.sz` output path
+        Ok(if crate::config::is_snappy_extension(Path::new(path)) {
+            Self::Snappy(Box::new(snap::write::FrameEncoder::new(file)))
+        } else {
+            Self::Plain(file)
+        })
+    }
+
+    /// A CSV writer for the output, configured as `Config::writer()` would for `path`.
+    fn csv_writer(
+        source: Option<&Path>,
+        path: &str,
+        tag: &str,
+        flexible: bool,
+    ) -> CliResult<csv::Writer<Self>> {
+        let file = Self::create(source, path, tag)?;
+        Ok(Config::new(Some(&path.to_string()))
+            .flexible(flexible)
+            .from_writer(file))
+    }
+
+    fn install(self) -> CliResult<()> {
+        match self {
+            Self::Plain(file) => file.install(),
+            Self::Snappy(enc) => enc
+                .into_inner()
+                .map_err(snap::write::IntoInnerError::into_error)?
+                .install(),
+        }
+    }
+
+    fn install_csv(wtr: csv::Writer<Self>) -> CliResult<()> {
+        // into_inner flushes; a dropped writer would swallow a failed flush
+        wtr.into_inner()
+            .map_err(csv::IntoInnerError::into_error)?
+            .install()
+    }
+}
+
+impl Write for OutputFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(file) => file.write(buf),
+            Self::Snappy(enc) => enc.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(file) => file.flush(),
+            Self::Snappy(enc) => enc.flush(),
+        }
+    }
+}
+
+/// The `.validation-errors.tsv` report, an `OutputFile`. A JSON Schema run streams it as rows
+/// fail, so its messages are never all held in memory.
 struct ErrorReport {
-    wtr:  BufWriter<tempfile::NamedTempFile>,
-    dest: PathBuf,
+    wtr: BufWriter<OutputFile>,
 }
 
 impl ErrorReport {
-    fn create(output_base: &str) -> CliResult<Self> {
-        let mut dest = PathBuf::from(format!("{output_base}.validation-errors.tsv"));
-        // File::create wrote through a symlinked report; replace its target, not the link
-        if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
-            dest = match std::fs::canonicalize(&dest) {
-                Ok(target) => target,
-                // dangling: File::create would have created the target
-                Err(_) => {
-                    let target = std::fs::read_link(&dest)?;
-                    dest.parent().unwrap_or_else(|| Path::new("")).join(target)
-                },
-            };
-        }
-        // File::create refused a report it couldn't write (e.g. read-only); so must we, rather
-        // than rename over it. Opening for write without truncating leaves its contents alone.
-        if let Err(e) = std::fs::OpenOptions::new().write(true).open(&dest)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e.into());
-        }
-        let dir = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut builder = tempfile::Builder::new();
-        builder.prefix(".qsv-validate-errors-");
-        // Give the report the mode File::create used to: a new one gets 0666 & !umask
-        // (tempfile's own default is 0600), and one being replaced keeps its own mode, which
-        // truncating it in place used to keep. The temp is created at that mode, so the data it
-        // holds is never readable more widely than the report it replaces.
-        #[cfg(unix)]
-        let existing_mode = {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
-            let existing_mode = std::fs::metadata(&dest).ok().map(|m| m.mode() & 0o7777);
-            builder.permissions(std::fs::Permissions::from_mode(
-                existing_mode.unwrap_or(0o666),
-            ));
-            existing_mode
-        };
-        let tmp = builder.tempfile_in(dir)?;
-        // the umask applied at creation may have narrowed an existing report's mode;
-        // File::create left it exactly as it was
-        #[cfg(unix)]
-        if let Some(mode) = existing_mode {
-            use std::os::unix::fs::PermissionsExt;
-            tmp.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(mode))?;
-        }
+    fn create(source: Option<&Path>, output_base: &str) -> CliResult<Self> {
+        let file = OutputFile::create(
+            source,
+            &format!("{output_base}.validation-errors.tsv"),
+            "validate-errors",
+        )?;
         let wtr_buffer_size = env::var("QSV_WTR_BUFFER_CAPACITY")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_WTR_BUFFER_CAPACITY);
-        let mut wtr = BufWriter::with_capacity(wtr_buffer_size, tmp);
+        let mut wtr = BufWriter::with_capacity(wtr_buffer_size, file);
         wtr.write_all(b"row_number\tfield\terror\n")?;
-        Ok(Self { wtr, dest })
+        Ok(Self { wtr })
     }
 
     fn write_row(&mut self, row_number: &str, field_errors: &[FieldError]) -> std::io::Result<()> {
@@ -3518,41 +3565,26 @@ impl ErrorReport {
     }
 
     fn install(self) -> CliResult<()> {
-        let Self { wtr, dest } = self;
         // into_inner flushes; a dropped BufWriter would swallow a failed flush
-        let tmp = wtr
+        self.wtr
             .into_inner()
-            .map_err(std::io::IntoInnerError::into_error)?;
-        tmp.persist(&dest).map_err(|e| {
-            CliError::Other(format!("Cannot write {}: {}", dest.display(), e.error))
-        })?;
-        Ok(())
+            .map_err(std::io::IntoInnerError::into_error)?
+            .install()
     }
 }
 
-fn write_error_report(input_path: &str, validation_error_messages: Vec<String>) -> CliResult<()> {
-    let wtr_capacitys = env::var("QSV_WTR_BUFFER_CAPACITY")
-        .unwrap_or_else(|_| DEFAULT_WTR_BUFFER_CAPACITY.to_string());
-    let wtr_buffer_size: usize = wtr_capacitys.parse().unwrap_or(DEFAULT_WTR_BUFFER_CAPACITY);
-
-    let output_file = File::create(input_path.to_owned() + ".validation-errors.tsv")?;
-
-    let mut output_writer = BufWriter::with_capacity(wtr_buffer_size, output_file);
-
-    output_writer.write_all(b"row_number\tfield\terror\n")?;
-
-    // write out error report
+/// Writes the `--split-ragged` error report from its preformatted `row\tfield\terror` lines.
+fn write_error_report(
+    source: Option<&Path>,
+    output_base: &str,
+    validation_error_messages: Vec<String>,
+) -> CliResult<()> {
+    let mut report = ErrorReport::create(source, output_base)?;
     for error_msg in validation_error_messages {
-        output_writer.write_all(error_msg.as_bytes())?;
-        // since writer is buffered, it's more efficient to do additional write than append Newline
-        // to message
-        output_writer.write_all(b"\n")?;
+        report.wtr.write_all(error_msg.as_bytes())?;
+        report.wtr.write_all(b"\n")?;
     }
-
-    // flush error report; file gets closed automagically when out-of-scope
-    output_writer.flush()?;
-
-    Ok(())
+    report.install()
 }
 
 /// One failed check on a row: the column, the SARIF rule it maps to and the message.

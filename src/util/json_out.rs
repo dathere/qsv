@@ -371,11 +371,7 @@ pub fn csv_to_json_array_writer<W: Write>(
 
 /// get the optimal batch size
 /// if CSV is not indexed and `ROW_COUNT` is not set, return `DEFAULT_BATCH_SIZE`
-/// if `batch_size` is 0, return the number of rows in the CSV, effectively disabling batching
-/// if `batch_size` is 1, force `batch_size` to be set to "`optimal_size`", even though
-/// its not recommended (number of rows is too small for parallel processing)
-/// if `batch_size` is equal to `DEFAULT_BATCH_SIZE`, return the `optimal_size`
-/// failing everything above, return the requested `batch_size`
+/// otherwise see `batch_size_for_rows`
 #[inline]
 pub fn optimal_batch_size(rconfig: &Config, batch_size: usize, num_jobs: usize) -> usize {
     if batch_size > 1 && batch_size < DEFAULT_BATCH_SIZE {
@@ -395,21 +391,24 @@ pub fn optimal_batch_size(rconfig: &Config, batch_size: usize, num_jobs: usize) 
         },
     };
 
+    batch_size_for_rows(num_rows, batch_size, num_jobs)
+}
+
+/// the batch size for a CSV of `num_rows` rows
+/// if `batch_size` is 0, return `num_rows`, effectively disabling batching
+/// if `batch_size` is 1, or `DEFAULT_BATCH_SIZE` for a CSV with more rows than that,
+/// split the rows evenly across the jobs, but never beyond `DEFAULT_BATCH_SIZE`
+/// failing everything above, return the requested `batch_size`
+#[inline]
+pub fn batch_size_for_rows(num_rows: usize, batch_size: usize, num_jobs: usize) -> usize {
     if batch_size == 0 {
-        // disable batching, handle all rows in one batch
         num_rows
     } else if (num_rows > DEFAULT_BATCH_SIZE && (batch_size == DEFAULT_BATCH_SIZE))
         || batch_size == 1
     {
-        // the optimal batch size is the number of rows divided by the number of jobs
-        if num_rows.is_multiple_of(num_jobs) {
-            // there is no remainder as num_rows is divisible by num_jobs
-            num_rows / num_jobs
-        } else {
-            // there is a remainder, we add 1 to the batch size
-            // this is to ensure that all rows are processed
-            (num_rows / num_jobs) + 1
-        }
+        // A batch is held in memory whole, so an uncapped share grows with the file:
+        // with --jobs 1 it is the entire file. Larger batches don't run any faster.
+        num_rows.div_ceil(num_jobs).min(DEFAULT_BATCH_SIZE)
     } else {
         batch_size
     }

@@ -1300,3 +1300,37 @@ fn load_valid_pschema_honors_freshness() {
     assert!(!super::pschema_is_current(&input, &schema_file));
     assert!(super::load_valid_pschema(&input).unwrap().is_none());
 }
+
+// a batch is held in memory whole, so the automatic size must not grow with the file:
+// with --jobs 1 it used to be the entire file
+#[test]
+fn batch_size_for_rows_is_capped() {
+    use super::{DEFAULT_BATCH_SIZE, batch_size_for_rows};
+    assert_eq!(
+        batch_size_for_rows(1_000_000, DEFAULT_BATCH_SIZE, 1),
+        DEFAULT_BATCH_SIZE
+    );
+    assert_eq!(
+        batch_size_for_rows(4_000_000, DEFAULT_BATCH_SIZE, 16),
+        DEFAULT_BATCH_SIZE
+    );
+    // an even split below the cap is kept, rounded up so no row is left over
+    assert_eq!(batch_size_for_rows(100_001, DEFAULT_BATCH_SIZE, 4), 25_001);
+    // --batch 1 forces the split even for a small CSV
+    assert_eq!(batch_size_for_rows(100, 1, 16), 7);
+    assert_eq!(batch_size_for_rows(1_000_000, 1, 1), DEFAULT_BATCH_SIZE);
+}
+
+#[test]
+fn batch_size_for_rows_explicit_sizes() {
+    use super::{DEFAULT_BATCH_SIZE, batch_size_for_rows};
+    // --batch 0 still loads every row in one batch
+    assert_eq!(batch_size_for_rows(1_000_000, 0, 1), 1_000_000);
+    // an explicit size above the default is honoured
+    assert_eq!(batch_size_for_rows(1_000_000, 200_000, 1), 200_000);
+    // the default on a CSV no larger than it is left alone
+    assert_eq!(
+        batch_size_for_rows(50_000, DEFAULT_BATCH_SIZE, 16),
+        DEFAULT_BATCH_SIZE
+    );
+}

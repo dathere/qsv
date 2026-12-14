@@ -698,6 +698,54 @@ fn geoconvert_csv_reproject_state_plane_to_geojson() {
 }
 
 #[test]
+fn geoconvert_csv_reproject_wkt_crs_matches_epsg() {
+    // --from-crs as WKT: an ESRI .prj's NY State Plane (EPSG:2263) definition.
+    let wrk = Workdir::new("geoconvert_csv_reproject_wkt_crs_matches_epsg");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["name", "easting", "northing"],
+            svec!["Manhattan", "984000", "204000"],
+        ],
+    );
+    let prj = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/test/geoconvert_points_nysp.prj"),
+    )
+    .unwrap();
+    assert!(prj.starts_with("PROJCS["), "got: {prj}");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.csv", "csv", "csv", "-x", "easting", "-y", "northing"])
+        .args(["--from-crs", &prj]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(round_numbers(&got[1][0], 6), "POINT(-74.000902 40.726610)");
+}
+
+#[test]
+fn geoconvert_shp_reproject_to_svg() {
+    let wrk = Workdir::new("geoconvert_shp_reproject_to_svg");
+    let shp = load_shapefile(&wrk, "geoconvert_points_wgs84");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "svg", "--to-crs", "EPSG:3857"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let paths: Vec<String> = got
+        .lines()
+        .filter(|line| line.starts_with("<path"))
+        .map(|line| round_numbers(line, 2))
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            r#"<path d="M -8234436.32 4980401.41 Z"/>"#,
+            r#"<path d="M -8231430.69 4964991.48 Z"/>"#,
+            r#"<path d="M -8214810.69 4972333.51 Z"/>"#,
+        ]
+    );
+}
+
+#[test]
 fn geoconvert_csv_reproject_wkt_utm_to_csv() {
     // lowercase epsg: prefix, and every vertex of a LINESTRING is reprojected
     let wrk = Workdir::new("geoconvert_csv_reproject_wkt_utm_to_csv");

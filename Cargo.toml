@@ -379,9 +379,9 @@ polars = { version = "0.55", features = [
     "dtype-i16",
     "dtype-u8",
     "dtype-u16",
-    # Polars sums a UInt128 column for COUNT(*) over a UNION ALL with LIMIT
-    # (pola-rs/polars#30523); without dtype-u128, that sqlp query panics with
-    # "not implemented for dtype UInt128".
+    # Polars sums a UInt128 column for COUNT(*) over a UNION ALL, with or without
+    # LIMIT (pola-rs/polars#30523); without dtype-u128, those sqlp queries panic
+    # with "not implemented for dtype UInt128".
     "dtype-u128",
     "dtype-date",
     "dtype-datetime",

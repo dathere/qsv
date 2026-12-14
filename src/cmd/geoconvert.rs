@@ -850,6 +850,8 @@ struct CsvWktWriter<W: Write> {
     wkt:            geozero::wkt::WktWriter<SharedBuf>,
     wkt_out:        SharedBuf,
     has_z:          bool,
+    /// The feature also has a coordinate without Z.
+    has_2d:         bool,
 }
 
 impl<W: Write> CsvWktWriter<W> {
@@ -863,6 +865,7 @@ impl<W: Write> CsvWktWriter<W> {
             wkt: geozero::wkt::WktWriter::with_dims(wkt_out.clone(), CoordDimensions::xyz()),
             wkt_out,
             has_z: false,
+            has_2d: false,
         }
     }
 
@@ -880,16 +883,35 @@ fn csv_error(err: csv::Error) -> geozero::error::GeozeroError {
     geozero::error::GeozeroError::IoError(io::Error::other(err))
 }
 
+/// The geometry type keywords that `tag_wkt_z` tags.
+const WKT_TYPES: [&[u8]; 15] = [
+    b"POINT",
+    b"LINESTRING",
+    b"POLYGON",
+    b"MULTIPOINT",
+    b"MULTILINESTRING",
+    b"MULTIPOLYGON",
+    b"GEOMETRYCOLLECTION",
+    b"CIRCULARSTRING",
+    b"COMPOUNDCURVE",
+    b"CURVEPOLYGON",
+    b"MULTICURVE",
+    b"MULTISURFACE",
+    b"TRIANGLE",
+    b"POLYHEDRALSURFACE",
+    b"TIN",
+];
+
 /// Add ISO WKT's Z tag to every geometry type in `wkt`, as written by geozero's
 /// `WktWriter`: `POINT(1 2 3)` becomes `POINT Z (1 2 3)`, and `POINT EMPTY`
-/// `POINT Z EMPTY`. Its keywords are its only uppercase letters: f64's
-/// Display writes no exponent, and `inf`/`NaN` in lowercase.
+/// `POINT Z EMPTY`. Only the geometry types are tagged, not `EMPTY` or a
+/// coordinate's `NaN`/`inf`.
 fn tag_wkt_z(wkt: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(wkt.len() + 8);
     let mut i = 0;
     while i < wkt.len() {
         let start = i;
-        while i < wkt.len() && wkt[i].is_ascii_uppercase() {
+        while i < wkt.len() && wkt[i].is_ascii_alphabetic() {
             i += 1;
         }
         if i == start {
@@ -899,12 +921,41 @@ fn tag_wkt_z(wkt: &[u8]) -> Vec<u8> {
         }
         let word = &wkt[start..i];
         out.extend_from_slice(word);
-        if word != b"EMPTY" {
+        if WKT_TYPES.contains(&word) {
             out.extend_from_slice(b" Z");
             if wkt.get(i) == Some(&b'(') {
                 out.push(b' ');
             }
         }
+    }
+    out
+}
+
+/// Drop the Z from every 3D coordinate in `wkt`, as written by geozero's
+/// `WktWriter` (`x y z`, between `(`, `,` and `)`): `LINESTRING(1 2 3,4 5)`
+/// becomes `LINESTRING(1 2,4 5)`.
+fn strip_wkt_z(wkt: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(wkt.len());
+    for part in wkt.split_inclusive(|b| matches!(b, b'(' | b')' | b',')) {
+        let (body, delimiter) = match part.split_last() {
+            Some((last, body)) if matches!(last, b'(' | b')' | b',') => {
+                (body, std::slice::from_ref(last))
+            },
+            _ => (part, &[][..]),
+        };
+        let ordinates: Vec<&[u8]> = body.split(|&b| b == b' ').collect();
+        let is_3d_coordinate = ordinates.len() == 3
+            && ordinates.iter().all(|ordinate| {
+                std::str::from_utf8(ordinate).is_ok_and(|o| o.parse::<f64>().is_ok())
+            });
+        if is_3d_coordinate {
+            out.extend_from_slice(ordinates[0]);
+            out.push(b' ');
+            out.extend_from_slice(ordinates[1]);
+        } else {
+            out.extend_from_slice(body);
+        }
+        out.extend_from_slice(delimiter);
     }
     out
 }
@@ -916,8 +967,16 @@ impl<W: Write> FeatureProcessor for CsvWktWriter<W> {
             self.csv.write_record(&self.headers).map_err(csv_error)?;
         }
         let wkt = std::mem::take(&mut *self.wkt_out.0.borrow_mut());
-        let geometry = if self.has_z { tag_wkt_z(&wkt) } else { wkt };
+        // WKT has no way to mix 2D and 3D coordinates (e.g. a GeoJSON LineString
+        // [[1,2,3],[4,5]]), so such a feature is written 2D, as it was before Z
+        // was kept.
+        let geometry = match (self.has_z, self.has_2d) {
+            (true, false) => tag_wkt_z(&wkt),
+            (true, true) => strip_wkt_z(&wkt),
+            (false, _) => wkt,
+        };
         self.has_z = false;
+        self.has_2d = false;
         self.csv.write_field(geometry).map_err(csv_error)?;
         for value in &self.properties {
             self.csv.write_field(value).map_err(csv_error)?;
@@ -1000,6 +1059,7 @@ impl<W: Write> GeomProcessor for CsvWktWriter<W> {
     }
 
     fn xy(&mut self, x: f64, y: f64, idx: usize) -> geozero::error::Result<()> {
+        self.has_2d = true;
         self.wkt.xy(x, y, idx)
     }
 
@@ -1016,6 +1076,7 @@ impl<W: Write> GeomProcessor for CsvWktWriter<W> {
         // Only Z is kept: the WKT reader passes M even when it isn't asked for,
         // and WktWriter would print an M with no Z as if it were Z.
         self.has_z |= z.is_some();
+        self.has_2d |= z.is_none();
         self.wkt.coordinate(x, y, z, None, None, None, idx)
     }
 }
@@ -1401,7 +1462,9 @@ impl<P: FeatureProcessor + KeepsZ> GeomProcessor for Reproject<'_, P> {
         if self.skipping {
             return Ok(());
         }
-        let (x, y, z) = self.convert(x, y, z)?;
+        // A NaN or infinite Z (a shapefile can hold one) is no elevation, and
+        // would be invalid JSON in GeoJSON output.
+        let (x, y, z) = self.convert(x, y, z.filter(|z| z.is_finite()))?;
         if P::KEEPS_Z {
             self.inner.coordinate(x, y, z, m, t, tm, idx)
         } else {

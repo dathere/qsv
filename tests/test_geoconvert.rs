@@ -1230,6 +1230,56 @@ fn geoconvert_geojson_z_to_csv() {
 }
 
 #[test]
+fn geoconvert_mixed_z_falls_back_to_2d_wkt() {
+    // WKT can't mix 2D and 3D coordinates in one geometry, so a feature that
+    // does is written 2D - and qsv must be able to read it back.
+    let wrk = Workdir::new("geoconvert_mixed_z_falls_back_to_2d_wkt");
+    wrk.create_from_string(
+        "data.geojson",
+        r#"{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"n":"mixed"},"geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2,3]},{"type":"Point","coordinates":[4,5]}]}},
+{"type":"Feature","properties":{"n":"line"},"geometry":{"type":"LineString","coordinates":[[1,2,3],[4,5]]}},
+{"type":"Feature","properties":{"n":"3d"},"geometry":{"type":"LineString","coordinates":[[1,2,3],[4,5,6]]}}]}"#,
+    );
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["data.geojson", "geojson", "csv", "-o", "out.csv"]);
+    wrk.assert_success(&mut cmd);
+    let expected = vec![
+        svec!["GEOMETRYCOLLECTION(POINT(1 2),POINT(4 5))", "mixed"],
+        svec!["LINESTRING(1 2,4 5)", "line"],
+        svec!["LINESTRING Z (1 2 3,4 5 6)", "3d"],
+    ];
+    assert_eq!(wrk.read_csv("out.csv"), expected);
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.args(["out.csv", "csv", "csv", "-g", "geometry"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got[1..], expected);
+}
+
+#[test]
+fn geoconvert_shp_non_finite_z() {
+    // PointZ: "nanz" (1, 2, NaN), "z" (3, 4, 5), "nanx" (NaN, 6, 7).
+    // A NaN Z is no elevation, and the Z tag must not mangle a NaN ordinate.
+    let wrk = Workdir::new("geoconvert_shp_non_finite_z");
+    let shp = load_shapefile(&wrk, "geoconvert_points_z_nan");
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "csv"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        "geometry,name\nPOINT(1 2),nanz\nPOINT Z (3 4 5),z\nPOINT Z (NaN 6 7),nanx"
+    );
+
+    let mut cmd = wrk.command("geoconvert");
+    cmd.arg(&shp).args(["shp", "geojsonl"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let first: serde_json::Value = serde_json::from_str(got.lines().next().unwrap()).unwrap();
+    assert_eq!(first["geometry"]["coordinates"].to_string(), "[1,2]");
+}
+
+#[test]
 fn geoconvert_reproject_keeps_z_across_datums() {
     // WGS-84 -> British National Grid (OSGB36) is a datum shift. PROJ leaves Z
     // at 100; proj4rs would make it 52.22, the height above OSGB36's ellipsoid.

@@ -1334,3 +1334,50 @@ fn batch_size_for_rows_explicit_sizes() {
         DEFAULT_BATCH_SIZE
     );
 }
+
+#[test]
+fn push_visualized_whitespace_renders_like_visualize_whitespace() {
+    use super::{push_visualized_whitespace, visualize_whitespace};
+
+    for (input, expected) in [
+        ("", ""),
+        ("   ", "《_》《_》《_》"),
+        // single spaces in mixed content stay spaces
+        ("a b", "a b"),
+        ("a\tb", "a《→》b"),
+        ("line\n", "line《¶》"),
+        (" \t ", " 《→》 "),
+        ("\r\u{00A0}", "《⏎》《⍽》"),
+        ("日本", "日本"),
+    ] {
+        let mut out = String::new();
+        push_visualized_whitespace(&mut out, input);
+        assert_eq!(out, expected, "{input:?}");
+        assert_eq!(visualize_whitespace(input), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn push_visualized_whitespace_appends_and_judges_all_spaces_per_call() {
+    use super::push_visualized_whitespace;
+
+    // existing content is kept, and doesn't stop an all-spaces value getting markers
+    let mut out = String::from("ab ");
+    push_visualized_whitespace(&mut out, "  ");
+    assert_eq!(out, "ab 《_》《_》");
+
+    // an all-spaces buffer doesn't make spaces in a mixed value into markers
+    let mut out = String::from("   ");
+    push_visualized_whitespace(&mut out, "x y");
+    assert_eq!(out, "   x y");
+
+    // joining values into one buffer gives what visualizing each value separately gives
+    let mut out = String::new();
+    for (i, value) in ["  ", "a b", "\t"].iter().enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        push_visualized_whitespace(&mut out, value);
+    }
+    assert_eq!(out, "《_》《_》|a b|《→》");
+}

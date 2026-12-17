@@ -8105,8 +8105,8 @@ mod tests {
     use stats::Commute;
 
     use super::{
-        MAX_ANTIMODES, WhichStats, format_antimodes, merge_chunks_in_order, mode_memory_warning,
-        null_aware_str,
+        MAX_ANTIMODES, WhichStats, format_antimodes, format_modes, merge_chunks_in_order,
+        mode_memory_warning, null_aware_str,
     };
     use crate::util;
 
@@ -8382,5 +8382,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Mode lists as they were built before `format_modes`: render each value to its own
+    /// String, then join.
+    fn format_modes_per_value(modes: &[&[u8]], separator: &str, visualize_ws: bool) -> String {
+        let values: Vec<String> = modes
+            .iter()
+            .map(|v| {
+                if visualize_ws {
+                    util::visualize_whitespace(&null_aware_str(v))
+                } else {
+                    null_aware_str(v).into_owned()
+                }
+            })
+            .collect();
+        values.join(separator)
+    }
+
+    #[test]
+    fn format_modes_matches_per_value_join() {
+        let mode_sets: [&[&[u8]]; 6] = [
+            &[],
+            &[b"only"],
+            // NULL (empty) values at the start, the middle and the end
+            &[b"", b"x", b"", b"y", b""],
+            // all-spaces, mixed-space, tab and newline values
+            &[b"   ", b"a b", b"a\tb", b"line\n"],
+            // invalid UTF-8 is lossy-converted, which lengthens it past its byte length
+            &[b"\xff\xfeab", b"\xc3", b"ok"],
+            &[
+                "日本".as_bytes(),
+                "é".as_bytes(),
+                "𝄞".as_bytes(),
+                "\u{00A0}".as_bytes(),
+            ],
+        ];
+        for modes in mode_sets {
+            for separator in ["|", "‖", ", "] {
+                for visualize_ws in [false, true] {
+                    assert_eq!(
+                        format_modes(modes, separator, visualize_ws),
+                        format_modes_per_value(modes, separator, visualize_ws),
+                        "modes={modes:?} separator={separator:?} visualize_ws={visualize_ws}"
+                    );
+                }
+            }
+        }
+
+        // spot checks against literal output, so this doesn't only test self-consistency
+        let modes: &[&[u8]] = &[b"", b"   ", b"a\tb", b"\xff"];
+        assert_eq!(format_modes(modes, "|", false), "NULL|   |a\tb|\u{FFFD}");
+        assert_eq!(
+            format_modes(modes, "|", true),
+            "NULL|《_》《_》《_》|a《→》b|\u{FFFD}"
+        );
     }
 }

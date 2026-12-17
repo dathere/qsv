@@ -8321,7 +8321,7 @@ mod tests {
     }
 
     /// `format_antimodes` as it was before it stopped copying early: join every value, then
-    /// truncate. The early stop must give the same output for every max_len.
+    /// truncate. The early stop must give the same output for every `max_len`.
     fn format_antimodes_full_join(
         antimodes: &[&[u8]],
         antimodes_count: usize,

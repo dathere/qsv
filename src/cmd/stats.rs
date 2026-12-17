@@ -8104,7 +8104,11 @@ impl Commute for TypedMinMax {
 mod tests {
     use stats::Commute;
 
-    use super::{WhichStats, merge_chunks_in_order, mode_memory_warning};
+    use super::{
+        MAX_ANTIMODES, WhichStats, format_antimodes, merge_chunks_in_order, mode_memory_warning,
+        null_aware_str,
+    };
+    use crate::util;
 
     /// Minimal `Commute` stand-in: merging sums, so the merged total tells us exactly which
     /// chunks were folded in. Using a toy type rather than `Stats` keeps the test about the
@@ -8313,6 +8317,70 @@ mod tests {
                 "{argv:?}: got {enabled:?}"
             );
             assert_eq!(method, "approx", "{argv:?}");
+        }
+    }
+
+    /// `format_antimodes` as it was before it stopped copying early: join every value, then
+    /// truncate. The early stop must give the same output for every max_len.
+    fn format_antimodes_full_join(
+        antimodes: &[&[u8]],
+        antimodes_count: usize,
+        separator: &str,
+        max_len: usize,
+        visualize_ws: bool,
+    ) -> String {
+        let mut list = String::new();
+        if antimodes_count > MAX_ANTIMODES {
+            list.push_str("*PREVIEW: ");
+        }
+        let values: Vec<_> = antimodes.iter().map(|v| null_aware_str(v)).collect();
+        list.push_str(&values.join(separator));
+        if list.len() > max_len {
+            util::utf8_truncate(&mut list, max_len + 1);
+            list.push_str("...");
+        }
+        if visualize_ws {
+            util::visualize_whitespace(&list)
+        } else {
+            list
+        }
+    }
+
+    #[test]
+    fn format_antimodes_early_stop_matches_full_join() {
+        let value_sets: [&[&[u8]]; 4] = [
+            // NULL (empty) first, so the joined string starts with "NULL"
+            &[b"", b"x", b"yz"],
+            // 2-, 3- and 4-byte chars, so the copy's cut lands inside each of them
+            &["日本".as_bytes(), "é".as_bytes(), b"a b", "𝄞𝄞".as_bytes()],
+            // invalid UTF-8 grows under lossy conversion; a tab grows under visualization
+            &[b"\xff\xfeab", "ü".as_bytes(), b"\t"],
+            &[b"   ", b"q"],
+        ];
+        // every max_len up to past the longest joined string, so the cut hits every byte
+        // offset, including exactly max_len + 1 bytes (which utf8_truncate leaves whole)
+        let max_lens = (1..=64).chain([usize::MAX]);
+        for values in value_sets {
+            for max_len in max_lens.clone() {
+                for count in [values.len(), MAX_ANTIMODES + 1] {
+                    for separator in ["|", "‖"] {
+                        for visualize_ws in [false, true] {
+                            assert_eq!(
+                                format_antimodes(values, count, separator, max_len, visualize_ws),
+                                format_antimodes_full_join(
+                                    values,
+                                    count,
+                                    separator,
+                                    max_len,
+                                    visualize_ws
+                                ),
+                                "values={values:?} max_len={max_len} count={count} \
+                                 separator={separator:?} visualize_ws={visualize_ws}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

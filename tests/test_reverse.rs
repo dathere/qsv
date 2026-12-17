@@ -199,3 +199,53 @@ fn reverse_indexed_spans_blocks() {
         assert_eq!(got, expected, "{n} records");
     }
 }
+
+#[test]
+fn reverse_indexed_no_headers_spans_blocks() {
+    for n in [1_usize, 4096, 4097, 8193] {
+        let rows: Vec<Vec<String>> = (0..n)
+            .map(|i| vec![i.to_string(), format!("a \"quoted\"\nvalue, {i}")])
+            .collect();
+        let wrk = Workdir::new(&format!("reverse_indexed_no_headers_spans_blocks_{n}"));
+        wrk.create_indexed("in.csv", rows.clone());
+        let mut cmd = wrk.command("reverse");
+        cmd.arg("--no-headers").arg("in.csv");
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+
+        let mut expected = rows;
+        expected.reverse();
+        assert_eq!(got, expected, "{n} records");
+    }
+}
+
+#[test]
+fn reverse_indexed_wide_records() {
+    // Three 5 MiB records among narrow ones: no block can hold two of them, so the
+    // byte budget, not the record count, splits the blocks, and each wide record is
+    // read whole even though it fills most of a block on its own.
+    let wide = |i: usize| format!("{i}\n\"{}\",", "x".repeat(5 * 1024 * 1024));
+    let mut rows = vec![svec!["id", "note", "extra"]];
+    for i in 0..9_000 {
+        let note = if i % 3_000 == 1_500 {
+            wide(i)
+        } else {
+            format!("n{i}")
+        };
+        let extra = if i % 2 == 0 {
+            String::new()
+        } else {
+            "e".to_string()
+        };
+        rows.push(vec![i.to_string(), note, extra]);
+    }
+    let wrk = Workdir::new("reverse_indexed_wide_records");
+    wrk.create_indexed("in.csv", rows.clone());
+    let mut cmd = wrk.command("reverse");
+    cmd.arg("in.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+
+    let mut expected = vec![rows.remove(0)];
+    rows.reverse();
+    expected.extend(rows);
+    assert!(got == expected, "wide records not reversed intact");
+}

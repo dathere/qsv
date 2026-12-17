@@ -140,7 +140,6 @@ use std::{
 use csv::ByteRecord;
 use foldhash::{HashMap, HashMapExt, HashSet};
 use grex::RegExpBuilder;
-use itertools::Itertools;
 use log::{debug, info};
 use rayon::{
     iter::{IntoParallelIterator, ParallelIterator},
@@ -758,10 +757,17 @@ fn build_low_cardinality_column_selector_arg(
 
     debug!("low cardinality columns: {low_cardinality_column_indices:?}");
 
-    let column_select_arg: String = selected_column_indices
-        .iter()
-        .map(ToString::to_string)
-        .join(",");
+    // every index is 1-based and at most csv_stats.len(), so its digit count bounds each entry
+    let max_digits = csv_stats.len().checked_ilog10().unwrap_or(0) as usize + 1;
+    let mut column_select_arg =
+        String::with_capacity(selected_column_indices.len() * (max_digits + 1));
+    let mut itoa_buf = itoa::Buffer::new();
+    for (i, col_index) in selected_column_indices.iter().enumerate() {
+        if i > 0 {
+            column_select_arg.push(',');
+        }
+        column_select_arg.push_str(itoa_buf.format(*col_index));
+    }
 
     column_select_arg
 }
@@ -1196,4 +1202,67 @@ fn escape_regex_literal(value: &str) -> String {
 /// that back to `İ`. So the source's `İzmir` would not match `(?i:i̇zmir)`; accept both.
 fn ignore_case_literal(folded_value: &str) -> String {
     escape_regex_literal(folded_value).replace("i\u{307}", "(?:i\u{307}|\u{130})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StatsData, build_low_cardinality_column_selector_arg};
+
+    fn column(cardinality: u64, r#type: &str) -> StatsData {
+        StatsData {
+            cardinality,
+            r#type: r#type.to_string(),
+            ..StatsData::default()
+        }
+    }
+
+    /// Returns (selector, low cardinality indices, constant indices) with an enum threshold of 5.
+    fn select(csv_stats: &[StatsData], strict_formats: bool) -> (String, Vec<u64>, Vec<u64>) {
+        let (mut low, mut constant) = (Vec::new(), Vec::new());
+        let selector = build_low_cardinality_column_selector_arg(
+            &mut low,
+            5,
+            &mut constant,
+            csv_stats,
+            strict_formats,
+            false,
+        );
+        (selector, low, constant)
+    }
+
+    #[test]
+    fn column_selector_lists_needed_columns_one_based() {
+        // no columns, and no column that needs unique values
+        assert_eq!(select(&[], false).0, "");
+        assert_eq!(select(&[column(100, "Integer")], false).0, "");
+
+        // a single selected column
+        assert_eq!(
+            select(&[column(100, "Integer"), column(3, "String")], false),
+            ("2".to_string(), vec![2], vec![])
+        );
+
+        // constant and low cardinality columns, skipping high cardinality ones
+        assert_eq!(
+            select(
+                &[
+                    column(1, "String"),
+                    column(100, "Integer"),
+                    column(4, "String")
+                ],
+                false
+            ),
+            ("1,3".to_string(), vec![3], vec![1])
+        );
+
+        // --strict-formats adds high cardinality String columns, but not Integer ones
+        assert_eq!(
+            select(&[column(100, "String"), column(100, "Integer")], true).0,
+            "1"
+        );
+
+        // two-digit column numbers
+        let csv_stats: Vec<StatsData> = (0..12).map(|_| column(1, "String")).collect();
+        assert_eq!(select(&csv_stats, false).0, "1,2,3,4,5,6,7,8,9,10,11,12");
+    }
 }

@@ -113,25 +113,33 @@ pub fn current_exe() -> CliResult<PathBuf> {
 /// assert_eq!(vis, "《_》《_》《_》");
 /// ```
 pub fn visualize_whitespace(s: &str) -> String {
+    let mut result = String::with_capacity(s.len() * 3);
+    push_visualized_whitespace(&mut result, s);
+    result
+}
+
+/// Appends `s` to `out` rendered as [`visualize_whitespace`] renders it, so callers joining
+/// many values can write into one buffer instead of allocating a String per value.
+///
+/// The all-spaces rule applies to `s` alone, not to what `out` already holds.
+pub fn push_visualized_whitespace(out: &mut String, s: &str) {
     // Check if string is all spaces
     let is_all_spaces = s.chars().all(|c| c == ' ');
 
-    let mut result = String::with_capacity(s.len() * 3);
     for c in s.chars() {
         if c == ' ' {
             if is_all_spaces {
                 // Only use space marker if entire string is spaces
-                result.push_str("《_》");
+                out.push_str("《_》");
             } else {
-                result.push(c);
+                out.push(c);
             }
         } else if let Some((_, replacement)) = WHITESPACE_MARKERS.iter().find(|(ws, _)| *ws == c) {
-            result.push_str(replacement);
+            out.push_str(replacement);
         } else {
-            result.push(c);
+            out.push(c);
         }
     }
-    result
 }
 
 /// Converts a byte slice to a `Cow<str>` for output formatting.

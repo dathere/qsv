@@ -175,3 +175,27 @@ fn reverse_indexed_asserts_success() {
     let expected = vec![svec!["c", "3"], svec!["b", "2"], svec!["a", "1"]];
     assert_eq!(got, expected);
 }
+
+// The indexed reverse reads the records in blocks. Cover row counts around the
+// block boundaries (4096 records): the output must be the exact reverse.
+#[test]
+fn reverse_indexed_spans_blocks() {
+    for n in [0_usize, 1, 4095, 4096, 4097, 8192, 8193, 10_001] {
+        let mut rows = vec![svec!["id", "note"]];
+        for i in 0..n {
+            let id = i.to_string();
+            let note = format!("line one\nline \"two\", {i}");
+            rows.push(vec![id, note]);
+        }
+        let wrk = Workdir::new(&format!("reverse_indexed_spans_blocks_{n}"));
+        wrk.create_indexed("in.csv", rows.clone());
+        let mut cmd = wrk.command("reverse");
+        cmd.arg("in.csv");
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+
+        let mut expected = vec![rows.remove(0)];
+        rows.reverse();
+        expected.extend(rows);
+        assert_eq!(got, expected, "{n} records");
+    }
+}

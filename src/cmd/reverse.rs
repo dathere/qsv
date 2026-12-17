@@ -34,6 +34,9 @@ use crate::{
     util,
 };
 
+// number of records the indexed reverse reads per seek
+const REVERSE_BLOCK: u64 = 4096;
+
 #[derive(Deserialize)]
 struct Args {
     arg_input:       Option<String>,
@@ -56,14 +59,23 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         // we have an index, no need to check avail mem,
         // we're reading the file in reverse streaming
         rconfig.write_headers(&mut rdr, &mut wtr)?;
-        let mut record = csv::ByteRecord::new();
-        // iterate record indices from last to first; using a bounded reverse
-        // range avoids u64 underflow when pos reaches 0 (which panics in
-        // debug builds with overflow checks enabled).
-        for pos in (0..idx_file.count()).rev() {
-            idx_file.seek(pos)?;
-            idx_file.read_byte_record(&mut record)?;
-            wtr.write_byte_record(&record)?;
+        // Seeking discards the reader's read buffer, so seeking once per record
+        // re-reads a full buffer for every record. Instead, seek once per block of
+        // records, read the block forward, and write it back-to-front. Memory is
+        // bounded by REVERSE_BLOCK records.
+        let mut end = idx_file.count();
+        let mut block = vec![csv::ByteRecord::new(); end.min(REVERSE_BLOCK) as usize];
+        while end > 0 {
+            let start = end.saturating_sub(REVERSE_BLOCK);
+            idx_file.seek(start)?;
+            let len = (end - start) as usize;
+            for record in &mut block[..len] {
+                idx_file.read_byte_record(record)?;
+            }
+            for record in block[..len].iter().rev() {
+                wtr.write_byte_record(record)?;
+            }
+            end = start;
         }
     } else {
         // we don't have an index, we need to read the entire file into memory

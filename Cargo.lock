@@ -7049,7 +7049,6 @@ dependencies = [
  "indexmap 2.15.0",
  "indicatif",
  "iso_currency",
- "itertools 0.15.0",
  "itoa",
  "jaq-core",
  "jaq-json",

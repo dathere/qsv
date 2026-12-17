@@ -491,7 +491,6 @@ use std::{
 use blake3;
 use crossbeam_channel;
 use foldhash::{HashMap, HashMapExt};
-use itertools::Itertools;
 use phf::phf_map;
 use qsv_dateparser::parse_with_preference;
 use rayon::{
@@ -5661,10 +5660,47 @@ fn weighted_mad(data: &[(f64, f64)], median: f64) -> Option<f64> {
 /// as `NULL` rather than as an empty string that reads as "no mode".
 fn null_aware_str(value: &[u8]) -> std::borrow::Cow<'_, str> {
     if value.is_empty() {
-        std::borrow::Cow::Borrowed("NULL")
+        std::borrow::Cow::Borrowed(NULL_MODE)
     } else {
         util::bytes_to_cow_str(value)
     }
+}
+
+const NULL_MODE: &str = "NULL";
+
+/// Byte length of `values` rendered by [`null_aware_str`] and joined by `separator`.
+///
+/// Exact for valid UTF-8 and a lower bound otherwise: lossy replacement and whitespace
+/// visualization only ever lengthen a value.
+fn joined_len(values: &[impl AsRef<[u8]>], separator: &str) -> usize {
+    let values_len: usize = values
+        .iter()
+        .map(|v| match v.as_ref().len() {
+            0 => NULL_MODE.len(),
+            len => len,
+        })
+        .sum();
+    values_len + separator.len() * values.len().saturating_sub(1)
+}
+
+/// Joins modes rendered by [`null_aware_str`] into one preallocated String, visualizing
+/// whitespace per value when asked.
+///
+/// Used by both weighted and unweighted mode formatting paths.
+fn format_modes(modes: &[impl AsRef<[u8]>], separator: &str, visualize_ws: bool) -> String {
+    let mut modes_list = String::with_capacity(joined_len(modes, separator));
+    for (i, mode) in modes.iter().enumerate() {
+        if i > 0 {
+            modes_list.push_str(separator);
+        }
+        let value = null_aware_str(mode.as_ref());
+        if visualize_ws {
+            util::push_visualized_whitespace(&mut modes_list, &value);
+        } else {
+            modes_list.push_str(&value);
+        }
+    }
+    modes_list
 }
 
 /// Formats a list of antimodes into a display string with optional preview prefix,
@@ -5678,23 +5714,40 @@ fn format_antimodes(
     max_len: usize,
     visualize_ws: bool,
 ) -> String {
-    // max_len is usize::MAX when QSV_ANTIMODES_LEN=0 disables truncation, so it can't be the
-    // capacity hint
-    let mut antimodes_list = String::new();
-
     // We only store the first MAX_ANTIMODES antimodes
     // so if antimodes_count > MAX_ANTIMODES, add the "*PREVIEW: " prefix
-    if antimodes_count > MAX_ANTIMODES {
-        antimodes_list.push_str("*PREVIEW: ");
-    }
+    let prefix = if antimodes_count > MAX_ANTIMODES {
+        "*PREVIEW: "
+    } else {
+        ""
+    };
+
+    // Only the first max_len + 2 bytes decide the output, so stop copying once that many are in.
+    // Not max_len + 1: utf8_truncate(_, max_len + 1) below leaves a string of exactly
+    // max_len + 1 bytes whole (still adding "..."), so a copy cut there would skip a truncation
+    // the full string gets. max_len is usize::MAX when QSV_ANTIMODES_LEN=0 disables
+    // truncation, hence the saturating math.
+    let needed = max_len.saturating_add(2);
+    // Copying can overshoot `needed` by a separator or by the tail of a multi-byte char (< 4),
+    // and "..." can follow a string of up to max_len + 1 bytes, so this slack avoids regrowth.
+    let capacity = (prefix.len() + joined_len(antimodes, separator))
+        .min(needed.saturating_add(separator.len() + 3));
+    let mut antimodes_list = String::with_capacity(capacity);
+    antimodes_list.push_str(prefix);
 
     // an empty antimode is the NULL value; decide per element, since sniffing the joined string
     // for a leading separator missed a lone NULL and invented one for a value like "|a"
-    let antimodes_vals = antimodes
-        .iter()
-        .map(|c| null_aware_str(c.as_ref()))
-        .join(separator);
-    antimodes_list.push_str(&antimodes_vals);
+    for (i, antimode) in antimodes.iter().enumerate() {
+        if antimodes_list.len() >= needed {
+            break;
+        }
+        if i > 0 {
+            antimodes_list.push_str(separator);
+        }
+        let value = null_aware_str(antimode.as_ref());
+        let room = needed.saturating_sub(antimodes_list.len());
+        antimodes_list.push_str(&value[..value.ceil_char_boundary(room)]);
+    }
 
     // truncate at max_len characters with an ellipsis
     if antimodes_list.len() > max_len {
@@ -6576,19 +6629,8 @@ impl Stats {
 
                         let modes_count = modes_keys.len();
 
-                        // Format modes - work with &ByteKey references directly,
-                        // avoiding heap allocation from .cloned().collect()
-                        let modes_list = if visualize_ws {
-                            modes_keys
-                                .iter()
-                                .map(|c| util::visualize_whitespace(&null_aware_str(c)))
-                                .join(stats_separator)
-                        } else {
-                            modes_keys
-                                .iter()
-                                .map(|c| null_aware_str(c))
-                                .join(stats_separator)
-                        };
+                        // Format modes - borrow the &ByteKey references instead of cloning them
+                        let modes_list = format_modes(&modes_keys, stats_separator, visualize_ws);
 
                         // Format antimodes
                         let antimodes_len = ANTIMODES_LEN.get_or_init(|| {
@@ -6683,17 +6725,8 @@ impl Stats {
                                 (antimodes_result, antimodes_count, antimode_occurrences),
                             ) = v.modes_antimodes();
                             // mode/s ============
-                            let modes_list = if visualize_ws {
-                                modes_result
-                                    .iter()
-                                    .map(|c| util::visualize_whitespace(&null_aware_str(c)))
-                                    .join(stats_separator)
-                            } else {
-                                modes_result
-                                    .iter()
-                                    .map(|c| null_aware_str(c))
-                                    .join(stats_separator)
-                            };
+                            let modes_list =
+                                format_modes(&modes_result, stats_separator, visualize_ws);
 
                             // antimode/s ============
                             let antimodes_len = ANTIMODES_LEN.get_or_init(|| {

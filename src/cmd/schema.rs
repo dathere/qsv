@@ -140,7 +140,6 @@ use std::{
 use csv::ByteRecord;
 use foldhash::{HashMap, HashMapExt, HashSet};
 use grex::RegExpBuilder;
-use itertools::Itertools;
 use log::{debug, info};
 use rayon::{
     iter::{IntoParallelIterator, ParallelIterator},
@@ -758,10 +757,17 @@ fn build_low_cardinality_column_selector_arg(
 
     debug!("low cardinality columns: {low_cardinality_column_indices:?}");
 
-    let column_select_arg: String = selected_column_indices
-        .iter()
-        .map(ToString::to_string)
-        .join(",");
+    // every index is 1-based and at most csv_stats.len(), so its digit count bounds each entry
+    let max_digits = csv_stats.len().checked_ilog10().unwrap_or(0) as usize + 1;
+    let mut column_select_arg =
+        String::with_capacity(selected_column_indices.len() * (max_digits + 1));
+    let mut itoa_buf = itoa::Buffer::new();
+    for (i, col_index) in selected_column_indices.iter().enumerate() {
+        if i > 0 {
+            column_select_arg.push(',');
+        }
+        column_select_arg.push_str(itoa_buf.format(*col_index));
+    }
 
     column_select_arg
 }

@@ -201,7 +201,7 @@ Check Cache → Cache Valid? → Output cached stats
     ↓ (Cache invalid or missing)
 Check Index Exists → Has Index?
     ├─→ Yes: parallel_stats() (multi-threaded)
-    └─→ No: sequential_stats() (single-threaded)
+    └─→ No: sequential_stats() (reader thread + consumer; columns split across threads with 3+ jobs)
     ↓
 Process Records:
     For each record:
@@ -228,7 +228,7 @@ src/cmd/stats.rs
 │
 └── Functions:
     ├── run() → Main entry point
-    ├── sequential_stats() → Single-threaded processing
+    ├── sequential_stats() → Unindexed processing (compute() or compute_pipelined())
     ├── parallel_stats() → Multi-threaded processing
     ├── compute() → Core computation loop
     ├── stats_to_records() → Output formatting
@@ -433,6 +433,18 @@ struct TypedSum {
 
 **When used**: CSV file has no index, or explicit single-thread requested
 
+With `--jobs 1`, `compute()` reads and accumulates record by record on one thread, with no
+batches. Otherwise `compute_pipelined()` runs a reader thread that parses rows into recycled
+batches, and the consumer thread accumulates them. It picks the batch size once, up front:
+- **3 or more jobs and more than one selected column:** 2,048-row batches, and the consumer
+  splits each batch by column across the rayon pool (`add_batch_by_column`). Every column still
+  sees its values in file order, so the output is identical to `--jobs 1`.
+- **Otherwise (2 jobs, or one column):** 1,024-row batches, accumulated by the consumer's
+  per-row `add_row` loop.
+
+On the column path, a batch where any row lacks a selected field falls back to the `add_row`
+loop for that batch (it keeps its 2,048-row size), so ragged-row handling matches `--jobs 1`.
+
 ```rust
 fn sequential_stats(&self, whitelist: &str) -> CliResult<(csv::ByteRecord, Vec<Stats>)> {
     let mut rdr = self.rconfig().reader()?;
@@ -571,7 +583,7 @@ fn compute<R: std::io::Read>(
 
 #### How stats decides if a file is “indexed”
 
-Parallel processing only kicks in when the input is considered indexed. That decision is made by `Config::indexed()` and is used in stats like this:
+Chunked parallel processing only kicks in when the input is considered indexed (unindexed runs use the reader/consumer pipeline above). That decision is made by `Config::indexed()` and is used in stats like this:
 
 ```rust
 match rconfig.indexed()? {
@@ -580,7 +592,7 @@ match rconfig.indexed()? {
         args.parallel_stats(&args.flag_dates_whitelist, idx.count())
     }
     None => {
-        // fall back to single-threaded
+        // unindexed: compute() or compute_pipelined() (see Sequential Processing)
         args.sequential_stats(&args.flag_dates_whitelist)
     }
 }
@@ -720,12 +732,16 @@ Default: 5000 (milliseconds)
 --cache-threshold 1
   ├─→ Always cache
 
---cache-threshold -5000000
+--cache-threshold -5000000   (DEPRECATED, prints a warning)
   ├─→ Create index if file > 5MB, keep cache and index after
 
---cache-threshold -5000005
+--cache-threshold -5000005   (DEPRECATED, prints a warning)
   ├─→ Create temp index if file > 5MB, delete after run
 ```
+
+Negative values are deprecated: since the unindexed path splits each batch by column across
+the thread pool, building an index usually costs more than it saves on a single run. Use
+`qsv index` or `QSV_AUTOINDEX_SIZE` for repeated runs.
 
 ---
 
@@ -765,7 +781,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 // After cache checks, decide processing strategy
 let (headers, stats) = match rconfig.indexed()? {
     None => {
-        // No index: use single thread
+        // No index: reader thread + consumer (column split with 3+ jobs)
         record_count = util::count_rows(&rconfig)?;
         args.sequential_stats(&args.flag_dates_whitelist)?
     },

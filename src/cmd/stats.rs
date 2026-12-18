@@ -403,7 +403,8 @@ stats options:
                                   single run. Use 'qsv index' or QSV_AUTOINDEX_SIZE instead.
                                   Neither deletes the index afterwards. To replace the
                                   "ends with 5" cleanup, also pass --cache-threshold 0 so
-                                  no stats cache is written, and delete the .idx file.
+                                  the stats cache is deleted after the run, and delete
+                                  the .idx file.
                                   Negative values will be removed in a future release.
                               [default: 5000]
     --vis-whitespace          Visualize whitespace characters in the output.
@@ -2069,7 +2070,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             "--cache-threshold with a negative value (auto-index) is deprecated and will be \
              removed in a future release. Use 'qsv index' or set QSV_AUTOINDEX_SIZE instead. \
              Neither deletes the index afterwards: to replace a value ending in 5, also pass \
-             --cache-threshold 0 and delete the .idx file."
+             --cache-threshold 0 (deletes the stats cache after the run) and delete the .idx file."
         );
     }
 

@@ -1387,6 +1387,33 @@ fn stats_cache_negative_threshold_unmet() {
 }
 
 #[test]
+fn stats_cache_negative_threshold_warns_deprecated() {
+    use std::path::Path;
+
+    let wrk = Workdir::new("stats_cache_negative_threshold_warns_deprecated");
+    let test_file = wrk.load_test_file("boston311-100.csv");
+
+    // negative values still auto-index (file is > 10 kb), but warn that they are deprecated
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cache-threshold", "-10240"]).arg(&test_file);
+    let (_, stderr): (String, String) = wrk.stdout_and_stderr_on_success(&mut cmd);
+    assert!(
+        stderr.contains("negative value (auto-index) is deprecated"),
+        "missing deprecation warning, stderr: {stderr}"
+    );
+    assert!(Path::new(&format!("{test_file}.idx")).exists());
+
+    // non-negative values do not warn
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cache-threshold", "0"]).arg(&test_file);
+    let (_, stderr): (String, String) = wrk.stdout_and_stderr_on_success(&mut cmd);
+    assert!(
+        !stderr.contains("deprecated"),
+        "unexpected deprecation warning, stderr: {stderr}"
+    );
+}
+
+#[test]
 #[ignore = "temporarily ignore while tblshooting fingerprint hash and cache_threshold"]
 fn stats_cache_negative_threshold_five() {
     use std::path::Path;
@@ -7422,7 +7449,8 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
     // helper thread (QuantileOffload). t-digest state is ORDER-DEPENDENT, so this matching
     // --jobs 1 (inline updates) exactly shows the helper applies each column's values in file
     // order, including the final partial batch: 50,500 rows is not a multiple of the
-    // 1,024-row batch.
+    // 2,048-row batch. --jobs 2 keeps the single consumer thread; --jobs 4 fans each batch
+    // out across columns, and must drain the sketch buffers only once the whole batch is in.
     let wrk = Workdir::new("stats_quantile_method_approx_unindexed_pipeline");
     let mut rows = vec![svec!["a", "b", "c"]];
     for i in 1..=50_500_u32 {
@@ -7451,10 +7479,16 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
         );
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
+    let sequential = run("data.csv", "1");
     assert_eq!(
-        run("data.csv", "1"),
+        sequential,
         run("data.csv", "2"),
         "pipelined (offloaded) t-digest output differs from --jobs 1"
+    );
+    assert_eq!(
+        sequential,
+        run("data.csv", "4"),
+        "column fan-out (offloaded) t-digest output differs from --jobs 1"
     );
 
     // a header-only file has no rows: the restored sketches are empty, no panic
@@ -12001,5 +12035,67 @@ fn stats_nan_cells_do_not_crash_the_exact_quantiles() {
         assert!(!without[median].is_empty(), "{name}");
         assert_eq!(with[median], without[median], "{name}");
         assert_eq!(with["sum"], without["sum"], "{name}");
+    }
+}
+
+#[test]
+fn stats_unindexed_column_fanout_matches_jobs_1() {
+    // Unindexed with --jobs >= 3, compute_pipelined hands each batch to the rayon pool split by
+    // column. Every column must still see its values in file order: sortiness, sort_order and
+    // the lexical/first-last tracking are order-dependent, so a batch processed out of order
+    // (or a batch boundary mishandled) changes the output. 5,000 rows = two full 2,048-row
+    // batches plus a partial one. The weighted run also covers the once-per-batch weight parse.
+    let wrk = Workdir::new("stats_unindexed_column_fanout_matches_jobs_1");
+    let mut rows = vec![svec!["name", "int", "float", "date", "weight"]];
+    for i in 1..=5_000_u32 {
+        rows.push(vec![
+            // mostly ascending with periodic dips, so sortiness is neither 1 nor -1
+            format!("n{:05}", if i % 7 == 0 { i / 3 } else { i }),
+            ((u64::from(i) * 104_729) % 1_000_003).to_string(),
+            if i % 11 == 0 {
+                String::new()
+            } else {
+                format!("{}.{}", (i * 7919) % 50_021, i % 89)
+            },
+            format!("2024-{:02}-{:02}", (i % 12) + 1, (i % 28) + 1),
+            match i % 5 {
+                0 => "0".to_string(),
+                1 => "x".to_string(),
+                _ => (i % 4).to_string(),
+            },
+        ]);
+    }
+    wrk.create("data.csv", rows);
+    let run = |jobs: &str, weighted: bool| {
+        let mut cmd = wrk.command("stats");
+        // --force: --jobs is not part of the stats-cache key
+        cmd.arg("--force")
+            .arg("--everything")
+            .arg("--infer-dates")
+            .args(["--dates-whitelist", "all"])
+            .args(["--jobs", jobs]);
+        if weighted {
+            cmd.args(["--weight", "weight"]);
+        }
+        cmd.arg("data.csv");
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stats --jobs {jobs} (weighted: {weighted}) failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for weighted in [false, true] {
+        let sequential = run("1", weighted);
+        assert!(
+            sequential.contains("sortiness"),
+            "--everything output lost sortiness"
+        );
+        assert_eq!(
+            sequential,
+            run("4", weighted),
+            "column fan-out output differs from --jobs 1 (weighted: {weighted})"
+        );
     }
 }

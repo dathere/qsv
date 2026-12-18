@@ -21,9 +21,11 @@ Compute summary statistics & infers data types for each column in a CSV.
 > If you encounter problems generating stats, use `qsv validate` FIRST to confirm the CSV is valid.
 
 > [!NOTE]
-> For MAXIMUM PERFORMANCE, create an index for the CSV first with 'qsv index' to enable multithreading,
-> or set --cache-threshold option or set the QSV_AUTOINDEX_SIZE environment variable to automatically
-> create an index when the file size is greater than the specified size (in bytes).
+> stats uses multiple threads with or without an index. For MAXIMUM PERFORMANCE on repeated
+> runs, create an index for the CSV first with 'qsv index' to enable chunked parallel processing.
+> Building an index takes about as long as one unindexed stats run, so it pays off when you run stats
+> (or other index-aware commands) on the same file more than once. To create one automatically when
+> the file is larger than a given size (in bytes), set the QSV_AUTOINDEX_SIZE environment variable.
 
 Summary stats include sum, min/max/range, sort order/sortiness, min/max/sum/avg/stddev/variance/cv length,
 mean, standard error of the mean (SEM), geometric mean, harmonic mean, stddev, variance, coefficient of
@@ -165,18 +167,16 @@ qsv stats --typesonly nyc311.csv
 qsv stats --typesonly --infer-boolean --infer-dates nyc311.csv
 ```
 
-> Automatically create an index for the "nyc311.csv" file to enable multithreading
-> if it's larger than 5MB and there is no existing index file:
+> Create an index for "nyc311.csv" once, so later stats runs use chunked parallel processing:
 
 ```console
-qsv stats -E --cache-threshold -5000000 nyc311.csv
+qsv index nyc311.csv
 ```
 
-> Auto-create a TEMPORARY index for the "nyc311.csv" file to enable multithreading
-> if it's larger than 5MB and delete the index and the stats cache file after the stats run:
+> Compute all stats for the indexed "nyc311.csv" file:
 
 ```console
-qsv stats -E --cache-threshold -5000005 nyc311.csv
+qsv stats -E nyc311.csv
 ```
 
 For more examples, see [tests](https://github.com/dathere/qsv/tree/master/resources/test).
@@ -277,7 +277,7 @@ qsv stats --help
 | &nbsp;`‑‑stats‑jsonl`&nbsp; | flag | Also write the stats in JSONL format. If set, the stats will be written to &lt;FILESTEM&gt;.stats.csv.data.jsonl. Note that this option used internally by other qsv "smart" commands (see <https://github.com/dathere/qsv/blob/master/docs/PERFORMANCE.md#stats-cache>) to load cached stats to make them work smarter & faster. You can preemptively create the stats-jsonl file by using this option BEFORE running "smart" commands and they will automatically use it. |  |
 | &nbsp;`‑‑jsonl`&nbsp; | flag | Emit the stats to stdout as JSON Lines (NDJSON) - one JSON object per column - instead of CSV. This is the same per-column shape the --stats-jsonl sidecar file uses, but streamed to stdout. Respects --output (the NDJSON is written to the file instead). Cannot be combined with --stats-jsonl or --pretty-json. |  |
 | &nbsp;`‑‑pretty‑json`&nbsp; | flag | Like --jsonl, but emit a single pretty-printed JSON array of the per-column objects instead of newline-delimited objects. Cannot be combined with --stats-jsonl or --jsonl. |  |
-| &nbsp;`‑c,`<br>`‑‑cache‑threshold`&nbsp; | integer | Controls the creation of stats cache files.<ul><li>when greater than 1, the threshold in milliseconds before caching stats results. If a stats run takes longer than this threshold, the stats results will be cached.</li><li>0 to suppress caching.</li><li>1 to force caching.</li><li>a negative number to automatically create an index when the input file size is greater than abs(arg) in bytes. If the negative number ends with 5, it will delete the index file and the stats cache file after the stats run. Otherwise, the index file and the cache files are kept.</li></ul> | `5000` |
+| &nbsp;`‑c,`<br>`‑‑cache‑threshold`&nbsp; | integer | Controls the creation of stats cache files.<ul><li>when greater than 1, the threshold in milliseconds before caching stats results. If a stats run takes longer than this threshold, the stats results will be cached.</li><li>0 to suppress caching.</li><li>1 to force caching.</li><li>DEPRECATED: a negative number to automatically create an index when the input file size is greater than abs(arg) in bytes. If the negative number ends with 5, it will delete the index file and the stats cache file after the stats run. Otherwise, the index file and the cache files are kept. Building the index usually costs more than it saves on a single run. Use 'qsv index' or QSV_AUTOINDEX_SIZE instead. Neither deletes the index afterwards, so delete the .idx file yourself if you relied on the "ends with 5" cleanup. Negative values will be removed in a future release.</li></ul> | `5000` |
 | &nbsp;`‑‑vis‑whitespace`&nbsp; | flag | Visualize whitespace characters in the output. See <https://github.com/dathere/qsv/wiki/Aggregation-and-Statistics#whitespace-markers> for the list of whitespace markers. |  |
 
 <a name="common-options"></a>

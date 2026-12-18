@@ -720,12 +720,16 @@ Default: 5000 (milliseconds)
 --cache-threshold 1
   ├─→ Always cache
 
---cache-threshold -5000000
+--cache-threshold -5000000   (DEPRECATED, prints a warning)
   ├─→ Create index if file > 5MB, keep cache and index after
 
---cache-threshold -5000005
+--cache-threshold -5000005   (DEPRECATED, prints a warning)
   ├─→ Create temp index if file > 5MB, delete after run
 ```
+
+Negative values are deprecated: since the unindexed path splits each batch by column across
+the thread pool, building an index usually costs more than it saves on a single run. Use
+`qsv index` or `QSV_AUTOINDEX_SIZE` for repeated runs.
 
 ---
 

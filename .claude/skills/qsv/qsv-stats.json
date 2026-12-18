@@ -23,7 +23,7 @@
       {
         "flag": "--cache-threshold",
         "type": "number",
-        "description": "Controls the creation of stats cache files. * when greater than 1, the threshold in milliseconds before caching stats results. If a stats run takes longer than this threshold, the stats results will be cached. * 0 to suppress caching. * 1 to force caching. * a negative number to automatically create an index when the input file size is greater than abs(arg) in bytes. If the negative number ends with 5, it will delete the index file and the stats cache file after the stats run. Otherwise, the index file and the cache files are kept.",
+        "description": "Controls the creation of stats cache files. * when greater than 1, the threshold in milliseconds before caching stats results. If a stats run takes longer than this threshold, the stats results will be cached. * 0 to suppress caching. * 1 to force caching. * DEPRECATED: a negative number to automatically create an index when the input file size is greater than abs(arg) in bytes. If the negative number ends with 5, it will delete the index file and the stats cache file after the stats run. Otherwise, the index file and the cache files are kept. Building the index usually costs more than it saves on a single run. Use 'qsv index' or QSV_AUTOINDEX_SIZE instead. Neither deletes the index afterwards, so delete the .idx file yourself if you relied on the \"ends with 5\" cleanup. Negative values will be removed in a future release.",
         "default": 5000
       },
       {
@@ -251,12 +251,12 @@
       "command": "qsv stats --typesonly --infer-boolean --infer-dates nyc311.csv"
     },
     {
-      "description": "Automatically create an index for the \"nyc311.csv\" file to enable multithreading if it's larger than 5MB and there is no existing index file:",
-      "command": "qsv stats -E --cache-threshold -5000000 nyc311.csv"
+      "description": "Create an index for \"nyc311.csv\" once, so later stats runs use chunked parallel processing:",
+      "command": "qsv index nyc311.csv"
     },
     {
-      "description": "Auto-create a TEMPORARY index for the \"nyc311.csv\" file to enable multithreading if it's larger than 5MB and delete the index and the stats cache file after the stats run:",
-      "command": "qsv stats -E --cache-threshold -5000005 nyc311.csv"
+      "description": "Compute all stats for the indexed \"nyc311.csv\" file:",
+      "command": "qsv stats -E nyc311.csv"
     }
   ]
 }

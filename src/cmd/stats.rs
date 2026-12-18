@@ -7,9 +7,11 @@ bounds checks, cache results, etc.) that may result in undefined behavior if the
 All these optimizations are GUARANTEED to work with well-formed CSVs.
 If you encounter problems generating stats, use `qsv validate` FIRST to confirm the CSV is valid.
 
-NOTE: For MAXIMUM PERFORMANCE, create an index for the CSV first with 'qsv index' to enable multithreading,
-or set --cache-threshold option or set the QSV_AUTOINDEX_SIZE environment variable to automatically
-create an index when the file size is greater than the specified size (in bytes).
+NOTE: stats uses multiple threads with or without an index. For MAXIMUM PERFORMANCE on repeated
+runs, create an index for the CSV first with 'qsv index' to enable chunked parallel processing.
+Building an index takes about as long as one unindexed stats run, so it pays off when you run stats
+(or other index-aware commands) on the same file more than once. To create one automatically when
+the file is larger than a given size (in bytes), set the QSV_AUTOINDEX_SIZE environment variable.
 
 Summary stats include sum, min/max/range, sort order/sortiness, min/max/sum/avg/stddev/variance/cv length,
 mean, standard error of the mean (SEM), geometric mean, harmonic mean, stddev, variance, coefficient of
@@ -118,13 +120,11 @@ Examples:
   # Infer data types only, including boolean and date types for "nyc311.csv"
   $ qsv stats --typesonly --infer-boolean --infer-dates nyc311.csv
 
-  # Automatically create an index for the "nyc311.csv" file to enable multithreading
-  # if it's larger than 5MB and there is no existing index file:
-  qsv stats -E --cache-threshold -5000000 nyc311.csv
+  # Create an index for "nyc311.csv" once, so later stats runs use chunked parallel processing:
+  qsv index nyc311.csv
 
-  # Auto-create a TEMPORARY index for the "nyc311.csv" file to enable multithreading
-  # if it's larger than 5MB and delete the index and the stats cache file after the stats run:
-  qsv stats -E --cache-threshold -5000005 nyc311.csv
+  # Compute all stats for the indexed "nyc311.csv" file:
+  qsv stats -E nyc311.csv
 
 For more examples, see https://github.com/dathere/qsv/tree/master/resources/test
 See also https://github.com/dathere/qsv/wiki/Aggregation-and-Statistics#stats
@@ -391,11 +391,16 @@ stats options:
                                   the stats results will be cached.
                                 * 0 to suppress caching.
                                 * 1 to force caching.
-                                * a negative number to automatically create an index when
-                                  the input file size is greater than abs(arg) in bytes.
+                                * DEPRECATED: a negative number to automatically create an index
+                                  when the input file size is greater than abs(arg) in bytes.
                                   If the negative number ends with 5, it will delete the index
                                   file and the stats cache file after the stats run. Otherwise,
                                   the index file and the cache files are kept.
+                                  Building the index usually costs more than it saves on a
+                                  single run. Use 'qsv index' or QSV_AUTOINDEX_SIZE instead.
+                                  Neither deletes the index afterwards, so delete the .idx
+                                  file yourself if you relied on the "ends with 5" cleanup.
+                                  Negative values will be removed in a future release.
                               [default: 5000]
     --vis-whitespace          Visualize whitespace characters in the output.
                               See https://github.com/dathere/qsv/wiki/Aggregation-and-Statistics#whitespace-markers
@@ -2055,6 +2060,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .flag_dates_whitelist
         .clone_from(&resolved_whitelist);
 
+    if args.flag_cache_threshold.is_negative() {
+        wwarn!(
+            "--cache-threshold with a negative value (auto-index) is deprecated and will be \
+             removed in a future release. Use 'qsv index' or set QSV_AUTOINDEX_SIZE instead \
+             (neither deletes the index afterwards, as a value ending in 5 does)."
+        );
+    }
+
     let mut compute_stats = true;
     let mut create_cache = args.flag_cache_threshold == 1
         || args.flag_stats_jsonl
@@ -3637,6 +3650,56 @@ impl Args {
         }
     }
 
+    /// Feeds a batch of rows into `stats`, splitting the columns across the rayon pool.
+    ///
+    /// Each column's `Stats` is independent and still sees its values in row order, so the
+    /// result is identical to calling `add_row` for each row in turn - including the
+    /// order-dependent state (sortiness, first/last values, t-digest). The caller must only
+    /// pass rows that hold every selected field: `Selection::select` stops at the first
+    /// missing field, which a column-wise loop can't reproduce.
+    #[allow(clippy::too_many_arguments)]
+    fn add_batch_by_column(
+        stats: &mut [Stats],
+        sel: &Selection,
+        rows: &[csv::ByteRecord],
+        weight_col_idx: Option<usize>,
+        weights: &mut Vec<f64>,
+        infer_date_flags: &[bool],
+        infer_boolean: bool,
+        prefer_dmy: bool,
+        min_cols_per_task: usize,
+    ) {
+        // parse each row's weight once, not once per column
+        weights.clear();
+        if let Some(widx) = weight_col_idx {
+            weights.extend(rows.iter().map(|row| parse_weight(row, widx)));
+        }
+        let weights = &*weights;
+        stats
+            .par_iter_mut()
+            .with_min_len(min_cols_per_task)
+            .enumerate()
+            .for_each(|(col, col_stats)| {
+                let field_idx = sel[col];
+                let infer_dates = infer_date_flags[col];
+                if weights.is_empty() {
+                    for row in rows {
+                        col_stats.add(&row[field_idx], 1.0, infer_dates, infer_boolean, prefer_dmy);
+                    }
+                } else {
+                    for (row, &weight) in rows.iter().zip(weights) {
+                        col_stats.add(
+                            &row[field_idx],
+                            weight,
+                            infer_dates,
+                            infer_boolean,
+                            prefer_dmy,
+                        );
+                    }
+                }
+            });
+    }
+
     /// Pipelined variant of `compute` for the unindexed (sequential) path:
     /// a reader thread parses CSV records into recycled batches while this
     /// thread runs the statistics accumulation, overlapping I/O + CSV parsing
@@ -3660,7 +3723,11 @@ impl Args {
         expected_rows: usize,
         weight_col_idx: Option<usize>,
     ) -> (Vec<Stats>, usize, Option<csv::Error>) {
-        const BATCH_SIZE: usize = 1024;
+        // 2048 rows: the column fan-out below does one rayon fork-join per batch, and each one
+        // wakes the pool. At 1024 rows those wake-ups cost ~60% more CPU, and up to 30% more wall
+        // time on narrow inputs; larger batches cut them further but grow the batch buffers' RSS
+        // with row width.
+        const BATCH_SIZE: usize = 2048;
         // one being filled + one being drained + two in flight
         const NBATCHES: usize = 4;
 
@@ -3736,19 +3803,46 @@ impl Args {
             let quantile_helper = (!quantile_offload.is_empty())
                 .then(|| s.spawn(move || quantile_offload.apply(quantile_rx, recycle_tx)));
 
-            // consumer (this thread): the same per-row hot loop as compute()
+            // consumer (this thread): fans each batch out across columns (see
+            // add_batch_by_column), or runs the same per-row hot loop as compute()
+            let njobs = util::njobs(self.flag_jobs);
+            // at 2 jobs the fan-out loses to this thread doing the work itself: it idles while two
+            // coarse, unevenly costed column chunks run (measured 15% slower; 3 jobs is 1.5x
+            // faster)
+            let by_column = sel_len > 1 && njobs >= 3;
+            let sel_max = sel.iter().copied().max().unwrap_or(0);
+            // about one task per pool thread: finer tasks wake more threads per batch (measured
+            // ~4x the system time at one task per column), coarser ones can't balance columns of
+            // very different cost (e.g. high-cardinality mode tables under --everything)
+            let min_cols_per_task = sel_len.div_ceil(njobs).max(1);
+            let mut weights: Vec<f64> = Vec::new();
             for (batch, n) in &full_rx {
                 records_read += n;
-                for row in &batch[..n] {
-                    Self::add_row(
+                let rows = &batch[..n];
+                if by_column && rows.iter().all(|r| r.len() > sel_max) {
+                    Self::add_batch_by_column(
                         &mut stats,
                         sel,
-                        row,
+                        rows,
                         weight_col_idx,
+                        &mut weights,
                         infer_date_flags,
                         infer_boolean,
                         prefer_dmy,
+                        min_cols_per_task,
                     );
+                } else {
+                    for row in rows {
+                        Self::add_row(
+                            &mut stats,
+                            sel,
+                            row,
+                            weight_col_idx,
+                            infer_date_flags,
+                            infer_boolean,
+                            prefer_dmy,
+                        );
+                    }
                 }
                 // recycle the batch; fails only after the reader exited at EOF
                 let _ = empty_tx.send(batch);

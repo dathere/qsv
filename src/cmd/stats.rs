@@ -70,8 +70,9 @@ The date formats recognized and its sub-variants along with examples can be foun
 https://github.com/dathere/qsv-dateparser?tab=readme-ov-file#accepted-date-formats.
 
 Computing statistics on a large file can be made MUCH faster if you create an index for it
-first with 'qsv index' to enable multithreading. With an index, the file is split into chunks
-and each chunk is processed in parallel.
+first with 'qsv index'. With an index, the file is split into chunks and each chunk is processed
+in parallel. Without one, a single thread reads the file and, with 3 or more jobs, each batch of
+rows is split by column across the other threads.
 
 As stats is a central command in qsv, and can be expensive to compute, `stats` caches results
 in <FILESTEM>.stats.csv & if the --stats-jsonl option is used, <FILESTEM>.stats.csv.data.jsonl
@@ -366,8 +367,10 @@ stats options:
     --force                   Force recomputing stats even if valid precomputed stats
                               cache exists.
     -j, --jobs <arg>          The number of jobs to run in parallel.
-                              This works only when the given CSV has an index.
-                              Note that a file handle is opened for each job.
+                              With an index, the file is split into chunks, and
+                              a file handle is opened for each job. Without an
+                              index, 3 or more jobs split each batch of rows by
+                              column; with 1 or 2 jobs, one thread computes the stats.
                               When not set, the number of jobs is set to the
                               number of CPUs detected.
     --stats-jsonl             Also write the stats in JSONL format.
@@ -398,8 +401,9 @@ stats options:
                                   the index file and the cache files are kept.
                                   Building the index usually costs more than it saves on a
                                   single run. Use 'qsv index' or QSV_AUTOINDEX_SIZE instead.
-                                  Neither deletes the index afterwards, so delete the .idx
-                                  file yourself if you relied on the "ends with 5" cleanup.
+                                  Neither deletes the index afterwards. To replace the
+                                  "ends with 5" cleanup, also pass --cache-threshold 0 so
+                                  no stats cache is written, and delete the .idx file.
                                   Negative values will be removed in a future release.
                               [default: 5000]
     --vis-whitespace          Visualize whitespace characters in the output.
@@ -2063,8 +2067,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     if args.flag_cache_threshold.is_negative() {
         wwarn!(
             "--cache-threshold with a negative value (auto-index) is deprecated and will be \
-             removed in a future release. Use 'qsv index' or set QSV_AUTOINDEX_SIZE instead \
-             (neither deletes the index afterwards, as a value ending in 5 does)."
+             removed in a future release. Use 'qsv index' or set QSV_AUTOINDEX_SIZE instead. \
+             Neither deletes the index afterwards: to replace a value ending in 5, also pass \
+             --cache-threshold 0 and delete the .idx file."
         );
     }
 
@@ -3723,20 +3728,25 @@ impl Args {
         expected_rows: usize,
         weight_col_idx: Option<usize>,
     ) -> (Vec<Stats>, usize, Option<csv::Error>) {
-        // 2048 rows: the column fan-out below does one rayon fork-join per batch, and each one
-        // wakes the pool. At 1024 rows those wake-ups cost ~60% more CPU, and up to 30% more wall
-        // time on narrow inputs; larger batches cut them further but grow the batch buffers' RSS
-        // with row width.
-        const BATCH_SIZE: usize = 2048;
         // one being filled + one being drained + two in flight
         const NBATCHES: usize = 4;
 
         let sel_len = sel.len();
+        let njobs = util::njobs(self.flag_jobs);
+        // at 2 jobs the fan-out loses to the consumer thread doing the work itself: it idles while
+        // two coarse, unevenly costed column chunks run (measured 15% slower; 3 jobs is 1.5x
+        // faster)
+        let by_column = sel_len > 1 && njobs >= 3;
+        // the column fan-out does one rayon fork-join per batch, and each one wakes the pool. At
+        // 1024 rows those wake-ups cost ~60% more CPU, and up to 30% more wall time on narrow
+        // inputs, so it uses 2048. Batch buffers retain their largest records, so the
+        // single-consumer path, which gains nothing from bigger batches, keeps 1024.
+        let batch_size: usize = if by_column { 2048 } else { 1024 };
         let mut stats = self.new_stats(sel_len, expected_rows);
 
         // approx quantiles: apply the sketch updates on a helper thread, so they overlap this
         // (bottleneck) consumer thread instead of adding to it. See QuantileOffload.
-        let quantile_offload = QuantileOffload::take(&mut stats, BATCH_SIZE);
+        let quantile_offload = QuantileOffload::take(&mut stats, batch_size);
         let quantile_cols = quantile_offload.cols.clone();
         let (quantile_tx, quantile_rx) =
             crossbeam_channel::bounded::<Vec<Vec<(f64, f64)>>>(NBATCHES);
@@ -3755,7 +3765,7 @@ impl Args {
             // safety: the channel holds NBATCHES items, so send cannot fail here
             unsafe {
                 empty_tx
-                    .send(vec![csv::ByteRecord::new(); BATCH_SIZE])
+                    .send(vec![csv::ByteRecord::new(); batch_size])
                     .unwrap_unchecked();
             }
         }
@@ -3773,8 +3783,8 @@ impl Args {
                 while let Ok(mut batch) = empty_rx.recv() {
                     let mut n = 0;
                     let mut read_err: Option<csv::Error> = None;
-                    while n < BATCH_SIZE {
-                        // safety: n < BATCH_SIZE == batch.len()
+                    while n < batch_size {
+                        // safety: n < batch_size == batch.len()
                         match rdr.read_byte_record(unsafe { batch.get_unchecked_mut(n) }) {
                             Ok(true) => {},
                             Ok(false) => break,
@@ -3785,7 +3795,7 @@ impl Args {
                         }
                         n += 1;
                     }
-                    let eof = n < BATCH_SIZE;
+                    let eof = n < batch_size;
                     if read_err.is_some() {
                         // hand over what was parsed before the error, then report it.
                         // dropping full_tx (and empty_rx) ends the consumer loop
@@ -3805,11 +3815,6 @@ impl Args {
 
             // consumer (this thread): fans each batch out across columns (see
             // add_batch_by_column), or runs the same per-row hot loop as compute()
-            let njobs = util::njobs(self.flag_jobs);
-            // at 2 jobs the fan-out loses to this thread doing the work itself: it idles while two
-            // coarse, unevenly costed column chunks run (measured 15% slower; 3 jobs is 1.5x
-            // faster)
-            let by_column = sel_len > 1 && njobs >= 3;
             let sel_max = sel.iter().copied().max().unwrap_or(0);
             // about one task per pool thread: finer tasks wake more threads per batch (measured
             // ~4x the system time at one task per column), coarser ones can't balance columns of
@@ -3852,7 +3857,7 @@ impl Args {
                         &quantile_cols,
                         &mut stats,
                         recycle_rx.try_recv().ok(),
-                        BATCH_SIZE,
+                        batch_size,
                     );
                     let _ = quantile_tx.send(bufs);
                 }

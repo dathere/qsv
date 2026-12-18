@@ -56,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
-- `stats --cache-threshold` with a negative value (auto-index when the file is larger than abs(value) bytes) is deprecated and now prints a warning. It still works, and will be removed in a future release. Since unindexed `stats` got faster, building the index usually costs more than it saves on a single run: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and won only with 2 jobs and `--everything`. Use `qsv index` once, or `QSV_AUTOINDEX_SIZE`, for repeated runs. Neither deletes the index afterwards the way a value ending in 5 does, so if you rely on that cleanup, delete the `.idx` file yourself ([#5213](https://github.com/dathere/qsv/pull/5213)).
+- `stats --cache-threshold` with a negative value (auto-index when the file is larger than abs(value) bytes) is deprecated and now prints a warning. It still works, and will be removed in a future release. Since unindexed `stats` got faster, building the index usually costs more than it saves on a single run: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and won only with 2 jobs and `--everything`. Use `qsv index` once, or `QSV_AUTOINDEX_SIZE`, for repeated runs. Neither deletes the index afterwards the way a value ending in 5 does: to get the same cleanup, also pass `--cache-threshold 0` so no stats cache is written, and delete the `.idx` file ([#5213](https://github.com/dathere/qsv/pull/5213)).
 
 ### Fixed
 

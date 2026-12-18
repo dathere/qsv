@@ -7448,9 +7448,11 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
     // Unindexed with --jobs >= 2 runs compute_pipelined, which applies the t-digest updates on a
     // helper thread (QuantileOffload). t-digest state is ORDER-DEPENDENT, so this matching
     // --jobs 1 (inline updates) exactly shows the helper applies each column's values in file
-    // order, including the final partial batch: 50,500 rows is not a multiple of the
-    // 2,048-row batch. --jobs 2 keeps the single consumer thread; --jobs 4 fans each batch
+    // order, including the final partial batch: 50,500 rows is not a multiple of the 1,024-
+    // or 2,048-row batch. --jobs 2 keeps the single consumer thread; --jobs 4 fans each batch
     // out across columns, and must drain the sketch buffers only once the whole batch is in.
+    // QSV_AUTOINDEX_SIZE / QSV_MAX_JOBS are pinned so an inherited value can't send the
+    // multi-job runs down the indexed path or cap them below the fan-out.
     let wrk = Workdir::new("stats_quantile_method_approx_unindexed_pipeline");
     let mut rows = vec![svec!["a", "b", "c"]];
     for i in 1..=50_500_u32 {
@@ -7465,7 +7467,9 @@ fn stats_quantile_method_approx_unindexed_pipeline() {
         let mut cmd = wrk.command("stats");
         // --force: --jobs is not part of the stats-cache key, so a cache written by the
         // --jobs 1 run would let --jobs 2 skip compute_pipelined entirely
-        cmd.arg("--force")
+        cmd.env("QSV_AUTOINDEX_SIZE", "0")
+            .env("QSV_MAX_JOBS", "4")
+            .arg("--force")
             .arg("--quartiles")
             .arg("--percentiles")
             .args(["--quantile-method", "approx"])
@@ -12045,6 +12049,15 @@ fn stats_unindexed_column_fanout_matches_jobs_1() {
     // the lexical/first-last tracking are order-dependent, so a batch processed out of order
     // (or a batch boundary mishandled) changes the output. 5,000 rows = two full 2,048-row
     // batches plus a partial one. The weighted run also covers the once-per-batch weight parse.
+    // qsv caps --jobs at the CPU count, and the fan-out needs 3 jobs.
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    if cores < 3 {
+        eprintln!(
+            "skipping stats_unindexed_column_fanout_matches_jobs_1: needs >= 3 cores to exercise \
+             the column fan-out (have {cores})"
+        );
+        return;
+    }
     let wrk = Workdir::new("stats_unindexed_column_fanout_matches_jobs_1");
     let mut rows = vec![svec!["name", "int", "float", "date", "weight"]];
     for i in 1..=5_000_u32 {
@@ -12068,8 +12081,12 @@ fn stats_unindexed_column_fanout_matches_jobs_1() {
     wrk.create("data.csv", rows);
     let run = |jobs: &str, weighted: bool| {
         let mut cmd = wrk.command("stats");
-        // --force: --jobs is not part of the stats-cache key
-        cmd.arg("--force")
+        // --force: --jobs is not part of the stats-cache key. QSV_AUTOINDEX_SIZE /
+        // QSV_MAX_JOBS are pinned so an inherited value can't send the --jobs 4 run down the
+        // indexed path or cap it below the fan-out.
+        cmd.env("QSV_AUTOINDEX_SIZE", "0")
+            .env("QSV_MAX_JOBS", "4")
+            .arg("--force")
             .arg("--everything")
             .arg("--infer-dates")
             .args(["--dates-whitelist", "all"])

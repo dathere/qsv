@@ -201,7 +201,7 @@ Check Cache → Cache Valid? → Output cached stats
     ↓ (Cache invalid or missing)
 Check Index Exists → Has Index?
     ├─→ Yes: parallel_stats() (multi-threaded)
-    └─→ No: sequential_stats() (single-threaded)
+    └─→ No: sequential_stats() (reader thread + consumer; columns split across threads with 3+ jobs)
     ↓
 Process Records:
     For each record:
@@ -228,7 +228,7 @@ src/cmd/stats.rs
 │
 └── Functions:
     ├── run() → Main entry point
-    ├── sequential_stats() → Single-threaded processing
+    ├── sequential_stats() → Unindexed processing (compute() or compute_pipelined())
     ├── parallel_stats() → Multi-threaded processing
     ├── compute() → Core computation loop
     ├── stats_to_records() → Output formatting
@@ -432,6 +432,13 @@ struct TypedSum {
 ### 1. **Sequential Processing** (No Index)
 
 **When used**: CSV file has no index, or explicit single-thread requested
+
+With `--jobs 1`, `compute()` reads and accumulates on one thread. Otherwise `compute_pipelined()`
+runs a reader thread that parses rows into recycled batches, and the consumer accumulates them.
+With 3 or more jobs and more than one selected column, the consumer splits each batch by column
+across the rayon pool (`add_batch_by_column`, 2,048-row batches); every column still sees its
+values in file order, so the output is identical to `--jobs 1`. A batch where any row lacks a
+selected field, and runs with 1 or 2 jobs, use the per-row `add_row` loop (1,024-row batches).
 
 ```rust
 fn sequential_stats(&self, whitelist: &str) -> CliResult<(csv::ByteRecord, Vec<Stats>)> {

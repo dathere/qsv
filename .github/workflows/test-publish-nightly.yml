@@ -16,7 +16,7 @@ jobs:
     runs-on: ${{ matrix.job.os }}
     strategy:
       matrix:
-        rust: [nightly-2026-09-01]
+        rust: [nightly-2026-12-16]
         job:
           - os: ubuntu-latest
             os-name: linux

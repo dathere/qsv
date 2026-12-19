@@ -99,8 +99,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     while rdr.read_record(&mut record)? {
         for val in record[column_index].split(&args.arg_separator) {
-            let new_record = replace_column_value(&record, column_index, val);
-            wtr.write_record(&new_record)?;
+            // write the fields straight from `record` instead of building a new
+            // StringRecord for every output row
+            wtr.write_record(
+                record
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| if i == column_index { val } else { v }),
+            )?;
         }
     }
 

@@ -81,7 +81,6 @@ use crate::{
     config::{Config, Delimiter},
     select::SelectColumns,
     util,
-    util::replace_column_value,
 };
 
 #[derive(Deserialize)]
@@ -157,6 +156,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     if args.flag_formatstr == "{}" {
         // we don't need to use dynfmt2::SimpleCurlyFormat if the format string is "{}"
         let mut values_num = ValuesNum::with_capacity(1000);
+        let mut itoa_buf = itoa::Buffer::new();
 
         while rdr.read_record(&mut record)? {
             let value = record[column_index].to_owned();
@@ -174,9 +174,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 (counter, overflowed) = counter.overflowing_add(increment);
                 curr_counter
             });
-            record = replace_column_value(&record, column_index, &new_value.to_string());
-
-            wtr.write_record(&record)?;
+            let new_value = itoa_buf.format(*new_value);
+            wtr.write_record(
+                record
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| if i == column_index { new_value } else { v }),
+            )?;
         }
     } else {
         // we need to use dynfmt2::SimpleCurlyFormat if the format string is not "{}"
@@ -204,8 +208,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     .to_string()
             });
 
-            record = replace_column_value(&record, column_index, new_value);
-            wtr.write_record(&record)?;
+            let new_value = new_value.as_str();
+            wtr.write_record(
+                record
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| if i == column_index { new_value } else { v }),
+            )?;
         }
     }
 

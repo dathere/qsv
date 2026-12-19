@@ -4163,6 +4163,22 @@ fn stats_parallel_vs_sequential_equivalence() {
 }
 
 #[test]
+fn stats_discarded_cache_needs_no_writable_destination() {
+    let wrk = Workdir::new("stats_discarded_cache_needs_no_writable_destination");
+    wrk.create("data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    // Block installation even when running as root or on Windows.
+    std::fs::create_dir(wrk.path("data.stats.csv")).unwrap();
+
+    for threshold in ["0", "-105"] {
+        let mut cmd = wrk.command("stats");
+        cmd.args(["--typesonly", "--cache-threshold", threshold, "data.csv"]);
+        let rows: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(rows, vec![svec!["field", "type"], svec!["v", "Integer"]]);
+        assert!(wrk.path("data.stats.csv").is_dir());
+    }
+}
+
+#[test]
 fn stats_cache_threshold_zero_removes_stats_cache() {
     // With --cache-threshold 0, `run` deletes both the stats CSV and the JSON
     // sidecar at the end of the run. We pre-seed an orphan sidecar so the test

@@ -2763,7 +2763,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             // to describe, so neither is written. Only say so on stderr when a cache was
             // asked for or earned; otherwise every short run on a read-only input would nag.
             if let Err(e) = install_stats_csv() {
-                if !util::is_write_denied(&e, &stats_pathbuf) {
+                // a caller that reads the stats CSV from disk needs it written, or it would
+                // pick up whatever stale one is still there
+                if util::get_envvar_flag(util::STATS_CACHE_REQUIRED_ENV)
+                    || !util::is_write_denied(&e, &stats_pathbuf)
+                {
                     return Err(e);
                 }
                 if create_cache {

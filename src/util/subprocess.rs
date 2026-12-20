@@ -70,10 +70,47 @@ pub fn run_qsv_cmd_output(
     args: &[&str],
     input_path: &str,
 ) -> CliResult<std::process::Output> {
+    run_qsv_cmd_output_with(command, args, input_path, false)
+}
+
+/// Set by qsv itself on a `stats` subprocess whose `<FILESTEM>.stats.csv` the caller goes on
+/// to read from disk. `stats` normally carries on without a cache when it is not permitted to
+/// write one (#5214); with this set that is an error again, so the caller can never pick up a
+/// stale stats CSV the child could not replace.
+pub const STATS_CACHE_REQUIRED_ENV: &str = "QSV_STATS_CACHE_REQUIRED";
+
+/// Run `qsv stats` for a caller that reads the stats CSV it writes beside the input
+/// (`moarstats`, `pragmastat`), failing if that cache could not be written.
+pub fn run_qsv_stats_requiring_cache(
+    args: &[&str],
+    input_path: &str,
+    status_msg: &str,
+) -> CliResult<()> {
+    let start_time = Instant::now();
+    let output = run_qsv_cmd_output_with("stats", args, input_path, true)?;
+    log::debug!("qsv command stats output: {output:?}");
+
+    if !output.status.success() {
+        return fail_clierror!("Command stats failed: {output:?}");
+    }
+
+    print_status(status_msg, Some(start_time.elapsed()));
+    Ok(())
+}
+
+fn run_qsv_cmd_output_with(
+    command: &str,
+    args: &[&str],
+    input_path: &str,
+    stats_cache_required: bool,
+) -> CliResult<std::process::Output> {
     // safety: we know that the current_exe() is very unlikely to fail as qsv is already running
     let qsv_path = QSV_PATH.get_or_init(|| current_exe().unwrap().to_string_lossy().to_string());
     let mut cmd = Command::new(qsv_path);
     pass_stdin_spool(&mut cmd);
+    if stats_cache_required {
+        cmd.env(STATS_CACHE_REQUIRED_ENV, "1");
+    }
 
     // sample takes a positional <sample-size> argument *before* the input path
     // (e.g. `qsv sample 1000 input.csv`), so for sample we order args before

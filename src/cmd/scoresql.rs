@@ -929,7 +929,8 @@ fn load_or_generate_caches(
     // Check for stats cache
     let stats_path = canonical.with_extension("stats.csv.data.jsonl");
     // a fresh cache parsed otherwise than scoresql reads the input describes other columns (#5105)
-    let stats = if stats_path.exists()
+    let stats_cache_usable = || {
+        stats_path.exists()
         && is_cache_fresh(&stats_path, &canonical)
         // a later stats run's sidecar doesn't describe this JSONL
         && !util::stats_jsonl_predates_stats_cache(&stats_path, [input_path, &canonical])
@@ -940,16 +941,26 @@ fn load_or_generate_caches(
             Some(Delimiter(delim)),
             None,
             false,
-        ) {
+        )
+    };
+    let stats = if stats_cache_usable() {
         load_stats_cache(&stats_path)?
     } else {
         if !quiet {
             winfo!("Generating stats cache for {table_name}...");
         }
         generate_stats_cache(&canonical, delim)?;
-        if stats_path.exists() {
+        // `stats` exits 0 without a cache when it is not permitted to write one (#5214), so a
+        // JSONL that is still here may be the very one rejected above
+        if stats_cache_usable() {
             load_stats_cache(&stats_path)?
         } else {
+            if stats_path.exists() {
+                wwarn!(
+                    "Stats cache for {p} could not be regenerated - scoring may be inaccurate",
+                    p = input_path.display()
+                );
+            }
             Vec::new()
         }
     };

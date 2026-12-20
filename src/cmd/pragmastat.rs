@@ -463,8 +463,8 @@ fn run_cache_append(args: &Args) -> CliResult<()> {
         if args.flag_no_headers {
             stats_args_vec.push("--no-headers");
         }
-        let _ = util::run_qsv_cmd(
-            "stats",
+        // the baseline is read back from disk below, so it has to be written (#5214)
+        util::run_qsv_stats_requiring_cache(
             &stats_args_vec,
             input_path_str,
             "Ran stats command to generate baseline stats...",
@@ -472,14 +472,6 @@ fn run_cache_append(args: &Args) -> CliResult<()> {
         if !stats_csv_path.exists() {
             return fail_clierror!(
                 "Stats CSV file was not created: {}",
-                stats_csv_path.display()
-            );
-        }
-        // `stats` succeeds without a cache when it cannot write one, so a stats CSV that is
-        // still here may be the very one rejected above (#5214)
-        if !util::derived_file_is_writable(&stats_csv_path) {
-            return fail_clierror!(
-                "Stats CSV file could not be recomputed, as its directory is not writable: {}",
                 stats_csv_path.display()
             );
         }

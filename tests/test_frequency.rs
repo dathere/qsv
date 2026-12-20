@@ -9553,9 +9553,15 @@ fn frequency_read_only_input_directory() {
 
     let wrk = Workdir::new("frequency_read_only_input_directory");
     wrk.create_subdir("ro").unwrap();
+    // `id` is reported as <ALL_UNIQUE> only if the stats computed for this run are used
     wrk.create(
         "ro/data.csv",
-        vec![svec!["v"], svec!["a"], svec!["b"], svec!["a"]],
+        vec![
+            svec!["id", "v"],
+            svec!["1", "a"],
+            svec!["2", "b"],
+            svec!["3", "a"],
+        ],
     );
     let ro_dir = wrk.path("ro");
     std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -9582,7 +9588,8 @@ fn frequency_read_only_input_directory() {
     assert!(output.status.success(), "frequency failed: {stderr}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "field,value,count,percentage,rank\nv,a,2,66.66667,1\nv,b,1,33.33333,2\n"
+        "field,value,count,percentage,rank\nid,<ALL_UNIQUE>,3,100,0\nv,a,2,66.66667,1\nv,b,1,33.\
+         33333,2\n"
     );
     assert_eq!(leftovers, ["data.csv"]);
 }

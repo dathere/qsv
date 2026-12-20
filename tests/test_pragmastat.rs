@@ -2124,10 +2124,7 @@ fn pragmastat_stale_baseline_in_read_only_directory_is_an_error() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "used a stale baseline: {stderr}");
-    assert!(
-        stderr.contains("could not be recomputed, as its directory is not writable"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Command stats failed"), "{stderr}");
     assert_eq!(
         std::fs::read_to_string(wrk.path("ro/data.stats.csv")).unwrap(),
         stale_stats

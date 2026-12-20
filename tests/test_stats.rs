@@ -4262,6 +4262,13 @@ fn stats_read_only_input_directory() {
     wrk.create_subdir("ro").unwrap();
     wrk.create("ro/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
     let ro_dir = wrk.path("ro");
+    // backdate the input, so the cache is newer than it even where mtimes are coarse
+    std::fs::File::options()
+        .write(true)
+        .open(wrk.path("ro/data.csv"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
 
     // a valid cache written while the directory was still writable
     let mut cmd = wrk.command("stats");
@@ -4297,7 +4304,11 @@ fn stats_read_only_input_directory() {
         String::from_utf8_lossy(&hit.stdout),
         "field,type\nv,Integer\n"
     );
-    assert!(hit_stderr.contains("Could not write"), "{hit_stderr}");
+    assert!(
+        hit_stderr.contains("data.stats.csv.data.jsonl")
+            && !hit_stderr.contains("Could not write the stats cache"),
+        "{hit_stderr}"
+    );
 
     let recompute_stderr = String::from_utf8_lossy(&recompute.stderr);
     assert!(

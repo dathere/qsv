@@ -311,18 +311,6 @@ pub fn stats_csv_is_current(stats_csv_path: &Path, input_path: &Path) -> bool {
     stats_modified > input_modified
 }
 
-/// Can a derived file be written beside `dest`?
-///
-/// `stats` does not fail when it cannot write its cache (#5214), so after a baseline rerun a
-/// `<FILESTEM>.stats.csv` that was already on disk may still be the one the caller rejected.
-/// Callers that read that file from disk (`moarstats`, `pragmastat`) ask this to tell the two
-/// apart. It is not an mtime comparison: on a filesystem with coarse timestamps a rewrite
-/// within the same tick would look like no rewrite at all.
-pub fn derived_file_is_writable(dest: &Path) -> bool {
-    // the probe temp is removed when the DerivedFile is dropped
-    DerivedFile::create_unsourced(dest, "writeprobe").is_ok()
-}
-
 /// Was the `<FILESTEM>.stats.csv` beside this path written by a DIFFERENT qsv version?
 ///
 /// `moarstats` and `pragmastat` append derived columns to the stats CSV and skip any column that

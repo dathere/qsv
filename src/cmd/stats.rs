@@ -87,6 +87,8 @@ These cached stats are also used by other qsv commands (currently `describegpt`,
 `joinp`, `pivotp`, `schema`, `sqlp` & `tojsonl`) to work smarter & faster.
 If the cached stats are not current (i.e., the input file is newer than the cached stats),
 the cached stats will be ignored and recomputed.
+If stats is not permitted to write the cache (e.g., the input is in a read-only directory),
+it still returns its results, without a cache. It warns only when a cache was asked for or due.
 
 Examples:
 
@@ -2749,9 +2751,38 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             // The rules are on `util::DerivedFile`. Its "keep the replaced file's mode" rule
             // never applies here: every recompute path removes the old pair first (see
             // remove_stats_cache_pair above), so the result is always `umask default & input`.
-            let mut installed = util::DerivedFile::create(&path, &stats_pathbuf, "statscache")?;
-            io::copy(&mut fs::File::open(&currstats_filename)?, &mut installed)?;
-            installed.install()?;
+            let install_stats_csv = || -> CliResult<()> {
+                let mut installed = util::DerivedFile::create(&path, &stats_pathbuf, "statscache")?;
+                io::copy(&mut fs::File::open(&currstats_filename)?, &mut installed)?;
+                installed.install()
+            };
+            // The stats are already computed and sitting in the tempfile the output stage
+            // reads, so a cache this process is not allowed to write (a read-only directory
+            // or mount) must not fail the run (#5214). Any other failure - a full disk, a
+            // quota - still does. Without the CSV there is nothing for a sidecar or a JSONL
+            // to describe, so neither is written. Only say so on stderr when a cache was
+            // asked for or earned; otherwise every short run on a read-only input would nag.
+            if let Err(e) = install_stats_csv() {
+                // a caller that reads the stats CSV from disk needs it written, or it would
+                // pick up whatever stale one is still there
+                if util::get_envvar_flag(util::STATS_CACHE_REQUIRED_ENV)
+                    || !util::is_write_denied(&e, &stats_pathbuf)
+                {
+                    return Err(e);
+                }
+                if create_cache {
+                    wwarn!(
+                        "Could not write the stats cache {}: {e}. Continuing without it.",
+                        stats_pathbuf.display()
+                    );
+                } else {
+                    log::warn!(
+                        "Could not write the stats cache {}: {e}. Continuing without it.",
+                        stats_pathbuf.display()
+                    );
+                }
+                create_cache = false;
+            }
         }
 
         if discard_cache {
@@ -2921,14 +2952,24 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     // no sidecar provenance - decline to judge, preserve (moarstats)
                     (Some(_), None) => false,
                 };
-            if regenerate_jsonl {
-                util::csv_to_jsonl(
+            // best-effort: a valid cache in a directory that can no longer be written to
+            // still answers this run (#5214)
+            if regenerate_jsonl
+                && let Err(e) = util::csv_to_jsonl(
                     &currstats_filename,
                     &STATSDATA_TYPES_MAP,
                     &stats_jsonl_pathbuf,
                     b',', // cache is always CSV (comma-delimited)
                     &path,
-                )?;
+                )
+            {
+                if !util::is_write_denied(&e, &stats_jsonl_pathbuf) {
+                    return Err(e);
+                }
+                wwarn!(
+                    "Could not write {}: {e}. Continuing without it.",
+                    stats_jsonl_pathbuf.display()
+                );
             }
             // a cache hit through a symlink must prewarm the canonical JSONL too (#4697)
             if args.flag_weight.is_none() {

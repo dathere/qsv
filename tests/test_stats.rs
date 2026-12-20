@@ -4178,6 +4178,169 @@ fn stats_discarded_cache_needs_no_writable_destination() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn stats_unwritable_cache_does_not_fail_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("stats_unwritable_cache_does_not_fail_the_run");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create("ro/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    let ro_dir = wrk.path("ro");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    // (extra args, whether a cache was asked for and so its loss is reported on stderr)
+    let cases: [(&[&str], bool); 3] = [
+        (&[], false),
+        (&["--cache-threshold", "1"], true),
+        (&["--stats-jsonl"], true),
+    ];
+    let outputs: Vec<_> = cases
+        .iter()
+        .map(|(extra_args, _)| {
+            let mut cmd = wrk.command("stats");
+            cmd.arg("--typesonly").args(*extra_args).arg("ro/data.csv");
+            wrk.output(&mut cmd)
+        })
+        .collect();
+    let leftovers: Vec<_> = std::fs::read_dir(&ro_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    for ((extra_args, cache_wanted), output) in cases.iter().zip(outputs) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{extra_args:?} failed: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "field,type\nv,Integer\n",
+            "{extra_args:?}"
+        );
+        assert_eq!(
+            stderr.contains("Could not write the stats cache"),
+            *cache_wanted,
+            "{extra_args:?} stderr: {stderr}"
+        );
+    }
+    // no stats CSV, sidecar or JSONL, and no stray temp
+    assert_eq!(leftovers, ["data.csv"]);
+}
+
+// #5214: only a permission or read-only failure is tolerated. Any other failure to write the
+// cache is still an error, here a directory sitting where the stats CSV goes.
+#[cfg(unix)]
+#[test]
+fn stats_cache_write_failure_other_than_permission_is_an_error() {
+    let wrk = Workdir::new("stats_cache_write_failure_other_than_permission_is_an_error");
+    wrk.create("data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    std::fs::create_dir(wrk.path("data.stats.csv")).unwrap();
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--typesonly", "data.csv"]);
+    wrk.assert_err(&mut cmd);
+    assert!(wrk.path("data.stats.csv").is_dir());
+    assert!(!wrk.path("data.stats.csv.json").exists());
+}
+
+// #5214: the input's directory is read-only, and may already hold a cache from when it was not.
+#[cfg(unix)]
+#[test]
+fn stats_read_only_input_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("stats_read_only_input_directory");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create("ro/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    let ro_dir = wrk.path("ro");
+    // backdate the input, so the cache is newer than it even where mtimes are coarse
+    std::fs::File::options()
+        .write(true)
+        .open(wrk.path("ro/data.csv"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+
+    // a valid cache written while the directory was still writable
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--typesonly", "--cache-threshold", "1", "ro/data.csv"]);
+    wrk.assert_success(&mut cmd);
+    let cached_csv = std::fs::read_to_string(wrk.path("ro/data.stats.csv")).unwrap();
+    let cached_sidecar = std::fs::read_to_string(wrk.path("ro/data.stats.csv.json")).unwrap();
+
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    // cache hit that cannot write its JSONL; then a recompute that cannot replace the cache
+    let mut hit_cmd = wrk.command("stats");
+    hit_cmd.args(["--typesonly", "--cache-threshold", "1", "--stats-jsonl"]);
+    hit_cmd.arg("ro/data.csv");
+    let hit = wrk.output(&mut hit_cmd);
+    let mut recompute_cmd = wrk.command("stats");
+    recompute_cmd.args(["--cardinality", "--cache-threshold", "1", "ro/data.csv"]);
+    let recompute = wrk.output(&mut recompute_cmd);
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    let hit_stderr = String::from_utf8_lossy(&hit.stderr);
+    assert!(hit.status.success(), "cache hit failed: {hit_stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&hit.stdout),
+        "field,type\nv,Integer\n"
+    );
+    assert!(
+        hit_stderr.contains("data.stats.csv.data.jsonl")
+            && !hit_stderr.contains("Could not write the stats cache"),
+        "{hit_stderr}"
+    );
+
+    let recompute_stderr = String::from_utf8_lossy(&recompute.stderr);
+    assert!(
+        recompute.status.success(),
+        "recompute failed: {recompute_stderr}"
+    );
+    let recompute_stdout = String::from_utf8_lossy(&recompute.stdout);
+    assert!(
+        recompute_stdout
+            .lines()
+            .next()
+            .unwrap()
+            .contains("cardinality"),
+        "{recompute_stdout}"
+    );
+    assert!(
+        recompute_stderr.contains("Could not write the stats cache"),
+        "{recompute_stderr}"
+    );
+
+    // the old pair could be neither removed nor replaced: it must still be the SAME pair
+    assert_eq!(
+        std::fs::read_to_string(wrk.path("ro/data.stats.csv")).unwrap(),
+        cached_csv
+    );
+    assert_eq!(
+        std::fs::read_to_string(wrk.path("ro/data.stats.csv.json")).unwrap(),
+        cached_sidecar
+    );
+    assert!(!wrk.path("ro/data.stats.csv.data.jsonl").exists());
+}
+
 #[test]
 fn stats_cache_threshold_zero_removes_stats_cache() {
     // With --cache-threshold 0, `run` deletes both the stats CSV and the JSON

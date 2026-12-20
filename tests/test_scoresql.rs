@@ -1277,3 +1277,75 @@ fn scoresql_regenerates_a_jsonl_older_than_its_sidecar() {
         "{parsed}"
     );
 }
+
+// #5214: `stats` exits 0 without a cache in a read-only directory, so a stale stats JSONL it
+// could not replace must not be scored against silently.
+#[cfg(unix)]
+#[test]
+fn scoresql_stale_stats_cache_in_read_only_directory_warns() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("scoresql_stale_stats_cache_in_read_only_directory_warns");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create("ro/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    let mut stats_cmd = wrk.command("stats");
+    stats_cmd.args(["--everything", "--stats-jsonl", "ro/data.csv"]);
+    wrk.assert_success(&mut stats_cmd);
+
+    // the input changes after its stats were cached; mtimes can be as coarse as a second
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    wrk.create("ro/data.csv", vec![svec!["v"], svec!["100"], svec!["200"]]);
+    let ro_dir = wrk.path("ro");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    let mut cmd = wrk.command("scoresql");
+    cmd.args(["ro/data.csv", "select v from data"]);
+    let output = wrk.output(&mut cmd);
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("could not be regenerated - scoring may be inaccurate"),
+        "stderr: {stderr}"
+    );
+}
+
+// The stats cache is regenerated beside the symlink's target, so metadata left beside the symlink
+// by an earlier `stats` run with other parsing options must not get it reported as stale.
+#[cfg(unix)]
+#[test]
+fn scoresql_symlinked_input_uses_its_regenerated_stats_cache() {
+    let wrk = Workdir::new("scoresql_symlinked_input_uses_its_regenerated_stats_cache");
+    wrk.create_subdir("real").unwrap();
+    wrk.create("real/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    std::os::unix::fs::symlink(wrk.path("real/data.csv"), wrk.path("link.csv")).unwrap();
+
+    let mut stats_cmd = wrk.command("stats");
+    stats_cmd.args(["--no-headers", "--stats-jsonl", "link.csv"]);
+    wrk.assert_success(&mut stats_cmd);
+    assert!(wrk.path("link.stats.csv.json").exists());
+
+    let mut cmd = wrk.command("scoresql");
+    cmd.args(["link.csv", "select v from link"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Generating stats cache"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("could not be regenerated"),
+        "stderr: {stderr}"
+    );
+}

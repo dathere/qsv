@@ -5299,8 +5299,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 lower_percentile.zip(upper_percentile),
             );
             let stats_args_refs: Vec<&str> = stats_args_vec.iter().map(String::as_str).collect();
-            let _ = util::run_qsv_cmd(
-                "stats",
+            // the baseline is read back from disk below, so it has to be written (#5214)
+            util::run_qsv_stats_requiring_cache(
                 &stats_args_refs,
                 &input_path_str,
                 "Ran stats command to generate baseline stats...",

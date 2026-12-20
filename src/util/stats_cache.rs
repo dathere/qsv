@@ -3,7 +3,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::{
     env,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     path::Path,
     str,
 };
@@ -12,7 +12,8 @@ use csv::ByteRecord;
 use log::info;
 
 use super::{
-    DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, current_exe, get_envvar_flag, njobs,
+    DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, csv_to_jsonl_writer, current_exe,
+    get_envvar_flag, njobs,
 };
 use crate::{
     CliError, CliResult,
@@ -1003,16 +1004,33 @@ pub fn get_stats_records_flexible(
         // create a stats data jsonl from the output of the stats command
         // stats command always writes comma-delimited CSV to tempfile,
         // so b',' is correct here regardless of the original input delimiter
-        csv_to_jsonl(
+        let statsdatajson_rdr: Box<dyn BufRead> = match csv_to_jsonl(
             &tempfile_path,
             &STATSDATA_TYPES_MAP,
             statsdatajson_path,
             b',',
             &canonical_input_path,
-        )?;
-
-        let statsdatajson_rdr =
-            BufReader::with_capacity(DEFAULT_RDR_BUFFER_CAPACITY, File::open(statsdatajson_path)?);
+        ) {
+            Ok(()) => Box::new(BufReader::with_capacity(
+                DEFAULT_RDR_BUFFER_CAPACITY,
+                File::open(statsdatajson_path)?,
+            )),
+            // This process may not write to the input's directory (read-only directory or mount):
+            // the stats are still in the child's --output tempfile, so use them for this
+            // run without a cache instead of failing the caller (#5214).
+            Err(e) => {
+                if !super::is_write_denied(&e, statsdatajson_path) {
+                    return Err(e);
+                }
+                log::warn!(
+                    "Could not write {}: {e}. Continuing without it.",
+                    statsdatajson_path.display()
+                );
+                let mut jsonl = Vec::new();
+                csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
+                Box::new(io::Cursor::new(jsonl))
+            },
+        };
 
         let mut curr_line: String;
         let mut s_slice: Vec<u8>;

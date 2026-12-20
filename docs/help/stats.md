@@ -101,6 +101,8 @@ These cached stats are also used by other qsv commands (currently `describegpt`,
 `joinp`, `pivotp`, `schema`, `sqlp` & `tojsonl`) to work smarter & faster.
 If the cached stats are not current (i.e., the input file is newer than the cached stats),
 the cached stats will be ignored and recomputed.
+If stats is not permitted to write the cache (e.g., the input is in a read-only directory),
+it still returns its results, without a cache. It warns only when a cache was asked for or due.
 
 
 <a name="examples"></a>

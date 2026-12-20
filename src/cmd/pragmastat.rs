@@ -463,8 +463,8 @@ fn run_cache_append(args: &Args) -> CliResult<()> {
         if args.flag_no_headers {
             stats_args_vec.push("--no-headers");
         }
-        let _ = util::run_qsv_cmd(
-            "stats",
+        // the baseline is read back from disk below, so it has to be written (#5214)
+        util::run_qsv_stats_requiring_cache(
             &stats_args_vec,
             input_path_str,
             "Ran stats command to generate baseline stats...",

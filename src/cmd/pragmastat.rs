@@ -475,6 +475,14 @@ fn run_cache_append(args: &Args) -> CliResult<()> {
                 stats_csv_path.display()
             );
         }
+        // `stats` succeeds without a cache when it cannot write one, so a stats CSV that is
+        // still here may be the very one rejected above (#5214)
+        if !util::derived_file_is_writable(&stats_csv_path) {
+            return fail_clierror!(
+                "Stats CSV file could not be recomputed, as its directory is not writable: {}",
+                stats_csv_path.display()
+            );
+        }
     }
 
     // Read the stats CSV

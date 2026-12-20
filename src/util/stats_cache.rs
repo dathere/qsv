@@ -3,7 +3,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::{
     env,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     path::Path,
     str,
 };
@@ -12,7 +12,8 @@ use csv::ByteRecord;
 use log::info;
 
 use super::{
-    DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, current_exe, get_envvar_flag, njobs,
+    DerivedFile, SchemaArgs, StatsMode, csv_to_jsonl, csv_to_jsonl_writer, current_exe,
+    get_envvar_flag, njobs,
 };
 use crate::{
     CliError, CliResult,
@@ -308,6 +309,18 @@ pub fn stats_csv_is_current(stats_csv_path: &Path, input_path: &Path) -> bool {
         return true;
     };
     stats_modified > input_modified
+}
+
+/// Can a derived file be written beside `dest`?
+///
+/// `stats` does not fail when it cannot write its cache (#5214), so after a baseline rerun a
+/// `<FILESTEM>.stats.csv` that was already on disk may still be the one the caller rejected.
+/// Callers that read that file from disk (`moarstats`, `pragmastat`) ask this to tell the two
+/// apart. It is not an mtime comparison: on a filesystem with coarse timestamps a rewrite
+/// within the same tick would look like no rewrite at all.
+pub fn derived_file_is_writable(dest: &Path) -> bool {
+    // the probe temp is removed when the DerivedFile is dropped
+    DerivedFile::create_unsourced(dest, "writeprobe").is_ok()
 }
 
 /// Was the `<FILESTEM>.stats.csv` beside this path written by a DIFFERENT qsv version?
@@ -1003,16 +1016,33 @@ pub fn get_stats_records_flexible(
         // create a stats data jsonl from the output of the stats command
         // stats command always writes comma-delimited CSV to tempfile,
         // so b',' is correct here regardless of the original input delimiter
-        csv_to_jsonl(
+        let statsdatajson_rdr: Box<dyn BufRead> = match csv_to_jsonl(
             &tempfile_path,
             &STATSDATA_TYPES_MAP,
             statsdatajson_path,
             b',',
             &canonical_input_path,
-        )?;
-
-        let statsdatajson_rdr =
-            BufReader::with_capacity(DEFAULT_RDR_BUFFER_CAPACITY, File::open(statsdatajson_path)?);
+        ) {
+            Ok(()) => Box::new(BufReader::with_capacity(
+                DEFAULT_RDR_BUFFER_CAPACITY,
+                File::open(statsdatajson_path)?,
+            )),
+            // This process may not write to the input's directory (read-only directory or mount):
+            // the stats are still in the child's --output tempfile, so use them for this
+            // run without a cache instead of failing the caller (#5214).
+            Err(e) => {
+                if !super::is_write_denied(&e, statsdatajson_path) {
+                    return Err(e);
+                }
+                log::warn!(
+                    "Could not write {}: {e}. Continuing without it.",
+                    statsdatajson_path.display()
+                );
+                let mut jsonl = Vec::new();
+                csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
+                Box::new(io::Cursor::new(jsonl))
+            },
+        };
 
         let mut curr_line: String;
         let mut s_slice: Vec<u8>;

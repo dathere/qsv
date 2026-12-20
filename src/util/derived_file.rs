@@ -77,6 +77,46 @@ pub fn new_file_mode_in(dir: &Path) -> Option<u32> {
     None
 }
 
+/// Did writing the derived file `dest` fail because this process is not ALLOWED to write
+/// there - a permission-denied or read-only-filesystem error - as opposed to a failure the user
+/// has to hear about (a full disk, a quota, an I/O error)?
+///
+/// Callers that treat a cache as optional use this to decide whether to carry on without it
+/// (#5214). `DerivedFile::create` reports its temp-creation failure as text, so when `err` does
+/// not carry an OS error kind the directory is probed again with an empty file.
+pub fn is_write_denied(err: &crate::CliError, dest: &Path) -> bool {
+    use std::io::ErrorKind;
+
+    let denied = |kind: ErrorKind| {
+        matches!(
+            kind,
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+        )
+    };
+    if let crate::CliError::Io(io_err) = err {
+        return denied(io_err.kind());
+    }
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe_path = dir.join(format!(".qsv-writeprobe-{}-{seq}.tmp", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_path)
+    {
+        Ok(probe) => {
+            drop(probe);
+            let _ = std::fs::remove_file(&probe_path);
+            false
+        },
+        Err(e) => denied(e.kind()),
+    }
+}
+
 /// A `<FILESTEM>.*` artifact derived from a source file - a stats or frequency cache - that
 /// must never be readable by anyone the source itself does not admit (#4619).
 ///

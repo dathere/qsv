@@ -2080,3 +2080,56 @@ fn pragmastat_append_flexible_baseline_keeps_its_column_types() {
     let d = rows.iter().find(|r| r[0] == "d").unwrap();
     assert_eq!(d[1], "3", "{rows:?}");
 }
+
+// #5214: `stats` succeeds without a cache in a read-only directory, so a stale stats CSV it
+// could not replace must not be used as the baseline.
+#[cfg(unix)]
+#[test]
+fn pragmastat_stale_baseline_in_read_only_directory_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("pragmastat_stale_baseline_in_read_only_directory_is_an_error");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create(
+        "ro/data.csv",
+        vec![svec!["v"], svec!["1"], svec!["2"], svec!["3"]],
+    );
+    let mut stats_cmd = wrk.command("stats");
+    stats_cmd.args(["--everything", "--cache-threshold", "1", "ro/data.csv"]);
+    wrk.assert_success(&mut stats_cmd);
+    let stale_stats = std::fs::read_to_string(wrk.path("ro/data.stats.csv")).unwrap();
+
+    // the input changes after its stats were cached; mtimes can be as coarse as a second
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    wrk.create(
+        "ro/data.csv",
+        vec![svec!["v"], svec!["100"], svec!["200"], svec!["300"]],
+    );
+    let ro_dir = wrk.path("ro");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    let mut cmd = wrk.command("pragmastat");
+    cmd.arg("ro/data.csv");
+    let output = wrk.output(&mut cmd);
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "used a stale baseline: {stderr}");
+    assert!(
+        stderr.contains("could not be recomputed, as its directory is not writable"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(wrk.path("ro/data.stats.csv")).unwrap(),
+        stale_stats
+    );
+}

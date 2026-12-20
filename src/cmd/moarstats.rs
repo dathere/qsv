@@ -5309,6 +5309,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             if !path.exists() {
                 return fail_clierror!("Stats CSV file was not created: {}", path.display());
             }
+            // `stats` succeeds without a cache when it cannot write one, so a stats CSV that
+            // is still here may be the very one rejected above (#5214)
+            if !util::derived_file_is_writable(&path) {
+                return fail_clierror!(
+                    "Stats CSV file could not be recomputed, as its directory is not writable: {}",
+                    path.display()
+                );
+            }
             // Force the freshly-written stats CSV's bytes to disk so a
             // subsequent read sees the full file (defensive fsync; same
             // rationale as the joined-stats path above).

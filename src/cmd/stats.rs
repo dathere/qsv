@@ -2727,10 +2727,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         } else {
             stats_pathbuf.set_extension("stats.csv");
         }
-        // <FILESTEM>.stats.csv is installed unconditionally, by design: the usage text
-        // documents `qsv stats nyc311.csv` as CREATING nyc311.stats.csv, and `moarstats`
-        // reads that file directly rather than through the sidecar. --cache-threshold
-        // governs the SIDECAR (the validity metadata), not this artifact.
+        let discard_cache = args.flag_cache_threshold == 0
+            || (args.flag_cache_threshold.is_negative() && args.flag_cache_threshold % 10 == -5);
+
+        // When the cache will be discarded, a fresh result can stay in its tempfile.
+        // Otherwise install the CSV even below the time threshold: `moarstats` reads
+        // it directly, without requiring a sidecar.
         //
         // Installing it without a sidecar is safe only because every path that reaches
         // here with a fresh recompute has already removed any stale sidecar via
@@ -2738,7 +2740,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         // behind a PREVIOUS run's sidecar. Do not install without preserving that.
         //
         // safety: we know the path is a valid PathBuf, so we can use unwrap
-        if currstats_filename != stats_pathbuf.to_str().unwrap() {
+        if !discard_cache && currstats_filename != stats_pathbuf.to_str().unwrap() {
             // Installed as a derived artifact, not `fs::copy`: the stats CSV holds data values
             // (a string column's min/max, its mode/antimode), so it must never be readable by
             // anyone the input is not readable by. `fs::copy` also stamps the SOURCE's mode
@@ -2752,9 +2754,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             installed.install()?;
         }
 
-        if args.flag_cache_threshold == 0
-            || (args.flag_cache_threshold.is_negative() && args.flag_cache_threshold % 10 == -5)
-        {
+        if discard_cache {
             // if the cache threshold zero or is a negative number ending in 5,
             // delete both the index file and the stats cache file
             if autoindex_set {
@@ -2858,8 +2858,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 }
             }
         } else if compute_stats {
-            // We just recomputed and installed a stats.csv but are NOT writing a sidecar
-            // for it. Any sidecar still on disk describes a DIFFERENT run's args, and the
+            // If we installed a new stats.csv without writing a sidecar
+            // for it, any sidecar still on disk describes a DIFFERENT run's args, and the
             // next run would validate against it and trust it - serving these stats as if
             // they had been computed with those args.
             //

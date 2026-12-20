@@ -5,7 +5,7 @@
 **[Table of Contents](TableOfContents.md)** | **Source: [src/cmd/cat.rs](https://github.com/dathere/qsv/blob/master/src/cmd/cat.rs)** | [🗄️](TableOfContents.md#legend "Extended input support.")
 
 <a name="nav"></a>
-[Description](#description) | [Examples](#examples) | [Usage](#usage) | [Arguments](#arguments) | [Columns Option](#columns-option) | [Rows Option](#rows-option) | [Rowskey Options](#rowskey-options) | [Common Options](#common-options)
+[Description](#description) | [Examples](#examples) | [Usage](#usage) | [Arguments](#arguments) | [Columns Option](#columns-option) | [Rows And Rowskey Option](#rows-and-rowskey-option) | [Rowskey Options](#rowskey-options) | [Common Options](#common-options)
 
 <a name="description"></a>
 
@@ -32,7 +32,9 @@ can be disabled with --no-headers.)
 CSV data can have different numbers of columns and in different orders. All
 columns are written in insertion order. If a column is missing in a row, an
 empty field is written. If a column is missing in the header, an empty field
-is written for all rows.
+is written for all rows. A row wider than its own header is rejected
+because the extra fields have no column names. With --flexible, these
+extra fields are discarded.
 
 
 <a name="examples"></a>
@@ -100,13 +102,13 @@ qsv cat --help
 |--------|------|-------------|--------|
 | &nbsp;`‑p,`<br>`‑‑pad`&nbsp; | flag | When concatenating columns, this flag will cause all records to appear. It will pad each row if other CSV data isn't long enough. |  |
 
-<a name="rows-option"></a>
+<a name="rows-and-rowskey-option"></a>
 
-## Rows Option [↩](#nav)
+## Rows And Rowskey Option [↩](#nav)
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
 |--------|------|-------------|--------|
-| &nbsp;`‑‑flexible`&nbsp; | flag | When concatenating rows, this flag turns off validation that the input and output CSVs have the same number of columns. This is faster, but may result in invalid CSV data. |  |
+| &nbsp;`‑‑flexible`&nbsp; | flag | When concatenating rows, this flag turns off validation that the input and output CSVs have the same number of columns. This is faster, but may result in invalid CSV data. With rowskey, discard fields beyond each file's header. |  |
 
 <a name="rowskey-options"></a>
 

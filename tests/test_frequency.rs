@@ -9593,3 +9593,41 @@ fn frequency_read_only_input_directory() {
     );
     assert_eq!(leftovers, ["data.csv"]);
 }
+
+// #5214: `--frequency-jsonl` writes its cache beside the input, so it still needs a writable
+// directory.
+#[cfg(unix)]
+#[test]
+fn frequency_jsonl_in_read_only_input_directory_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("frequency_jsonl_in_read_only_input_directory_is_an_error");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create(
+        "ro/data.csv",
+        vec![svec!["id", "v"], svec!["1", "a"], svec!["2", "b"]],
+    );
+    let ro_dir = wrk.path("ro");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    let mut cmd = wrk.command("frequency");
+    cmd.args(["--frequency-jsonl", "ro/data.csv"]);
+    let output = wrk.output(&mut cmd);
+    let leftovers: Vec<_> = std::fs::read_dir(&ro_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    assert!(!output.status.success());
+    assert_eq!(leftovers, ["data.csv"]);
+}

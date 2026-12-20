@@ -1392,3 +1392,56 @@ fn schema_polars_ignores_a_stats_cache_of_the_other_preamble_mode() {
     wrk.assert_err(&mut cmd);
     assert!(!wrk.path("p.csv.pschema.json").exists());
 }
+
+// #5214: `schema --stdout` writes nothing beside the input, so its stats lookup must not fail when
+// the input's directory is read-only. Without `--stdout` the schema file can't be written there,
+// and that remains an error.
+#[cfg(unix)]
+#[test]
+fn schema_read_only_input_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("schema_read_only_input_directory");
+    wrk.create_subdir("ro").unwrap();
+    wrk.create(
+        "ro/data.csv",
+        vec![svec!["id", "v"], svec!["1", "a"], svec!["2", "b"]],
+    );
+    let ro_dir = wrk.path("ro");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores directory permissions, so the directory is not read-only for it
+    let probe = ro_dir.join("probe");
+    let is_read_only = std::fs::File::create(&probe).is_err();
+    let _ = std::fs::remove_file(&probe);
+
+    let mut stdout_cmd = wrk.command("schema");
+    stdout_cmd.args(["--stdout", "ro/data.csv"]);
+    let stdout_output = wrk.output(&mut stdout_cmd);
+
+    let mut file_cmd = wrk.command("schema");
+    file_cmd.arg("ro/data.csv");
+    let file_output = wrk.output(&mut file_cmd);
+
+    let leftovers: Vec<_> = std::fs::read_dir(&ro_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+
+    // restore before asserting, so a failure still leaves a removable workdir
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !is_read_only {
+        return;
+    }
+
+    let stderr = String::from_utf8_lossy(&stdout_output.stderr);
+    assert!(
+        stdout_output.status.success(),
+        "schema --stdout failed: {stderr}"
+    );
+    let schema: Value = serde_json::from_slice(&stdout_output.stdout).unwrap();
+    assert_eq!(schema["properties"]["id"]["type"][0], "integer");
+    assert_eq!(schema["properties"]["v"]["type"][0], "string");
+
+    assert!(!file_output.status.success());
+    assert_eq!(leftovers, ["data.csv"]);
+}

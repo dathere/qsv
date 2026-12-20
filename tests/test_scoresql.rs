@@ -1318,3 +1318,34 @@ fn scoresql_stale_stats_cache_in_read_only_directory_warns() {
         "stderr: {stderr}"
     );
 }
+
+// The stats cache is regenerated beside the symlink's target, so metadata left beside the symlink
+// by an earlier `stats` run with other parsing options must not get it reported as stale.
+#[cfg(unix)]
+#[test]
+fn scoresql_symlinked_input_uses_its_regenerated_stats_cache() {
+    let wrk = Workdir::new("scoresql_symlinked_input_uses_its_regenerated_stats_cache");
+    wrk.create_subdir("real").unwrap();
+    wrk.create("real/data.csv", vec![svec!["v"], svec!["1"], svec!["2"]]);
+    std::os::unix::fs::symlink(wrk.path("real/data.csv"), wrk.path("link.csv")).unwrap();
+
+    let mut stats_cmd = wrk.command("stats");
+    stats_cmd.args(["--no-headers", "--stats-jsonl", "link.csv"]);
+    wrk.assert_success(&mut stats_cmd);
+    assert!(wrk.path("link.stats.csv.json").exists());
+
+    let mut cmd = wrk.command("scoresql");
+    cmd.args(["link.csv", "select v from link"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Generating stats cache"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("could not be regenerated"),
+        "stderr: {stderr}"
+    );
+}

@@ -32,9 +32,9 @@ can be disabled with --no-headers.)
 CSV data can have different numbers of columns and in different orders. All
 columns are written in insertion order. If a column is missing in a row, an
 empty field is written. If a column is missing in the header, an empty field
-is written for all rows. A row wider than its own header is rejected
-because the extra fields have no column names. With --flexible, these
-extra fields are discarded.
+is written for all rows. Empty fields beyond a file's header are ignored.
+A non-empty field beyond the header causes an error unless --flexible
+is used to discard it.
 
 
 <a name="examples"></a>

@@ -20,9 +20,9 @@ Concatenating by rows can be done in two ways:
    CSV data can have different numbers of columns and in different orders. All
    columns are written in insertion order. If a column is missing in a row, an
    empty field is written. If a column is missing in the header, an empty field
-   is written for all rows. A row wider than its own header is rejected
-   because the extra fields have no column names. With --flexible, these
-   extra fields are discarded.
+   is written for all rows. Empty fields beyond a file's header are ignored.
+   A non-empty field beyond the header causes an error unless --flexible
+   is used to discard it.
 
 Examples:
 
@@ -464,13 +464,16 @@ impl Args {
             let grouping_value_bytes = grouping_value.as_bytes();
 
             while rdr.read_byte_record(&mut row)? {
-                // Short rows can be padded, but fields beyond the header have no key.
+                // ByteRecord stores fields contiguously without delimiters. Any bytes
+                // from the first extra field onward mean at least one extra field has data.
                 if let Some(width) = header_width
-                    && row.len() > width
+                    && let Some(extra) = row.range(width)
+                    && extra.start < row.as_slice().len()
                 {
                     return fail_clierror!(
-                        "`{}` record {} (including header): found {} fields, but its header has \
-                         {width}.",
+                        "`{}` record {} (including header): found a record with {} fields, but \
+                         its header has {width}. Use --flexible to allow records of different \
+                         lengths, or fix the input with 'fixlengths' or 'select'.",
                         source.display_name(),
                         row.position().map_or(0, |pos| pos.record() + 1),
                         row.len(),

@@ -863,7 +863,7 @@ fn cat_rowskey_no_headers_ragged_later_row_wider() {
 fn cat_rowskey_wider_than_own_header() {
     let wrk = Workdir::new("cat_rowskey_wider_than_own_header");
     wrk.create_from_string("in1.csv", "id,cost,note\n1,19,ok\n");
-    for extra in ["missing", ""] {
+    for (extra, fields) in [("missing", 3), (",missing", 4), ("missing,", 4), (" ", 3)] {
         wrk.create_from_string(
             "in2.csv",
             &format!("cost,id\r\n\"2\r\n9\"\r\n\r\n39,3,{extra}\r\n"),
@@ -875,9 +875,11 @@ fn cat_rowskey_wider_than_own_header() {
         // Count CSV records, including the header, not physical lines.
         let (out, stderr): (Vec<Vec<String>>, _) = wrk.read_stdout_and_stderr_on_error(&mut cmd);
         assert!(
-            stderr.contains(
-                "`in2.csv` record 3 (including header): found 3 fields, but its header has 2"
-            ),
+            stderr.contains(&format!(
+                "`in2.csv` record 3 (including header): found a record with {fields} fields, but \
+                 its header has 2. Use --flexible to allow records of different lengths, or fix \
+                 the input with 'fixlengths' or 'select'."
+            )),
             "stderr: {stderr}"
         );
         assert_eq!(
@@ -889,6 +891,24 @@ fn cat_rowskey_wider_than_own_header() {
             ]
         );
     }
+}
+
+#[test]
+fn cat_rowskey_allows_empty_extra_fields() {
+    let wrk = Workdir::new("cat_rowskey_allows_empty_extra_fields");
+    wrk.create_from_string("in.csv", "a,b\n1,2,\n3,4,,\n5,6,\"\",\n");
+    let mut cmd = wrk.command("cat");
+    cmd.args(["rowskey", "in.csv"]);
+    let out: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        out,
+        vec![
+            svec!["a", "b"],
+            svec!["1", "2"],
+            svec!["3", "4"],
+            svec!["5", "6"],
+        ]
+    );
 }
 
 #[test]

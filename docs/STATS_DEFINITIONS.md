@@ -392,7 +392,15 @@ The following whitespace markers are used (as defined in the [Rust reference](ht
 
 ### Performance & Caching
 
-The `stats` command is central to qsv and underpins other "smart" commands (`describegpt`, `frequency`, `joinp`, `pivotp`, `schema`, `sqlp`, `tojsonl`) that use cached statistical information to work smarter & faster.
+The `stats` command is central to qsv and underpins other "smart" commands (`describegpt`, `extsort`, `frequency`, `joinp`, `moarstats`, `pivotp`, `pragmastat`, `profile`, `sample`, `schema`, `scoresql`, `sortcheck`, `sqlp`, `synthesize`, `tojsonl`, `viz`, `writestat`) that use cached statistical information to work smarter & faster.
+
+So the stats cache isn't just for repeated `stats` runs. Other commands reuse what it has already worked out, such as types, cardinality, ranges and sort order, instead of making their own pass over the data. For example:
+- `frequency` skips counting all-unique (ID-like) columns.
+- `pivotp` picks its aggregations from the cached types.
+- `sqlp --cache-schema` and `joinp --cache-schema 1` derive a Polars schema from it.
+- `sortcheck` can skip its scan, and `extsort` its external sort, when the cache shows that the single selected column is already in ascending order under the same comparison.
+
+Most of these commands read the `<FILESTEM>.stats.csv.data.jsonl` sidecar. They re-run `stats` to create it when it's missing or stale, or when it lacks a statistic they need, such as inferred dates, quartiles or mode. The first such command pays for the pass, and later ones on the same file reuse it. `extsort` and `sortcheck` never create the sidecar; they only use one that already exists. To pre-populate it, run `qsv stats --cardinality --stats-jsonl data.csv` first (`--everything` also includes cardinality). Without cardinality, most consumers regenerate the sidecar instead of using it. A plain `qsv stats` doesn't write the sidecar at all.
 
 **Caching Behavior:**
 - Statistics are cached in `<FILESTEM>.stats.csv` and optionally `<FILESTEM>.stats.csv.data.jsonl` (with `--stats-jsonl`)
@@ -401,7 +409,7 @@ The `stats` command is central to qsv and underpins other "smart" commands (`des
 - Settings are compared as resolved, not just as flags: the delimiter the file was read with (`--delimiter`, `QSV_SNIFF_DELIMITER` or `QSV_DEFAULT_DELIMITER`), whether it has headers (`--no-headers` or `QSV_NO_HEADERS`), its quoting (`--quote`, `--escape`, `--no-quoting`), and `QSV_STATS_SEPARATOR`. A change in any of them recomputes the stats. So does a qsv upgrade, which also re-sniffs the date columns for `--infer-dates`
 - Use `--force` to force recomputing stats even if valid cache exists
 - Use `--cache-threshold` to control caching behavior (default: 5000ms)
-- If `stats` isn't permitted to write the cache (the input is in a read-only directory or on a read-only mount), it still returns the stats, just without a cache. It warns only if a cache was asked for (`--stats-jsonl`, `--cache-threshold 1`) or the run was slow enough to earn one. Other write failures, such as a full disk, are still errors. `moarstats` and `pragmastat` still need a writable directory when they have to recompute the stats, because they read `<FILESTEM>.stats.csv` from disk
+- If `stats` isn't permitted to write the cache (the input is in a read-only directory or on a read-only mount), it still returns the stats, just without a cache. It warns only if a cache was asked for (`--stats-jsonl`, `--cache-threshold 1`) or the run was slow enough to earn one. Other write failures, such as a full disk, are still errors. Commands that create the sidecar on demand still work on such inputs, but they recompute the stats on every run instead of reusing them. The exception is `scoresql`, which scores the query without them and reports them as missing, so its score may be less accurate. `extsort` and `sortcheck` just do their normal work. Commands that write their own output beside the input, such as `schema`, still need a writable destination (for `schema`, use `--stdout`). `moarstats` and `pragmastat` still need a writable directory when they have to recompute the stats, because they read `<FILESTEM>.stats.csv` from disk
 
 **Memory-Aware Chunking:**
 - For non-streaming statistics, dynamically calculate chunk size based on available memory and record sampling

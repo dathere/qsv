@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `qsv-stats` 0.60 ([release notes](https://github.com/dathere/qsv-stats/releases/tag/0.60.0)) fixes these `stats --percentiles` bugs on the exact (default, unweighted) path:
+- `qsv-stats` 0.60 ([release notes](https://github.com/dathere/qsv-stats/releases/tag/0.60.0), [#5227](https://github.com/dathere/qsv/pull/5227)) fixes these `stats --percentiles` bugs on the exact (default, unweighted) path:
   - Values were mislabeled when `--percentile-list` was unsorted or had duplicates. The list was sorted and deduplicated, but the results were labeled in request order, so `90,10` gave `90: 10|10: 90` and `90,10,50,50` dropped a label. Each value now appears under its own label, in request order, duplicates included.
   - Some percentiles returned the value one rank too high: a float `ceil` overshot when `p × n / 100` was a whole number, so on 1..100 p7, p14, p28, p55 and p56 returned 8, 15, 29, 56 and 57. Ranks now use integer math. This also changes `moarstats` winsorized and trimmed means that use those percentiles.
 - `explode` and `pseudo` write each output row straight from the input record instead of building a new record for every row, so `explode` is about 1.8–3x and `pseudo` 1.5–2x faster (1M rows: `explode` 1.42 s → 0.47 s, `pseudo` 0.55 s → 0.26 s). Output is unchanged ([#5212](https://github.com/dathere/qsv/pull/5212)).

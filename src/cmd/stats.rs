@@ -5903,17 +5903,6 @@ fn format_antimodes(
     }
 }
 
-/// Computes weighted percentiles from (value, weight) pairs.
-///
-/// # Arguments
-///
-/// * `data` - Vector of (value, weight) tuples (must be sorted by value, as sorted by
-///   `to_record()`)
-/// * `percentile_list` - List of percentiles to compute (as u8 values, e.g., 5, 10, 90, 95)
-///
-/// # Returns
-///
-/// Vector of percentile values in the same order as `percentile_list`, or None if data is empty
 fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<Vec<f64>> {
     let total_weight = weighted_total(data);
     if data.is_empty() || total_weight <= 0.0 {
@@ -5923,25 +5912,26 @@ fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<V
     // Data is already sorted by to_record() before calling this function
     // No need to check or sort again
 
-    // Precompute target cumulative weights for each percentile, keeping original index
-    let mut targets: Vec<(f64, usize)> = percentile_list
+    // Visit percentiles in ascending order, keeping each one's original index so
+    // results come back in the requested order. targets is typically 5-10
+    // elements, so a plain sort beats a parallel one.
+    let mut targets: Vec<(u8, usize)> = percentile_list
         .iter()
         .enumerate()
-        .map(|(idx, &p)| {
-            let percentile_f64 = p as f64 / 100.0;
-            let target_cum_weight = percentile_f64 * total_weight;
-            (target_cum_weight, idx)
-        })
+        .map(|(idx, &p)| (p, idx))
         .collect();
-    // targets is typically 5-10 elements (percentile list), so parallel sort overhead
-    // exceeds the sorting time. Use regular sort instead.
-    targets.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    targets.sort_unstable();
     let mut results = vec![0.0; percentile_list.len()];
     let mut cum_weight = 0.0;
     let mut target_idx = 0;
     for &(value, weight) in data {
         cum_weight += weight;
-        while target_idx < targets.len() && cum_weight >= targets[target_idx].0 {
+        // cum_weight >= p/100 * total_weight, scaled by 100 so no division rounds:
+        // 7.0 / 100.0 * 100.0 is 7.000000000000001, which made unit weights on 1..=100
+        // return 8 for p7 (#5225). With integer weights both sides are exact.
+        while target_idx < targets.len()
+            && cum_weight * 100.0 >= f64::from(targets[target_idx].0) * total_weight
+        {
             let original_idx = targets[target_idx].1;
             results[original_idx] = value;
             target_idx += 1;

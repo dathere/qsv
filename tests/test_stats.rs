@@ -11070,6 +11070,33 @@ fn stats_weighted_percentiles_survive_float_rounding_of_the_total() {
 }
 
 #[test]
+fn stats_weighted_percentiles_exact_rank_with_unit_weights() {
+    // #5225: the target p/100 * total_weight rounded up in f64 (0.07 * 100.0 is
+    // 7.000000000000001), so with unit weights on 1..=100, p7/14/28/55/56 returned the
+    // next value. Nearest rank is ceil(p * 100 / 100) = p. The list is unsorted to also
+    // lock in requested order.
+    let wrk = Workdir::new("stats_weighted_percentiles_exact_rank_with_unit_weights");
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=100).map(|i| vec![i.to_string(), "1".to_string()]));
+    wrk.create("data.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "56,7,14,28,55,100",
+    ])
+    .args(["--select", "v"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        stats_cell(&got, 1, "percentiles"),
+        "56: 56|7: 7|14: 14|28: 28|55: 55|100: 100"
+    );
+}
+
+#[test]
 fn stats_weighted_zero_and_negative_weights_excluded_from_modes() {
     // --weight docs: zero and negative weights do not contribute. They used to still become
     // mode-table keys: cardinality 3 and antimode `a` with 0 occurrences.

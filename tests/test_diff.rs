@@ -1108,3 +1108,33 @@ fn diff_shifted_field_boundary_in_compound_key() {
     ];
     assert_eq!(got, expected);
 }
+
+// An extra column, even an all-empty one, must not be silently ignored or fail
+// mid-output: different column counts are rejected up front.
+#[test]
+fn diff_different_column_counts_is_error() {
+    for extra in ["", "x"] {
+        let wrk = Workdir::new(&format!("diff_different_column_counts_is_error_{extra}"));
+        wrk.create(
+            "left.csv",
+            vec![svec!["id", "v"], svec!["1", "a"], svec!["2", "b"]],
+        );
+        wrk.create(
+            "right.csv",
+            vec![
+                svec!["id", "v", "w"],
+                svec!["1", "a", extra],
+                svec!["2", "b", extra],
+            ],
+        );
+
+        let mut cmd = wrk.command("diff");
+        cmd.args(["left.csv", "right.csv"]);
+
+        let got = wrk.stderr_on_error(&mut cmd);
+        assert!(
+            got.contains("same number of columns (left: 2, right: 3)"),
+            "extra={extra:?}: {got}"
+        );
+    }
+}

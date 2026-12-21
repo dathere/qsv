@@ -392,7 +392,14 @@ The following whitespace markers are used (as defined in the [Rust reference](ht
 
 ### Performance & Caching
 
-The `stats` command is central to qsv and underpins other "smart" commands (`describegpt`, `frequency`, `joinp`, `pivotp`, `schema`, `sqlp`, `tojsonl`) that use cached statistical information to work smarter & faster.
+The `stats` command is central to qsv and underpins other "smart" commands (`describegpt`, `extsort`, `frequency`, `joinp`, `moarstats`, `pivotp`, `pragmastat`, `profile`, `sample`, `schema`, `sortcheck`, `sqlp`, `tojsonl`, `viz`, `writestat`) that use cached statistical information to work smarter & faster.
+
+So the stats cache isn't just for repeated `stats` runs. Other commands read its types, cardinality, ranges and sort order instead of making their own pass over the data. For example:
+- `frequency` skips counting all-unique (ID-like) columns;
+- `schema`, `sqlp`, `joinp` and `pivotp` derive column types from it;
+- `extsort` and `sortcheck` return early when the cache shows the column is already sorted.
+
+Most of these commands write the cache if it doesn't exist yet, so the first one pays for the pass and later commands on the same file reuse it. `extsort` and `sortcheck` only use a cache that already exists. Running `stats` first pre-populates the cache for all of them.
 
 **Caching Behavior:**
 - Statistics are cached in `<FILESTEM>.stats.csv` and optionally `<FILESTEM>.stats.csv.data.jsonl` (with `--stats-jsonl`)
@@ -401,7 +408,7 @@ The `stats` command is central to qsv and underpins other "smart" commands (`des
 - Settings are compared as resolved, not just as flags: the delimiter the file was read with (`--delimiter`, `QSV_SNIFF_DELIMITER` or `QSV_DEFAULT_DELIMITER`), whether it has headers (`--no-headers` or `QSV_NO_HEADERS`), its quoting (`--quote`, `--escape`, `--no-quoting`), and `QSV_STATS_SEPARATOR`. A change in any of them recomputes the stats. So does a qsv upgrade, which also re-sniffs the date columns for `--infer-dates`
 - Use `--force` to force recomputing stats even if valid cache exists
 - Use `--cache-threshold` to control caching behavior (default: 5000ms)
-- If `stats` isn't permitted to write the cache (the input is in a read-only directory or on a read-only mount), it still returns the stats, just without a cache. It warns only if a cache was asked for (`--stats-jsonl`, `--cache-threshold 1`) or the run was slow enough to earn one. Other write failures, such as a full disk, are still errors. `moarstats` and `pragmastat` still need a writable directory when they have to recompute the stats, because they read `<FILESTEM>.stats.csv` from disk
+- If `stats` isn't permitted to write the cache (the input is in a read-only directory or on a read-only mount), it still returns the stats, just without a cache. It warns only if a cache was asked for (`--stats-jsonl`, `--cache-threshold 1`) or the run was slow enough to earn one. Other write failures, such as a full disk, are still errors. The smart commands above still work on such inputs, but without a cache they recompute the stats on every run instead of reusing them. `moarstats` and `pragmastat` still need a writable directory when they have to recompute the stats, because they read `<FILESTEM>.stats.csv` from disk
 
 **Memory-Aware Chunking:**
 - For non-streaming statistics, dynamically calculate chunk size based on available memory and record sampling

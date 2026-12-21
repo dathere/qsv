@@ -206,9 +206,9 @@ stats options:
                               https://en.wikipedia.org/wiki/Median
     --mad                     Compute the median absolute deviation (MAD).
                               https://en.wikipedia.org/wiki/Median_absolute_deviation
-    --quartiles               Compute the quartiles (using method 3), the IQR, the lower/upper,
+    --quartiles               Compute the quartiles (using method 1), the IQR, the lower/upper,
                               inner/outer fences and skewness.
-                              https://en.wikipedia.org/wiki/Quartile#Method_3
+                              https://en.wikipedia.org/wiki/Quartile#Method_1
     --percentiles             Compute custom percentiles using the nearest rank method.
                               https://en.wikipedia.org/wiki/Percentile#The_nearest-rank_method
     --percentile-list <arg>   Comma-separated list of percentiles to compute.

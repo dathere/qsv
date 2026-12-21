@@ -304,9 +304,9 @@ Requires loading data into memory and sorting. When `--weight <column>` is speci
 |:---|:---:|:---|:---|
 | `median` | Variable | Median value (50th percentile). | Middle value of sorted data (or average of two middle values). Weighted: uses weighted nearest-rank method. When `--quartiles` is specified, this is not returned separately as it's the same as `q2_median`. |
 | `mad` | Variable | Median Absolute Deviation, a robust measure of variability. | Median of the absolute deviations from the data's median. Weighted: weighted median of absolute deviations. For dates/datetimes, returned in days. |
-| `q1` | Variable | First Quartile (25th percentile). | Value at 25% rank using [Method 3](https://en.wikipedia.org/wiki/Quartile#Method_3). Weighted: value at which cumulative weight first reaches 25% of total weight. |
+| `q1` | Variable | First Quartile (25th percentile). | Median of the lower half of the sorted data, excluding the median itself when the count is odd ([Method 1](https://en.wikipedia.org/wiki/Quartile#Method_1)). Weighted: value at which cumulative weight first reaches 25% of total weight. |
 | `q2_median` | Variable | Second Quartile (Median). | Same as `median` (50th percentile). |
-| `q3` | Variable | Third Quartile (75th percentile). | Value at 75% rank using [Method 3](https://en.wikipedia.org/wiki/Quartile#Method_3). Weighted: value at which cumulative weight first reaches 75% of total weight. |
+| `q3` | Variable | Third Quartile (75th percentile). | Median of the upper half of the sorted data, excluding the median itself when the count is odd ([Method 1](https://en.wikipedia.org/wiki/Quartile#Method_1)). Weighted: value at which cumulative weight first reaches 75% of total weight. |
 | `iqr` | Variable | Interquartile Range. | `q3 - q1`. For dates/datetimes, returned in days with at least 5 decimal places. |
 | `lower_outer_fence` | Variable | Lower bound for extreme outliers. | `q1 - (3.0 * iqr)`, used to identify extreme outliers. For dates/datetimes, returned in RFC3339 format. |
 | `lower_inner_fence` | Variable | Lower bound for outliers. | `q1 - (1.5 * iqr)`, used to identify mild outliers. For dates/datetimes, returned in RFC3339 format. |

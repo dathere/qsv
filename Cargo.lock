@@ -1992,7 +1992,7 @@ dependencies = [
 [[package]]
 name = "csvs_convert"
 version = "0.13.2"
-source = "git+https://github.com/jqnatividad/csvs_convert?branch=replace-streaming-stats-redux#9073d7c8ec60f1fdcf8b62ee13dc4c5839b9a804"
+source = "git+https://github.com/jqnatividad/csvs_convert?branch=replace-streaming-stats-redux#bdfd5e95f8344db7a9262812ff298a8ca104305b"
 dependencies = [
  "chrono",
  "counter",
@@ -2006,7 +2006,7 @@ dependencies = [
  "pdatastructs",
  "petgraph",
  "postgres",
- "qsv-stats 0.59.0",
+ "qsv-stats",
  "rand 0.10.5",
  "rayon",
  "regex",
@@ -7037,7 +7037,7 @@ dependencies = [
  "proj4wkt",
  "pyo3",
  "qsv-dateparser",
- "qsv-stats 0.60.0",
+ "qsv-stats",
  "qsv-tabwriter",
  "qsv_currency",
  "qsv_docopt",
@@ -7104,19 +7104,6 @@ dependencies = [
  "chrono",
  "fast-float2",
  "regex",
-]
-
-[[package]]
-name = "qsv-stats"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ec3b3f0fbd5c687b2cd20218c236924eaee7d6f6ae31823186661af2da8be73"
-dependencies = [
- "compact_bytes",
- "hashbrown 0.17.1",
- "num-traits",
- "rayon",
- "serde",
 ]
 
 [[package]]

@@ -343,7 +343,9 @@ Requires loading data into memory and sorting. When `--weight <column>` is speci
 
 **Requirements:** `--percentiles` or `--everything`
 
-Computed using the [nearest-rank method](https://en.wikipedia.org/wiki/Percentile#The_nearest-rank_method).
+Computed using the [nearest-rank method](https://en.wikipedia.org/wiki/Percentile#The_nearest-rank_method): the value at rank ⌈p × n / 100⌉ of the sorted data.
+
+The output has one value per entry in `--percentile-list`, in the order listed, duplicates included (`90,10` gives `90: …|10: …`). A fractional percentile is truncated to a whole one and labeled with the percentile actually computed, so `99.9` gives `99: …`.
 
 | Identifier | Level | Summary | Computation |
 |:---|:---:|:---|:---|
@@ -399,6 +401,7 @@ The `stats` command is central to qsv and underpins other "smart" commands (`des
 - Settings are compared as resolved, not just as flags: the delimiter the file was read with (`--delimiter`, `QSV_SNIFF_DELIMITER` or `QSV_DEFAULT_DELIMITER`), whether it has headers (`--no-headers` or `QSV_NO_HEADERS`), its quoting (`--quote`, `--escape`, `--no-quoting`), and `QSV_STATS_SEPARATOR`. A change in any of them recomputes the stats. So does a qsv upgrade, which also re-sniffs the date columns for `--infer-dates`
 - Use `--force` to force recomputing stats even if valid cache exists
 - Use `--cache-threshold` to control caching behavior (default: 5000ms)
+- If `stats` isn't permitted to write the cache (the input is in a read-only directory or on a read-only mount), it still returns the stats, just without a cache. It warns only if a cache was asked for (`--stats-jsonl`, `--cache-threshold 1`) or the run was slow enough to earn one. Other write failures, such as a full disk, are still errors. `moarstats` and `pragmastat` still need a writable directory when they have to recompute the stats, because they read `<FILESTEM>.stats.csv` from disk
 
 **Memory-Aware Chunking:**
 - For non-streaming statistics, dynamically calculate chunk size based on available memory and record sampling
@@ -1335,19 +1338,22 @@ qsv frequency huge.csv \
 
 ### Indexing for Parallelism
 
-For both `stats` and `frequency`, an index is the single highest-leverage prerequisite for large-file processing:
-
 ```bash
 qsv index huge.csv      # creates huge.csv.idx; updated automatically when stale
 ```
 
-What an index unlocks:
+An index matters much more for `frequency` than for `stats`:
 
-- **Parallel chunking.** Work is split across cores (`-j N` or auto-detected). Each chunk is processed independently and merged.
+- **`frequency`** needs an index to use more than one core. Without one (or with `--jobs 1`) it reads the file in a single pass. With one, the file is split into chunks across cores (`-j N` or auto-detected), each chunk is counted independently, and the results are merged.
+- **`stats`** is parallel without an index. With 3 or more jobs, each batch of rows is split by column across the thread pool, so default runs go about as fast as the CSV can be parsed (with 1 or 2 jobs it uses a single consumer). Building an index just for one run usually costs more than it saves: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and was faster only with 2 jobs and `--everything`. An index still pays off when you run `stats` repeatedly on the same file. That's why a negative `--cache-threshold` (auto-index when the file is larger than abs(value) bytes) is deprecated.
+
+What an index adds for both commands:
+
+- **Parallel chunking.** Work is split across cores into chunks that are processed independently and merged. For `stats`, this is the path used when an index exists.
 - **Memory-aware chunk sizing.** With `QSV_STATS_CHUNK_MEMORY_MB` / `QSV_FREQ_CHUNK_MEMORY_MB` unset (the default), qsv samples the first 1000 records, estimates per-record memory, and picks a chunk size that fits available memory.
-- **OOM fallback for `stats`.** When `util::mem_file_check` trips and no index exists, qsv attempts to auto-create one before falling back to sketches. Auto-creation is skipped for stdin (not seekable), so `cat huge.csv | qsv stats …` cannot benefit from indexed parallelism — pipe to a file first if you can.
+- **OOM fallback.** When `util::mem_file_check` trips and no index exists, `stats` and `frequency` try to auto-create one before falling back to sketches. Auto-creation is skipped for stdin (not seekable), so `cat huge.csv | qsv frequency …` can't use indexed parallelism. Pipe to a file first if you can.
 
-You can also auto-build the index by setting `QSV_AUTOINDEX_SIZE=<bytes>` — any CSV larger than that threshold gets an index created on first use.
+To build the index automatically, set `QSV_AUTOINDEX_SIZE=<bytes>`: any CSV larger than that gets an index on first use. That's worth it for `frequency` and for repeated `stats` runs.
 
 ### Environment Variable Cheat Sheet
 

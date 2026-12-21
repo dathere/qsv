@@ -85,8 +85,10 @@ hasn't changed, the stats will be loaded from the cache instead of recomputing i
 
 These cached stats are not just for repeated stats runs. Other "smart" qsv commands (currently
 `describegpt`, `extsort`, `frequency`, `joinp`, `moarstats`, `pivotp`, `pragmastat`, `profile`,
-`sample`, `schema`, `sortcheck`, `sqlp`, `tojsonl`, `viz` & `writestat`) use them to work
-smarter & faster, so running stats first speeds up the commands that follow.
+`sample`, `schema`, `scoresql`, `sortcheck`, `sqlp`, `synthesize`, `tojsonl`, `viz` & `writestat`)
+use them to work smarter & faster. Most of them read the stats-jsonl file and create it on first
+use, so later commands on the same file reuse it. Run stats with --stats-jsonl first to
+pre-populate it.
 If the cached stats are not current (i.e., the input file is newer than the cached stats),
 the cached stats will be ignored and recomputed.
 If stats is not permitted to write the cache (e.g., the input is in a read-only directory),

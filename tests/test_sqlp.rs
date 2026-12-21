@@ -9120,6 +9120,57 @@ fn sqlp_lateral_and_correlated_derived_tables() {
 }
 
 #[test]
+fn sqlp_unnest_of_a_non_list_passes_values_through() {
+    // pola-rs/polars#31633: UNNEST of a value that isn't a list (a column or a literal)
+    // returns it unchanged, one row per input row, instead of erroring with "`explode`
+    // operation not supported for dtype". A literal broadcasts like any other scalar.
+    let wrk = Workdir::new("sqlp_unnest_of_a_non_list_passes_values_through");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["id", "x"],
+            svec!["1", "10"],
+            svec!["2", ""],
+            svec!["3", "30"],
+        ],
+    );
+
+    let cases: [(&str, Vec<Vec<String>>); 3] = [
+        (
+            "SELECT id, UNNEST(x) AS v FROM t ORDER BY id",
+            vec![
+                svec!["id", "v"],
+                svec!["1", "10"],
+                svec!["2", ""],
+                svec!["3", "30"],
+            ],
+        ),
+        (
+            "SELECT id, UNNEST(7) AS v FROM t ORDER BY id",
+            vec![
+                svec!["id", "v"],
+                svec!["1", "7"],
+                svec!["2", "7"],
+                svec!["3", "7"],
+            ],
+        ),
+        ("SELECT UNNEST(5) AS v", vec![svec!["v"], svec!["5"]]),
+    ];
+
+    for streaming in [false, true] {
+        for (sql, expected) in &cases {
+            let mut cmd = wrk.command("sqlp");
+            cmd.arg("t.csv").arg(sql);
+            if streaming {
+                cmd.arg("--streaming");
+            }
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(&got, expected, "query: {sql}, streaming: {streaming}");
+        }
+    }
+}
+
+#[test]
 fn sqlp_bounded_reads_with_embedded_newlines() {
     // pola-rs/polars#31364 reads bounded slices of a local CSV progressively, starting with a
     // 256 KiB read. This ~1.5 MB fixture puts the windows well past that first read, with a

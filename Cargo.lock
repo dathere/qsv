@@ -2006,7 +2006,7 @@ dependencies = [
  "pdatastructs",
  "petgraph",
  "postgres",
- "qsv-stats",
+ "qsv-stats 0.59.0",
  "rand 0.10.5",
  "rayon",
  "regex",
@@ -7037,7 +7037,7 @@ dependencies = [
  "proj4wkt",
  "pyo3",
  "qsv-dateparser",
- "qsv-stats",
+ "qsv-stats 0.60.0",
  "qsv-tabwriter",
  "qsv_currency",
  "qsv_docopt",
@@ -7111,6 +7111,19 @@ name = "qsv-stats"
 version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ec3b3f0fbd5c687b2cd20218c236924eaee7d6f6ae31823186661af2da8be73"
+dependencies = [
+ "compact_bytes",
+ "hashbrown 0.17.1",
+ "num-traits",
+ "rayon",
+ "serde",
+]
+
+[[package]]
+name = "qsv-stats"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820f85cb902da4beded299b12105984e8e26186044eed6a2d6ed548702f8301c"
 dependencies = [
  "compact_bytes",
  "hashbrown 0.17.1",

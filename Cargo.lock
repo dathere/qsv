@@ -1929,8 +1929,7 @@ dependencies = [
 [[package]]
 name = "csv-diff"
 version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a106e73fbfa7bcda5b32780ab5f53fa4777dc611078974e0b91c99f1ab06e0f"
+source = "git+https://github.com/dathere/csv-diff?rev=ef7a4f5c48361f6475faf7dd0a1db7676f36c25d#ef7a4f5c48361f6475faf7dd0a1db7676f36c25d"
 dependencies = [
  "ahash",
  "crossbeam-channel",

@@ -556,6 +556,10 @@ quickcheck  = { version = "1", default-features = false }
 serial_test = { version = "4.0", features = ["file_locks"] }
 
 [patch.crates-io]
+# csv-diff 0.1.2 + field-boundary-aware hashing: `1,23` and `12,3` hashed the same,
+# so `diff` reported real changes as equal (#5221). Upstream MR pending at
+# https://gitlab.com/janriemer/csv-diff
+csv-diff = { git = "https://github.com/dathere/csv-diff", rev = "ef7a4f5c48361f6475faf7dd0a1db7676f36c25d" }
 # polars-readstat-rs depends on these directly; redirect them onto the same git polars
 # revision qsv pins, otherwise a second, incompatible polars tree resolves from crates.io. (#5021)
 polars-core  = { git = "https://github.com/pola-rs/polars", rev = "fb0949a5fa9a057e08b95692af0e17594c4268a6" }

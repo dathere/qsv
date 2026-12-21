@@ -1004,3 +1004,99 @@ diffresult|h1|h2|h3
 +|1|foo_changed|bar";
     assert_eq!(got.as_str(), expected);
 }
+
+// https://github.com/dathere/qsv/issues/5221
+// `1,23` and `12,3` concatenate to the same bytes, so a record hash that ignores
+// field boundaries reported this modification as equal.
+#[test]
+fn diff_shifted_field_boundary_is_modified() {
+    let wrk = Workdir::new("diff_shifted_field_boundary_is_modified");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["custom_id", "texts", "files"],
+            svec!["map", "1", "23"],
+            svec!["label", "0", "1"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["custom_id", "texts", "files"],
+            svec!["label", "0", "1"],
+            svec!["map", "12", "3"],
+        ],
+    );
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--key", "custom_id", "left.csv", "right.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["diffresult", "custom_id", "texts", "files"],
+        svec!["-", "map", "1", "23"],
+        svec!["+", "map", "12", "3"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn diff_shifted_field_boundary_is_modified_drop_equal_columns() {
+    let wrk = Workdir::new("diff_shifted_field_boundary_is_modified_drop_equal_columns");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["custom_id", "same", "texts", "files"],
+            svec!["map", "x", "1", "23"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["custom_id", "same", "texts", "files"],
+            svec!["map", "x", "12", "3"],
+        ],
+    );
+
+    let mut cmd = wrk.command("diff");
+    cmd.args([
+        "--key",
+        "custom_id",
+        "--drop-equal-columns",
+        "left.csv",
+        "right.csv",
+    ]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["diffresult", "custom_id", "texts", "files"],
+        svec!["-", "map", "1", "23"],
+        svec!["+", "map", "12", "3"],
+    ];
+    assert_eq!(got, expected);
+}
+
+// Compound keys `1|23` and `12|3` must not collapse into one key.
+#[test]
+fn diff_shifted_field_boundary_in_compound_key() {
+    let wrk = Workdir::new("diff_shifted_field_boundary_in_compound_key");
+    wrk.create(
+        "left.csv",
+        vec![svec!["a", "b", "v"], svec!["1", "23", "x"]],
+    );
+    wrk.create(
+        "right.csv",
+        vec![svec!["a", "b", "v"], svec!["12", "3", "x"]],
+    );
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--key", "a,b", "left.csv", "right.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["diffresult", "a", "b", "v"],
+        svec!["-", "1", "23", "x"],
+        svec!["+", "12", "3", "x"],
+    ];
+    assert_eq!(got, expected);
+}

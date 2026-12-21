@@ -11121,6 +11121,30 @@ fn stats_weighted_percentiles_exact_rank_with_fractional_weights() {
 }
 
 #[test]
+fn stats_weighted_percentiles_exact_rank_with_equal_fractional_weights() {
+    // #5225 companion: with equal weights 0.013, p50 is exactly the first weight, so it
+    // is 10. Multiplying first (50.0 * 0.026 / 100.0 is 0.013000000000000001) missed it
+    // and returned 20.
+    let wrk = Workdir::new("stats_weighted_percentiles_exact_rank_with_equal_fractional_weights");
+    wrk.create(
+        "data.csv",
+        vec![svec!["x", "w"], svec!["10", "0.013"], svec!["20", "0.013"]],
+    );
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "50,51",
+    ])
+    .args(["--select", "x"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(stats_cell(&got, 1, "percentiles"), "50: 10|51: 20");
+}
+
+#[test]
 fn stats_weighted_percentiles_p100_reaches_the_total() {
     // #5225 companion: the weights 0.01 + 0.05 sum to 0.060000000000000005, and
     // 100 * W / 100 rounds above that, so a p100 target computed that way was never

@@ -5913,14 +5913,15 @@ fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<V
     // No need to check or sort again
 
     // Target cumulative weight per percentile, keeping each one's original index so
-    // results come back in the requested order. Multiply before dividing: p/100 rounds
-    // first (0.07 * 100.0 is 7.000000000000001), which made unit weights on 1..=100
-    // return 8 for p7 (#5225). p * W / 100 is exact for integer weights and lands on
-    // the decimal boundary for fractional ones (weights 0.29/0.71: p29 is 0.29, where
-    // comparing cum * 100 >= p * W would miss it, as 0.29 * 100.0 is 28.999999999999996).
-    // p100 is the total itself: 100 * W / 100 can round above W, leaving p100 unreached.
-    // The running sum below folds the same data in the same order as weighted_total, so
-    // its final value equals the total exactly.
+    // results come back in the requested order. p/100 * W and p * W / 100 each round
+    // above the exact boundary for some inputs, so use the smaller:
+    // - unit weights on 1..=100: 0.07 * 100.0 is 7.000000000000001 and p7 returned 8 (#5225); 7.0 *
+    //   100.0 / 100.0 is exactly 7.
+    // - equal weights 0.013: 50.0 * 0.026 / 100.0 is 0.013000000000000001; 0.5 * 0.026 is exactly
+    //   0.013.
+    // If p * W overflows, min() falls back to p/100 * W.
+    // p100 is the total itself, which the running sum below reaches exactly: it folds the
+    // same data in the same order as weighted_total.
     let mut targets: Vec<(f64, usize)> = percentile_list
         .iter()
         .enumerate()
@@ -5928,13 +5929,8 @@ fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<V
             let target = if p >= 100 {
                 total_weight
             } else {
-                let scaled = f64::from(p) * total_weight;
-                if scaled.is_finite() {
-                    scaled / 100.0
-                } else {
-                    // p * W overflows only for totals above ~1.8e306
-                    f64::from(p) / 100.0 * total_weight
-                }
+                let p = f64::from(p);
+                (p / 100.0 * total_weight).min(p * total_weight / 100.0)
             };
             (target, idx)
         })

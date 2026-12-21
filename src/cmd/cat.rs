@@ -20,7 +20,9 @@ Concatenating by rows can be done in two ways:
    CSV data can have different numbers of columns and in different orders. All
    columns are written in insertion order. If a column is missing in a row, an
    empty field is written. If a column is missing in the header, an empty field
-   is written for all rows.
+   is written for all rows. Empty fields beyond a file's header are ignored.
+   A non-empty field beyond the header causes an error unless --flexible
+   is used to discard it.
 
 Examples:
 
@@ -63,10 +65,11 @@ cat options:
                              all records to appear. It will pad each row if
                              other CSV data isn't long enough.
 
-                             ROWS OPTION:
+                             ROWS AND ROWSKEY OPTION:
     --flexible               When concatenating rows, this flag turns off validation
                              that the input and output CSVs have the same number of columns.
                              This is faster, but may result in invalid CSV data.
+                             With rowskey, discard fields beyond each file's header.
 
                              ROWSKEY OPTIONS:
     -g, --group <grpkind>    When concatenating with rowskey, you can specify a grouping value
@@ -421,6 +424,7 @@ impl Args {
             // Build columns_of_this_file from either the synthesized header
             // (no-headers) or the file's actual header.
             columns_of_this_file.clear();
+            let mut header_width = None;
             if self.flag_no_headers {
                 // safety: built in the first pass, one entry per file in order.
                 let th = &synthetic_headers[file_idx];
@@ -429,6 +433,9 @@ impl Args {
                 }
             } else {
                 let header = rdr.byte_headers()?;
+                if !self.flag_flexible {
+                    header_width = Some(header.len());
+                }
                 for (n, field) in header.iter().enumerate() {
                     let fi = field.to_vec().into_boxed_slice();
                     if let indexmap::map::Entry::Vacant(entry) = columns_of_this_file.entry(fi) {
@@ -457,6 +464,21 @@ impl Args {
             let grouping_value_bytes = grouping_value.as_bytes();
 
             while rdr.read_byte_record(&mut row)? {
+                // ByteRecord stores fields contiguously without delimiters. Any bytes
+                // from the first extra field onward mean at least one extra field has data.
+                if let Some(width) = header_width
+                    && let Some(extra) = row.range(width)
+                    && extra.start < row.as_slice().len()
+                {
+                    return fail_clierror!(
+                        "`{}` record {} (including header): found a record with {} fields, but \
+                         its header has {width}. Use --flexible to allow records of different \
+                         lengths, or fix the input with 'fixlengths' or 'select'.",
+                        source.display_name(),
+                        row.position().map_or(0, |pos| pos.record() + 1),
+                        row.len(),
+                    );
+                }
                 new_row.clear();
                 for (col_idx, slot) in col_map.iter().enumerate() {
                     match slot {

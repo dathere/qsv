@@ -858,6 +858,69 @@ fn cat_rowskey_no_headers_ragged_later_row_wider() {
     assert_eq!(got, expected);
 }
 
+// A row can fit the output schema but still have fields with no key in its own file.
+#[test]
+fn cat_rowskey_wider_than_own_header() {
+    let wrk = Workdir::new("cat_rowskey_wider_than_own_header");
+    wrk.create_from_string("in1.csv", "id,cost,note\n1,19,ok\n");
+    for (extra, fields) in [("missing", 3), (",missing", 4), ("missing,", 4), (" ", 3)] {
+        wrk.create_from_string(
+            "in2.csv",
+            &format!("cost,id\r\n\"2\r\n9\"\r\n\r\n39,3,{extra}\r\n"),
+        );
+
+        let mut cmd = wrk.command("cat");
+        cmd.arg("rowskey").arg("in1.csv").arg("in2.csv");
+
+        // Count CSV records, including the header, not physical lines.
+        let (out, stderr): (Vec<Vec<String>>, _) = wrk.read_stdout_and_stderr_on_error(&mut cmd);
+        assert!(
+            stderr.contains(&format!(
+                "`in2.csv` record 3 (including header): found a record with {fields} fields, but \
+                 its header has 2. Use --flexible to allow records of different lengths, or fix \
+                 the input with 'fixlengths' or 'select'."
+            )),
+            "stderr: {stderr}"
+        );
+        assert_eq!(
+            out,
+            vec![
+                svec!["id", "cost", "note"],
+                svec!["1", "19", "ok"],
+                svec!["", "2\r\n9", ""],
+            ]
+        );
+    }
+}
+
+#[test]
+fn cat_rowskey_allows_empty_extra_fields() {
+    let wrk = Workdir::new("cat_rowskey_allows_empty_extra_fields");
+    wrk.create_from_string("in.csv", "a,b\n1,2,\n3,4,,\n5,6,\"\",\n");
+    let mut cmd = wrk.command("cat");
+    cmd.args(["rowskey", "in.csv"]);
+    let out: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        out,
+        vec![
+            svec!["a", "b"],
+            svec!["1", "2"],
+            svec!["3", "4"],
+            svec!["5", "6"],
+        ]
+    );
+}
+
+#[test]
+fn cat_rowskey_flexible_discards_unkeyed_fields() {
+    let wrk = Workdir::new("cat_rowskey_flexible_discards_unkeyed_fields");
+    wrk.create_from_string("in.csv", "id,cost\n1,19,extra\n");
+    let mut cmd = wrk.command("cat");
+    cmd.args(["rowskey", "--flexible", "in.csv"]);
+    let out: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(out, vec![svec!["id", "cost"], svec!["1", "19"]]);
+}
+
 // A record wider than the ones before it must fail BEFORE it is written: the
 // csv writer checks width only after writing a record's fields, which left a
 // half-written, unterminated record in the output. The error names the file.

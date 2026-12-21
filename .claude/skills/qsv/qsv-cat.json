@@ -33,7 +33,7 @@
       {
         "flag": "--flexible",
         "type": "flag",
-        "description": "When concatenating rows, this flag turns off validation that the input and output CSVs have the same number of columns. This is faster, but may result in invalid CSV data."
+        "description": "When concatenating rows, this flag turns off validation that the input and output CSVs have the same number of columns. This is faster, but may result in invalid CSV data. With rowskey, discard fields beyond each file's header."
       },
       {
         "flag": "--group",

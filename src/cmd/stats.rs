@@ -5903,17 +5903,6 @@ fn format_antimodes(
     }
 }
 
-/// Computes weighted percentiles from (value, weight) pairs.
-///
-/// # Arguments
-///
-/// * `data` - Vector of (value, weight) tuples (must be sorted by value, as sorted by
-///   `to_record()`)
-/// * `percentile_list` - List of percentiles to compute (as u8 values, e.g., 5, 10, 90, 95)
-///
-/// # Returns
-///
-/// Vector of percentile values in the same order as `percentile_list`, or None if data is empty
 fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<Vec<f64>> {
     let total_weight = weighted_total(data);
     if data.is_empty() || total_weight <= 0.0 {
@@ -5923,19 +5912,32 @@ fn weighted_percentiles(data: &[(f64, f64)], percentile_list: &[u8]) -> Option<V
     // Data is already sorted by to_record() before calling this function
     // No need to check or sort again
 
-    // Precompute target cumulative weights for each percentile, keeping original index
+    // Target cumulative weight per percentile, keeping each one's original index so
+    // results come back in the requested order. p/100 * W and p * W / 100 each round
+    // above the exact boundary for some inputs, so use the smaller:
+    // - unit weights on 1..=100: 0.07 * 100.0 is 7.000000000000001 and p7 returned 8 (#5225); 7.0 *
+    //   100.0 / 100.0 is exactly 7.
+    // - equal weights 0.013: 50.0 * 0.026 / 100.0 is 0.013000000000000001; 0.5 * 0.026 is exactly
+    //   0.013.
+    // If p * W overflows, min() falls back to p/100 * W.
+    // p100 is the total itself, which the running sum below reaches exactly: it folds the
+    // same data in the same order as weighted_total.
     let mut targets: Vec<(f64, usize)> = percentile_list
         .iter()
         .enumerate()
         .map(|(idx, &p)| {
-            let percentile_f64 = p as f64 / 100.0;
-            let target_cum_weight = percentile_f64 * total_weight;
-            (target_cum_weight, idx)
+            let target = if p >= 100 {
+                total_weight
+            } else {
+                let p = f64::from(p);
+                (p / 100.0 * total_weight).min(p * total_weight / 100.0)
+            };
+            (target, idx)
         })
         .collect();
     // targets is typically 5-10 elements (percentile list), so parallel sort overhead
     // exceeds the sorting time. Use regular sort instead.
-    targets.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    targets.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut results = vec![0.0; percentile_list.len()];
     let mut cum_weight = 0.0;
     let mut target_idx = 0;

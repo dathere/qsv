@@ -11070,6 +11070,105 @@ fn stats_weighted_percentiles_survive_float_rounding_of_the_total() {
 }
 
 #[test]
+fn stats_weighted_percentiles_exact_rank_with_unit_weights() {
+    // #5225: the target p/100 * total_weight rounded up in f64 (0.07 * 100.0 is
+    // 7.000000000000001), so with unit weights on 1..=100, p7/14/28/55/56 returned the
+    // next value. Nearest rank is ceil(p * 100 / 100) = p. The list is unsorted to also
+    // lock in requested order.
+    let wrk = Workdir::new("stats_weighted_percentiles_exact_rank_with_unit_weights");
+    let mut rows = vec![svec!["v", "w"]];
+    rows.extend((1..=100).map(|i| vec![i.to_string(), "1".to_string()]));
+    wrk.create("data.csv", rows);
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "56,7,14,28,55,100",
+    ])
+    .args(["--select", "v"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        stats_cell(&got, 1, "percentiles"),
+        "56: 56|7: 7|14: 14|28: 28|55: 55|100: 100"
+    );
+}
+
+#[test]
+fn stats_weighted_percentiles_exact_rank_with_fractional_weights() {
+    // #5225 companion: with weights 0.29/0.71 the p29 target is exactly the first weight,
+    // so p29 is 10. Comparing cum * 100 >= p * W instead missed it (0.29 * 100.0 is
+    // 28.999999999999996) and returned 20; p30 is the first rank past it.
+    let wrk = Workdir::new("stats_weighted_percentiles_exact_rank_with_fractional_weights");
+    wrk.create(
+        "data.csv",
+        vec![svec!["x", "w"], svec!["10", "0.29"], svec!["20", "0.71"]],
+    );
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "29,30",
+    ])
+    .args(["--select", "x"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(stats_cell(&got, 1, "percentiles"), "29: 10|30: 20");
+}
+
+#[test]
+fn stats_weighted_percentiles_exact_rank_with_equal_fractional_weights() {
+    // #5225 companion: with equal weights 0.013, p50 is exactly the first weight, so it
+    // is 10. Multiplying first (50.0 * 0.026 / 100.0 is 0.013000000000000001) missed it
+    // and returned 20.
+    let wrk = Workdir::new("stats_weighted_percentiles_exact_rank_with_equal_fractional_weights");
+    wrk.create(
+        "data.csv",
+        vec![svec!["x", "w"], svec!["10", "0.013"], svec!["20", "0.013"]],
+    );
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "50,51",
+    ])
+    .args(["--select", "x"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(stats_cell(&got, 1, "percentiles"), "50: 10|51: 20");
+}
+
+#[test]
+fn stats_weighted_percentiles_p100_reaches_the_total() {
+    // #5225 companion: the weights 0.01 + 0.05 sum to 0.060000000000000005, and
+    // 100 * W / 100 rounds above that, so a p100 target computed that way was never
+    // reached and kept its 0.0 placeholder. p100 must be the last value.
+    let wrk = Workdir::new("stats_weighted_percentiles_p100_reaches_the_total");
+    wrk.create(
+        "data.csv",
+        vec![svec!["x", "w"], svec!["10", "0.01"], svec!["20", "0.05"]],
+    );
+    let mut cmd = wrk.command("stats");
+    cmd.args([
+        "--weight",
+        "w",
+        "--percentiles",
+        "--percentile-list",
+        "50,100",
+    ])
+    .args(["--select", "x"])
+    .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(stats_cell(&got, 1, "percentiles"), "50: 20|100: 20");
+}
+
+#[test]
 fn stats_weighted_zero_and_negative_weights_excluded_from_modes() {
     // --weight docs: zero and negative weights do not contribute. They used to still become
     // mode-table keys: cardinality 3 and antimode `a` with 0 occurrences.

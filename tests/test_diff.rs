@@ -1077,6 +1077,8 @@ fn diff_shifted_field_boundary_is_modified_drop_equal_columns() {
 }
 
 // Compound keys `1|23` and `12|3` must not collapse into one key.
+// `--drop-equal-fields` tells a real delete + add (which keep `v`) apart from
+// a modification of one collapsed key (which would blank the unchanged `v`).
 #[test]
 fn diff_shifted_field_boundary_in_compound_key() {
     let wrk = Workdir::new("diff_shifted_field_boundary_in_compound_key");
@@ -1090,7 +1092,13 @@ fn diff_shifted_field_boundary_in_compound_key() {
     );
 
     let mut cmd = wrk.command("diff");
-    cmd.args(["--key", "a,b", "left.csv", "right.csv"]);
+    cmd.args([
+        "--key",
+        "a,b",
+        "--drop-equal-fields",
+        "left.csv",
+        "right.csv",
+    ]);
 
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![

@@ -7984,6 +7984,39 @@ fn stats_quantile_method_approx_percentiles_keep_requested_order() {
     );
 }
 
+#[test]
+fn stats_exact_percentiles_keep_requested_order_and_rank() {
+    // The exact path (qsv-stats `Unsorted::custom_percentiles`) used to sort and
+    // dedup the requested list, but its results are zipped with the labels in
+    // request order, so `90,10` printed `90: 10|10: 90` and `50,50,90` printed
+    // `50: 50|50: 90`. Its float ceil also overshot by one rank on 1..=100
+    // (p7 → 8). Both fixed in qsv-stats 0.60.
+    let wrk = Workdir::new("stats_exact_percentiles_keep_requested_order_and_rank");
+    let mut rows = vec![svec!["value"]];
+    rows.extend((1..=100).map(|i| vec![i.to_string()]));
+    wrk.create("data.csv", rows);
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--percentiles", "--percentile-list", "90,10,50,50"])
+        .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        stats_cell(&got, 1, "percentiles"),
+        "90: 90|10: 10|50: 50|50: 50"
+    );
+
+    // nearest rank = ceil(p * 100 / 100) = p
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--percentiles", "--percentile-list", "7,14,28,55"])
+        .arg("--force")
+        .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        stats_cell(&got, 1, "percentiles"),
+        "7: 7|14: 14|28: 28|55: 55"
+    );
+}
+
 // --- --mode-cardinality-cap tests ---------------------------------------------------
 
 #[test]

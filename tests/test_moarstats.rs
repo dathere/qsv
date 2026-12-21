@@ -1227,15 +1227,17 @@ fn moarstats_pct_thresholds_outside_default_percentile_list() {
     let (percentiles, winsorized, trimmed) = read_pct_winsorized_trimmed(&wrk, "7pct");
     // the requested percentiles were merged into the computed list
     assert!(
-        percentiles.contains("7: 8") && percentiles.contains("93: 93"),
+        percentiles.contains("7: 7") && percentiles.contains("93: 93"),
         "percentiles cell should contain the forwarded 7th and 93rd percentiles, got: \
          {percentiles}"
     );
-    // n is 1..=100: winsorizing at p7=8/p93=93 replaces 1..7 with 8 and
-    // 94..100 with 93 (a symmetric net change of 0), and trimming keeps
-    // 8..=93 - both means are exactly 50.5. Before the fix both came out 0.
-    assert_eq!(winsorized, "50.5");
-    assert_eq!(trimmed, "50.5");
+    // n is 1..=100, so nearest rank gives p7=7 and p93=93. Winsorizing
+    // replaces 1..6 with 7 (+21) and 94..100 with 93 (-28): 5043 / 100 =
+    // 50.43. Trimming keeps 7..=93, 87 values summing to 4350: mean 50.
+    // (qsv-stats < 0.60 returned 8 for p7, a float ceil overshoot, which
+    // made both means 50.5.) Before the #4455 fix both came out 0.
+    assert_eq!(winsorized, "50.43");
+    assert_eq!(trimmed, "50");
 }
 
 #[test]
@@ -1267,12 +1269,12 @@ fn moarstats_pct_thresholds_recompute_mismatched_percentile_cache() {
 
     let (percentiles, winsorized, trimmed) = read_pct_winsorized_trimmed(&wrk, "7pct");
     assert!(
-        percentiles.contains("7: 8") && percentiles.contains("93: 93"),
+        percentiles.contains("7: 7") && percentiles.contains("93: 93"),
         "stats cache should have been recomputed with the forwarded percentiles, got: \
          {percentiles}"
     );
-    assert_eq!(winsorized, "50.5");
-    assert_eq!(trimmed, "50.5");
+    assert_eq!(winsorized, "50.43");
+    assert_eq!(trimmed, "50");
 }
 
 #[test]

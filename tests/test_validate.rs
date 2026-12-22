@@ -5782,3 +5782,14 @@ fn validate_pattern_class_range_escape_then_double_hyphen() {
     );
     assert_eq!(valid, ["foo", "_", "["]);
 }
+
+#[test]
+fn validate_pattern_ecma_empty_char_class() {
+    // `[]` is ECMA 262 for no character; it failed to compile before jsonschema 0.67
+    let valid = rows_matching_pattern(
+        "validate_pattern_ecma_empty_char_class",
+        "^(?:x|[])$",
+        &["x", "y", "[]"],
+    );
+    assert_eq!(valid, ["x"]);
+}

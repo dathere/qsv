@@ -633,8 +633,10 @@ struct StatsArgs {
     #[serde(default = "default_stats_separator")]
     stats_separator: String,
     // the comment character the input was READ with, from QSV_COMMENT_CHAR: it decides which rows
-    // are skipped. Empty when unset, which is also how a cache without this field reads.
-    #[serde(default)]
+    // are skipped. Empty when unset. A cache without this field may have been read with one, so
+    // it never matches: stats must refuse what util::stats_cache_parsing_opts_match refuses, or
+    // the consumers would keep rejecting a cache that stats keeps.
+    #[serde(default = "unrecorded_comment_char")]
     comment_char: String,
     flag_output_snappy: bool,
     canonical_input_path: String,
@@ -653,6 +655,10 @@ struct StatsArgs {
 
 fn default_stats_quote() -> String {
     "\"".to_string()
+}
+
+fn unrecorded_comment_char() -> String {
+    UNRECORDED_COMMENT_CHAR.to_string()
 }
 
 fn default_stats_separator() -> String {
@@ -744,7 +750,7 @@ impl StatsArgs {
             flag_no_quoting: get_bool("flag_no_quoting"),
             preamble_rows: get_u64("preamble_rows"),
             stats_separator: get_str_or("stats_separator", DEFAULT_STATS_SEPARATOR),
-            comment_char: get_str("comment_char"),
+            comment_char: get_str_or("comment_char", UNRECORDED_COMMENT_CHAR),
             flag_output_snappy: get_bool("flag_output_snappy"),
             canonical_input_path: get_str("canonical_input_path"),
             canonical_stats_path: get_str("canonical_stats_path"),
@@ -1337,6 +1343,9 @@ const FINGERPRINT_HASH_COLUMNS: usize = 29;
 const MAX_ANTIMODES: usize = 10;
 // default length of antimode string before truncating and appending "..."
 const DEFAULT_ANTIMODES_LEN: usize = 100;
+
+// longer than one character, so it equals no comment character a run can have
+const UNRECORDED_COMMENT_CHAR: &str = "unrecorded";
 
 // the default separator we use for stats that have multiple values
 // in one column, i.e. antimodes/modes & percentiles

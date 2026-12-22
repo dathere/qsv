@@ -130,13 +130,16 @@ pub(super) fn stats_cache_parsing_opts_match(
         return false;
     }
 
-    // QSV_COMMENT_CHAR decides which rows are skipped. Caches written before it was recorded read
-    // as unset.
+    // QSV_COMMENT_CHAR decides which rows are skipped. A cache written before it was recorded is
+    // refused: there is no telling whether it was set.
     if metadata
         .get("comment_char")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        != crate::config::env_comment_char().map_or_default(|c| (c as char).to_string())
+        != Some(
+            crate::config::env_comment_char()
+                .map_or_default(|c| (c as char).to_string())
+                .as_str(),
+        )
     {
         return false;
     }

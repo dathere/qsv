@@ -12763,4 +12763,64 @@ fn stats_jsonl_older_than_its_metadata_is_not_trusted() {
     let mut cmd = wrk.command("sortcheck");
     cmd.arg("data.csv");
     wrk.assert_err(&mut cmd);
+
+    let mut cmd = wrk.command("index");
+    cmd.arg("data.csv");
+    wrk.assert_success(&mut cmd);
+    let mut cmd = wrk.command("extsort");
+    cmd.args(["--select", "c", "data.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["c"],
+            svec!["#b"],
+            svec!["apple"],
+            svec!["banana"],
+            svec!["cherry"]
+        ]
+    );
+}
+
+#[test]
+fn stats_jsonl_consumers_refuse_a_cache_with_no_recorded_comment_char() {
+    // older releases did not record it, so such a cache may have been built with one set
+    let wrk = Workdir::new("stats_jsonl_consumers_refuse_a_cache_with_no_recorded_comment_char");
+    wrk.create_from_string("data.csv", "c\napple\n#b\nbanana\ncherry\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.env("QSV_COMMENT_CHAR", "#").args([
+        "--cardinality",
+        "--stats-jsonl",
+        "--cache-threshold",
+        "1",
+        "data.csv",
+    ]);
+    wrk.assert_success(&mut cmd);
+
+    let sidecar = wrk.path("data.stats.csv.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&wrk.read_to_string("data.stats.csv.json").unwrap()).unwrap();
+    assert_eq!(
+        metadata.as_object_mut().unwrap().remove("comment_char"),
+        Some(serde_json::json!("#"))
+    );
+    std::fs::write(&sidecar, metadata.to_string()).unwrap();
+    // still older than the JSONL, so only the missing value can refuse the cache
+    crate::set_mtime(
+        &sidecar,
+        std::time::SystemTime::now() - std::time::Duration::from_secs(30),
+    );
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("data.csv");
+    wrk.assert_err(&mut cmd);
+
+    // stats must refuse it too, or it would keep a cache its consumers never accept
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cardinality", "--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+    let metadata: serde_json::Value =
+        serde_json::from_str(&wrk.read_to_string("data.stats.csv.json").unwrap()).unwrap();
+    assert_eq!(metadata["comment_char"], "");
 }

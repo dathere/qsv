@@ -66,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `stats` cache fixes:
+  - `--output` naming the cached stats CSV by another path (`stats data.csv -o ./data.stats.csv`) no longer empties it. Later runs then returned nothing. With `--jsonl` or `--pretty-json`, that output is now an error, because the JSON would be served as cached stats.
+  - The input is no longer destroyed when it is linked with its own cache files. A `data.stats.csv.json` linking to `data.csv` truncated the CSV, and a `data.csv` linking to `data.stats.csv` had its data deleted. The second case is now an error.
+  - A cache is no longer reused after `QSV_COMMENT_CHAR` changes, or, for an `--everything` cache, for an input that differs only in extension (`data.tsv` and `data.tab`).
+  - `--median` after `--everything` returns its `median` column again, instead of only the cached `q2_median`.
 - `validate` handles more JavaScript (ECMA 262) regex syntax in `pattern` and `patternProperties`, with `jsonschema` 0.67 ([release notes](https://github.com/Stranger6667/jsonschema/releases/tag/rust-v0.67.0), [#5236](https://github.com/dathere/qsv/pull/5236)):
   - Schemas using `[^]` (any character), `[]` (no character) or surrogate escapes such as `\uD83D\uDE00` no longer fail to compile.
   - **Rows can change between valid and invalid** for a character class where a range ending in an escape is followed by a doubled hyphen, such as `[a-\x7A--a]`. The `--a` was read as a class difference instead of the range `-` to `a`, so values such as `_` were wrongly rejected.

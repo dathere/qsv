@@ -44,7 +44,7 @@ OpenAI's open-weights gpt-oss model (both 20b and 120b variants) was used during
 is recommended for most use cases.
 It was also tested with OpenAI, TogetherAI, OpenRouter and Google Gemini cloud providers.
 For Gemini, use the base URL "https://generativelanguage.googleapis.com/v1beta/openai".
-Local LLMs tested include Ollama, Jan and LM Studio.
+Local LLMs tested include Ollama, Jan, LM Studio and Rapid-MLX.
 
 NOTE: LLMs are prone to inaccurate information being produced. Verify output results before using them.
 
@@ -464,6 +464,7 @@ describegpt options:
                              Ollama: http://localhost:11434/v1
                              Jan: https://localhost:1337/v1
                              LM Studio: http://localhost:1234/v1
+                             Rapid-MLX: http://localhost:8000/v1
                            Precedence: explicit CLI flag > QSV_LLM_BASE_URL env var > prompt file
                            base_url > built-in default (http://localhost:1234/v1).
                            NOTE: no docopt default — the absence of an explicit flag is what

@@ -184,6 +184,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     let headers_left = csv_rdr_left.byte_headers()?;
     let headers_right = csv_rdr_right.byte_headers()?;
 
+    // csv-diff compares rows field by field only up to the shorter row, so a
+    // width mismatch would hide an extra column or fail mid-output
+    if !headers_left.is_empty()
+        && !headers_right.is_empty()
+        && headers_left.len() != headers_right.len()
+    {
+        return fail_incorrectusage_clierror!(
+            "diff requires both CSVs to have the same number of columns (left: {}, right: {}).",
+            headers_left.len(),
+            headers_right.len()
+        );
+    }
+
     let primary_key_cols: Vec<usize> = match args.flag_key {
         None => vec![0],
         Some(s) => parse_indices_or_colnames(&s, headers_left, headers_right, "key")?,

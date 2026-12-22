@@ -12764,22 +12764,26 @@ fn stats_jsonl_older_than_its_metadata_is_not_trusted() {
     cmd.arg("data.csv");
     wrk.assert_err(&mut cmd);
 
-    let mut cmd = wrk.command("index");
-    cmd.arg("data.csv");
-    wrk.assert_success(&mut cmd);
-    let mut cmd = wrk.command("extsort");
-    cmd.args(["--select", "c", "data.csv"]);
-    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
-    assert_eq!(
-        got,
-        vec![
-            svec!["c"],
-            svec!["#b"],
-            svec!["apple"],
-            svec!["banana"],
-            svec!["cherry"]
-        ]
-    );
+    // qsvdp has no extsort
+    #[cfg(any(feature = "feature_capable", feature = "lite"))]
+    {
+        let mut cmd = wrk.command("index");
+        cmd.arg("data.csv");
+        wrk.assert_success(&mut cmd);
+        let mut cmd = wrk.command("extsort");
+        cmd.args(["--select", "c", "data.csv"]);
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["c"],
+                svec!["#b"],
+                svec!["apple"],
+                svec!["banana"],
+                svec!["cherry"]
+            ]
+        );
+    }
 }
 
 #[test]

@@ -4236,6 +4236,46 @@ fn stats_unwritable_cache_does_not_fail_the_run() {
     assert_eq!(leftovers, ["data.csv"]);
 }
 
+// #5222: both callers need a fresh, unweighted stats CSV before they can proceed.
+#[test]
+fn stats_required_cache_rejects_incompatible_options() {
+    let wrk = Workdir::new("stats_required_cache_rejects_incompatible_options");
+    wrk.create_from_string("data.csv", "v,w\n1,1\n2,1\n3,1\n");
+    let mut stats = wrk.command("stats");
+    stats.args(["--everything", "--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut stats);
+    let stale = wrk.read_to_string("data.stats.csv").unwrap();
+    wrk.create_from_string("data.csv", "v,w\n100,1\n200,1\n300,1\n");
+    crate::set_mtime(wrk.path("data.stats.csv"), std::time::UNIX_EPOCH);
+
+    for command in ["moarstats", "pragmastat"] {
+        for (options, flag) in [
+            ("--help", "--help"),
+            ("-Eh", "--help"),
+            ("--weight w", "--weight"),
+            ("-c 0", "--cache-threshold"),
+            ("--cache-threshold=-15", "--cache-threshold"),
+        ] {
+            let mut cmd = wrk.command(command);
+            cmd.args([
+                "--stats-options",
+                options,
+                "--output",
+                "out.csv",
+                "data.csv",
+            ]);
+            let output = wrk.output(&mut cmd);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success(),
+                "{command} used a stale baseline: {stderr}"
+            );
+            assert!(stderr.contains(flag), "{command} {options}: {stderr}");
+            assert_eq!(wrk.read_to_string("data.stats.csv").unwrap(), stale);
+        }
+    }
+}
+
 // #5214: only a permission or read-only failure is tolerated. Any other failure to write the
 // cache is still an error, here a directory sitting where the stats CSV goes.
 #[cfg(unix)]

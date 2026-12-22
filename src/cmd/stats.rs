@@ -1679,7 +1679,35 @@ impl Drop for StdinTempFile {
 /// * Manages temporary file creation and cleanup
 /// * Provides detailed error messages for configuration issues
 pub fn run(argv: &[&str]) -> CliResult<()> {
-    let mut args: Args = util::get_args(USAGE, argv)?;
+    let cache_required = util::get_envvar_flag(util::STATS_CACHE_REQUIRED_ENV);
+    let mut args: Args = match util::get_args(USAGE, argv) {
+        // Help normally exits successfully without generating any stats.
+        Err(CliError::Help(_)) if cache_required => {
+            return fail_incorrectusage_clierror!(
+                "--stats-options cannot include --help: the baseline requires a saved stats CSV."
+            );
+        },
+        result => result?,
+    };
+
+    // moarstats and pragmastat read the unweighted stats CSV after this run.
+    // Reject options that cannot refresh it before touching any existing cache.
+    let discard_cache = args.flag_cache_threshold == 0
+        || (args.flag_cache_threshold.is_negative() && args.flag_cache_threshold % 10 == -5);
+    if cache_required {
+        if args.flag_weight.is_some() {
+            return fail_incorrectusage_clierror!(
+                "--stats-options cannot include --weight: the baseline requires unweighted stats."
+            );
+        }
+        if discard_cache {
+            return fail_incorrectusage_clierror!(
+                "--stats-options cannot include --cache-threshold {}: the baseline requires a \
+                 saved stats CSV.",
+                args.flag_cache_threshold
+            );
+        }
+    }
 
     // --jsonl and --pretty-json are mutually exclusive stdout JSON output modes,
     // and neither can be combined with the --stats-jsonl sidecar (the same data
@@ -2733,9 +2761,6 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         } else {
             stats_pathbuf.set_extension("stats.csv");
         }
-        let discard_cache = args.flag_cache_threshold == 0
-            || (args.flag_cache_threshold.is_negative() && args.flag_cache_threshold % 10 == -5);
-
         // When the cache will be discarded, a fresh result can stay in its tempfile.
         // Otherwise install the CSV even below the time threshold: `moarstats` reads
         // it directly, without requiring a sidecar.
@@ -2769,9 +2794,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             if let Err(e) = install_stats_csv() {
                 // a caller that reads the stats CSV from disk needs it written, or it would
                 // pick up whatever stale one is still there
-                if util::get_envvar_flag(util::STATS_CACHE_REQUIRED_ENV)
-                    || !util::is_write_denied(&e, &stats_pathbuf)
-                {
+                if cache_required || !util::is_write_denied(&e, &stats_pathbuf) {
                     return Err(e);
                 }
                 if create_cache {

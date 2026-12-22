@@ -1651,6 +1651,44 @@ id,name,value
 // ---------------------------------------------------------------------------
 
 #[test]
+fn split_chunks_idx_fewer_chunks_than_requested() {
+    // 10 rows in 6 chunks is 2 rows/chunk, so only 5 chunks have any rows
+    for chunks in ["6", "20"] {
+        let wrk = Workdir::new("split_chunks_idx_fewer_chunks_than_requested");
+        let mut rows = vec![svec!["n"]];
+        rows.extend((0..10).map(|i| vec![i.to_string()]));
+        wrk.create("in.csv", rows.clone());
+        wrk.create_indexed("in_idx.csv", rows);
+
+        for (input, outdir) in [("in.csv", "seq"), ("in_idx.csv", "par")] {
+            let mut cmd = wrk.command("split");
+            cmd.args(["--chunks", chunks])
+                .arg(wrk.path(outdir))
+                .arg(input);
+            wrk.run(&mut cmd);
+        }
+
+        let read_chunks = |outdir: &str| {
+            let mut files: Vec<(String, String)> = std::fs::read_dir(wrk.path(outdir))
+                .unwrap()
+                .map(|entry| {
+                    let path = entry.unwrap().path();
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    (name, std::fs::read_to_string(path).unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        };
+
+        let expected_files = if chunks == "6" { 5 } else { 10 };
+        let par = read_chunks("par");
+        assert_eq!(par.len(), expected_files);
+        assert_eq!(par, read_chunks("seq"));
+    }
+}
+
+#[test]
 fn split_chunks_zero_rejected() {
     // Regression: parallel_split previously divided by zero; both code paths
     // (sequential and parallel) must reject `--chunks 0`.

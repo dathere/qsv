@@ -84,7 +84,7 @@
       {
         "flag": "--stats-options",
         "type": "string",
-        "description": "Options to pass to the stats command if baseline stats need to be generated. The options are passed as a single string that will be split by whitespace.",
+        "description": "Options to pass to the stats command if baseline stats need to be generated. The options are passed as a single string that will be split by whitespace. For a baseline on disk, omit --help and --weight. Do not set --cache-threshold to zero or a negative number ending in 5.",
         "default": "--infer-dates --infer-boolean --mad --quartiles --force --stats-jsonl"
       },
       {

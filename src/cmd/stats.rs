@@ -1680,15 +1680,14 @@ impl Drop for StdinTempFile {
 /// * Provides detailed error messages for configuration issues
 pub fn run(argv: &[&str]) -> CliResult<()> {
     let cache_required = util::get_envvar_flag(util::STATS_CACHE_REQUIRED_ENV);
-    let mut args: Args = match util::get_args(USAGE, argv) {
+    let mut args: Args = util::get_args(USAGE, argv).map_err(|e| match e {
         // Help normally exits successfully without generating any stats.
-        Err(CliError::Help(_)) if cache_required => {
-            return fail_incorrectusage_clierror!(
-                "--stats-options cannot include --help: the baseline requires a saved stats CSV."
-            );
-        },
-        result => result?,
-    };
+        CliError::Help(_) if cache_required => CliError::IncorrectUsage(
+            "--stats-options cannot include --help: the baseline requires a saved stats CSV."
+                .to_string(),
+        ),
+        e => e,
+    })?;
 
     // moarstats and pragmastat read the unweighted stats CSV after this run.
     // Reject options that cannot refresh it before touching any existing cache.

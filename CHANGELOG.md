@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `stats` cache fixes:
+- `stats` cache fixes ([#5237](https://github.com/dathere/qsv/pull/5237)):
   - `--output` naming the cached stats CSV by another path (`stats data.csv -o ./data.stats.csv`) no longer empties it. Later runs then returned nothing. With `--jsonl` or `--pretty-json`, that output is now an error, because the JSON would be served as cached stats. So is writing `--weight` stats over the unweighted cache, or the reverse.
   - The input is no longer destroyed when it is linked with its own cache files. A `data.stats.csv.json` linking to `data.csv` truncated the CSV, and a `data.csv` linking to `data.stats.csv`, `data.stats.csv.json` or `data.stats.csv.data.jsonl` had its data deleted or overwritten. Linking the input to a cache file is now an error.
   - A cache is no longer reused after `QSV_COMMENT_CHAR` changes, by `stats` or by the commands that check its metadata (`sortcheck` could report an unsorted file as sorted), or, for an `--everything` cache, for an input that differs only in extension (`data.tsv` and `data.tab`).

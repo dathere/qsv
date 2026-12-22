@@ -5726,3 +5726,59 @@ fn validate_schema_url_without_json_extension_is_a_schema() {
     assert!(!output.status.success(), "{output:?}");
     assert!(stderr.contains("Unable to retrieve JSONschema"), "{stderr}");
 }
+
+/// Validates `rows` against a `pattern` and returns the rows written to the `.valid` file.
+fn rows_matching_pattern(test_name: &str, pattern: &str, rows: &[&str]) -> Vec<String> {
+    let wrk = Workdir::new(test_name);
+    wrk.create_from_string("data.csv", &format!("a\n{}\n", rows.join("\n")));
+    let schema = serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"a": {"type": "string", "pattern": pattern}}
+    });
+    wrk.create_from_string("schema.json", &schema.to_string());
+
+    let mut cmd = wrk.command("validate");
+    cmd.args(["data.csv", "schema.json"]);
+    let output = wrk.output(&mut cmd);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // some rows must fail, or no `.valid` file is written
+    assert!(stderr.contains("records invalid"), "{pattern}: {stderr}");
+
+    let valid: String = wrk.from_str(&wrk.path("data.csv.valid"));
+    valid.lines().skip(1).map(str::to_string).collect()
+}
+
+#[test]
+fn validate_pattern_ecma_any_char_class() {
+    // `[^]` is ECMA 262 for any character; it failed to compile before jsonschema 0.67
+    let valid = rows_matching_pattern(
+        "validate_pattern_ecma_any_char_class",
+        "^x[^]y$",
+        &["x-y", "xy", "x😀y"],
+    );
+    assert_eq!(valid, ["x-y", "x😀y"]);
+}
+
+#[test]
+fn validate_pattern_surrogate_pair_escape() {
+    // a surrogate pair escape is one character; it failed to compile before jsonschema 0.67
+    let valid = rows_matching_pattern(
+        "validate_pattern_surrogate_pair_escape",
+        r"^\uD83D\uDE00$",
+        &["😀", "😁", "x"],
+    );
+    assert_eq!(valid, ["😀"]);
+}
+
+#[test]
+fn validate_pattern_class_range_escape_then_double_hyphen() {
+    // `--a` is the range `-` to `a`, which holds `_` and `[`. Before jsonschema 0.67 it was
+    // read as a class difference, so those rows were wrongly reported as invalid.
+    let valid = rows_matching_pattern(
+        "validate_pattern_class_range_escape_then_double_hyphen",
+        r"^[a-\x7A--a]+$",
+        &["foo", "_", "[", "~"],
+    );
+    assert_eq!(valid, ["foo", "_", "["]);
+}

@@ -207,7 +207,7 @@ qsv pragmastat --help
 | &nbsp;`‑s,`<br>`‑‑select`&nbsp; | string | Select columns for analysis. Uses qsv's column selection syntax. Non-numeric columns appear with n=0. In two-sample mode, all pairs of selected columns are computed. |  |
 | &nbsp;`‑m,`<br>`‑‑misrate`&nbsp; | float | Probability that bounds fail to contain the true parameter. Lower values produce wider bounds. Must be achievable for the given sample size. | `0.001` |
 | &nbsp;`‑‑standalone`&nbsp; | flag | Output one-sample results as standalone CSV instead of appending to the stats cache. |  |
-| &nbsp;`‑‑stats‑options`&nbsp; | string | Options to pass to the stats command if baseline stats need to be generated. The options are passed as a single string that will be split by whitespace. | `--infer-dates --infer-boolean --mad --quartiles --force --stats-jsonl` |
+| &nbsp;`‑‑stats‑options`&nbsp; | string | Options to pass to the stats command if baseline stats need to be generated. The options are passed as a single string that will be split by whitespace. For a baseline on disk, omit --help and --weight. Do not set --cache-threshold to zero or a negative number ending in 5. | `--infer-dates --infer-boolean --mad --quartiles --force --stats-jsonl` |
 | &nbsp;`‑‑round`&nbsp; | integer | Round statistics to &lt;n&gt; decimal places. Rounding follows Midpoint Nearest Even (Bankers Rounding) rule. | `4` |
 | &nbsp;`‑‑force`&nbsp; | flag | Force recomputing ps_* columns even if they already exist in the stats cache. |  |
 | &nbsp;`‑‑subsample`&nbsp; | integer | Randomly subsample N values per column before computing. Speeds up large datasets while maintaining statistical robustness. Recommended: 10000-50000 for exploratory analysis. |  |

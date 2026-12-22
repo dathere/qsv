@@ -130,6 +130,17 @@ pub(super) fn stats_cache_parsing_opts_match(
         return false;
     }
 
+    // QSV_COMMENT_CHAR decides which rows are skipped. Caches written before it was recorded read
+    // as unset.
+    if metadata
+        .get("comment_char")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        != crate::config::env_comment_char().map_or_default(|c| (c as char).to_string())
+    {
+        return false;
+    }
+
     // --no-headers determines whether the header row is part of the data (and therefore whether
     // field names are real or positional), so it must match the consuming command.
     if metadata

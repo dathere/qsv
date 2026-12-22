@@ -12517,7 +12517,7 @@ fn stats_json_output_to_the_cache_is_an_error() {
         for extra in ["--cache-threshold=1", "--force"] {
             let mut cmd = wrk.command("stats");
             cmd.args([format, extra, "--output", "./data.stats.csv", "data.csv"]);
-            let stderr = wrk.output_stderr(&mut cmd);
+            let stderr = wrk.stderr_on_error(&mut cmd);
             assert!(stderr.contains("stats cache"), "{format} {extra}: {stderr}");
             assert_eq!(
                 wrk.read_to_string("data.stats.csv").unwrap(),
@@ -12638,7 +12638,7 @@ fn stats_cache_never_destroys_a_linked_input() {
     for extra in ["--cache-threshold=1", "--cache-threshold=0", "--force"] {
         let mut cmd = wrk.command("stats");
         cmd.args([extra, "linked.csv"]);
-        let stderr = wrk.output_stderr(&mut cmd);
+        let stderr = wrk.stderr_on_error(&mut cmd);
         assert!(stderr.contains("stats cache"), "{extra}: {stderr}");
         assert_eq!(
             wrk.read_to_string("linked.stats.csv").unwrap(),
@@ -12646,4 +12646,29 @@ fn stats_cache_never_destroys_a_linked_input() {
             "{extra}"
         );
     }
+}
+
+#[test]
+fn stats_jsonl_consumers_check_the_comment_char() {
+    // #b breaks the sort order, but only once QSV_COMMENT_CHAR stops hiding it
+    let wrk = Workdir::new("stats_jsonl_consumers_check_the_comment_char");
+    wrk.create_from_string("data.csv", "c\napple\n#b\nbanana\ncherry\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.env("QSV_COMMENT_CHAR", "#").args([
+        "--cardinality",
+        "--stats-jsonl",
+        "--cache-threshold",
+        "1",
+        "data.csv",
+    ]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.env("QSV_COMMENT_CHAR", "#").arg("data.csv");
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("data.csv");
+    wrk.assert_err(&mut cmd);
 }

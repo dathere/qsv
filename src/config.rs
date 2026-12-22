@@ -108,6 +108,13 @@ impl io::Seek for HeaderStart {
     }
 }
 
+/// The comment character `QSV_COMMENT_CHAR` sets, as `Config::new` reads it.
+pub fn env_comment_char() -> Option<u8> {
+    env::var("QSV_COMMENT_CHAR")
+        .ok()
+        .and_then(|s| s.as_bytes().first().copied())
+}
+
 /// The no-headers setting a `Config` resolves from a command's `--no-headers` flag: the flag
 /// (flipped by `QSV_TOGGLE_HEADERS`) or `QSV_NO_HEADERS`. Mirrors `Config::new` followed by
 /// `Config::no_headers_flag`, for code that must agree with a Config it does not hold - the
@@ -498,9 +505,7 @@ impl Config {
                 (Some(path), delim, snappy, special_format)
             },
         };
-        let comment: Option<u8> = env::var("QSV_COMMENT_CHAR")
-            .ok()
-            .and_then(|s| s.as_bytes().first().copied());
+        let comment = env_comment_char();
         let no_headers = util::get_envvar_flag("QSV_NO_HEADERS");
         let write_delimiter = delim;
         let mut preamble = 0_u64;

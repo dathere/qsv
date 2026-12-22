@@ -56,7 +56,7 @@ OpenAI's open-weights gpt-oss model (both 20b and 120b variants) was used during
 is recommended for most use cases.
 It was also tested with OpenAI, TogetherAI, OpenRouter and Google Gemini cloud providers.
 For Gemini, use the base URL "<https://generativelanguage.googleapis.com/v1beta/openai">.
-Local LLMs tested include Ollama, Jan and LM Studio.
+Local LLMs tested include Ollama, Jan, LM Studio and Rapid-MLX.
 
 > [!NOTE]
 > LLMs are prone to inaccurate information being produced. Verify output results before using them.

@@ -2128,14 +2128,23 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         //safety: we know the path is a valid PathBuf, so we can use unwrap
         let path_file_stem = path.file_stem().unwrap().to_str().unwrap();
         let stats_file = stats_path(&path, args.flag_weight.is_some())?;
-        // An input that links to its own cache path (data.csv -> data.stats.csv) would have its
-        // data removed as a stale cache. The reverse link is fine: only the link is replaced.
-        if path.is_symlink() && same_file::is_same_file(&path, &stats_file).unwrap_or(false) {
-            return fail_clierror!(
-                "{} links to {}, where its stats cache would be written. Rename one of them.",
-                path.display(),
-                stats_file.display()
-            );
+        // An input that links to one of its own cache paths (data.csv -> data.stats.csv) would have
+        // its data removed or replaced. The reverse link is fine: only the link is replaced.
+        if path.is_symlink() {
+            for cache_file in [
+                stats_file.clone(),
+                stats_file.with_extension("csv.json"),
+                stats_file.with_extension("csv.data.jsonl"),
+            ] {
+                if same_file::is_same_file(&path, &cache_file).unwrap_or(false) {
+                    return fail_clierror!(
+                        "{} links to {}, where its stats cache would be written. Rename one of \
+                         them.",
+                        path.display(),
+                        cache_file.display()
+                    );
+                }
+            }
         }
         // check if <FILESTEM>.stats.csv file already exists.
         // If it does, check if it was compiled using the same args.
@@ -3039,6 +3048,34 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
     }
 
+    // later runs would serve what is written over a stats cache as the cached stats
+    if let (Some(output), Some(path)) = (&args.flag_output, &rconfig.path) {
+        let weighted = args.flag_weight.is_some();
+        for cache_weighted in [false, true] {
+            let cache_file = stats_path(path, cache_weighted)?;
+            if !same_file::is_same_file(output, &cache_file).unwrap_or(false) {
+                continue;
+            }
+            if args.flag_jsonl || args.flag_pretty_json {
+                return fail_incorrectusage_clierror!(
+                    "Cannot write JSON to {output}: it is the stats cache, which must stay CSV."
+                );
+            }
+            // without its sidecar, the other variant's CSV is never served as a cache
+            if cache_weighted != weighted && cache_file.with_extension("csv.json").exists() {
+                return fail_incorrectusage_clierror!(
+                    "Cannot write {} stats to {output}: it is the {} stats cache.",
+                    if weighted { "weighted" } else { "unweighted" },
+                    if cache_weighted {
+                        "weighted"
+                    } else {
+                        "unweighted"
+                    },
+                );
+            }
+        }
+    }
+
     if args.flag_jsonl || args.flag_pretty_json {
         // JSON stdout output mode: emit the per-column stats as JSON Lines (--jsonl)
         // or a single pretty JSON array (--pretty-json), reusing the same serialization
@@ -3059,15 +3096,6 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             }
         };
         if let Some(output) = &args.flag_output {
-            // later runs would serve the JSON as the cached stats CSV
-            if let Some(path) = &rconfig.path
-                && same_file::is_same_file(output, stats_path(path, args.flag_weight.is_some())?)
-                    .unwrap_or(false)
-            {
-                return fail_incorrectusage_clierror!(
-                    "Cannot write JSON to {output}: it is the stats cache, which must stay CSV."
-                );
-            }
             let mut writer = io::BufWriter::new(fs::File::create(output)?);
             emit(&mut writer)?;
         } else {

@@ -1145,6 +1145,14 @@ pub fn get_stats_records_readonly(
     let metadata: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&metadata_path).ok()?).ok()?;
 
+    // metadata newer than the JSONL describes a later stats run, not the one the JSONL is from
+    if stats_jsonl_predates_stats_cache(
+        &statsdata_path,
+        [Path::new(&input_path_owned), &canonical_input_path],
+    ) {
+        return None;
+    }
+
     // only a full-file stats cache can be trusted for positional column mapping
     // (a `--select`ed cache may drop or reorder columns relative to the header)
     if metadata.get("flag_select").and_then(|v| v.as_str()) != Some("<All>") {

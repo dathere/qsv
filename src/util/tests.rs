@@ -225,7 +225,8 @@ fn set_mtime(path: impl AsRef<Path>, mtime: SystemTime) {
 #[test]
 fn stats_cache_parsing_opts_match_rejects_mismatched_no_headers() {
     let input = Path::new("data.csv");
-    let meta = serde_json::json!({"flag_no_headers": true, "flag_delimiter": ","});
+    let meta =
+        serde_json::json!({"comment_char": "", "flag_no_headers": true, "flag_delimiter": ","});
     // cache built headerless, consumer wants headers -> reject
     assert!(!stats_cache_parsing_opts_match(
         &meta, input, false, None, None, false
@@ -241,7 +242,8 @@ fn stats_cache_parsing_opts_match_rejects_mismatched_no_headers() {
 #[test]
 fn stats_cache_parsing_opts_match_rejects_non_default_quoting() {
     let input = Path::new("data.csv");
-    let base = serde_json::json!({"flag_no_headers": false, "flag_delimiter": ","});
+    let base =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": ","});
     let matches = |extra: serde_json::Value| {
         let mut meta = base.clone();
         meta.as_object_mut()
@@ -262,7 +264,8 @@ fn stats_cache_parsing_opts_match_rejects_non_default_quoting() {
 #[test]
 fn stats_cache_parsing_opts_match_rejects_mismatched_delimiter() {
     let input = Path::new("data.csv");
-    let meta = serde_json::json!({"flag_no_headers": false, "flag_delimiter": ";"});
+    let meta =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": ";"});
     // cache built semicolon-delimited, consumer resolves ',' from the .csv extension
     assert!(!stats_cache_parsing_opts_match(
         &meta, input, false, None, None, false
@@ -281,7 +284,8 @@ fn stats_cache_parsing_opts_match_rejects_mismatched_delimiter() {
 fn stats_cache_parsing_opts_match_resolves_unset_delimiter_from_extension() {
     // a consumer that passed no delimiter resolves it from the file extension, and that is
     // compared with the delimiter the cache RECORDED
-    let comma = serde_json::json!({"flag_no_headers": false, "flag_delimiter": ","});
+    let comma =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": ","});
     assert!(stats_cache_parsing_opts_match(
         &comma,
         Path::new("data.csv"),
@@ -291,7 +295,8 @@ fn stats_cache_parsing_opts_match_resolves_unset_delimiter_from_extension() {
         false
     ));
     // ... and a .tsv input resolves to tab
-    let tab = serde_json::json!({"flag_no_headers": false, "flag_delimiter": "\t"});
+    let tab =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": "\t"});
     assert!(stats_cache_parsing_opts_match(
         &tab,
         Path::new("data.tsv"),
@@ -325,8 +330,9 @@ fn stats_cache_parsing_opts_match_refuses_an_unrecorded_delimiter() {
     // was passed: it may have been read with the extension default, or with a delimiter
     // QSV_SNIFF_DELIMITER / QSV_DEFAULT_DELIMITER chose. It cannot be verified, so it is
     // refused even where the extension default would have matched.
-    let empty = serde_json::json!({"flag_no_headers": false, "flag_delimiter": ""});
-    let missing = serde_json::json!({"flag_no_headers": false});
+    let empty =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": ""});
+    let missing = serde_json::json!({"comment_char": "", "flag_no_headers": false});
     for meta in [&empty, &missing] {
         for input in ["data.csv", "data.tsv"] {
             assert!(
@@ -354,7 +360,7 @@ fn stats_cache_parsing_opts_conflict_only_on_a_readable_mismatch() {
     // Readable and matching: no conflict.
     std::fs::write(
         dir.path().join("data.stats.csv.json"),
-        br#"{"flag_no_headers": false, "flag_delimiter": ","}"#,
+        br#"{"comment_char": "", "flag_no_headers": false, "flag_delimiter": ","}"#,
     )
     .unwrap();
     assert!(!stats_cache_parsing_opts_conflict(
@@ -363,7 +369,7 @@ fn stats_cache_parsing_opts_conflict_only_on_a_readable_mismatch() {
     // Readable and mismatched: the case this exists to catch.
     std::fs::write(
         dir.path().join("data.stats.csv.json"),
-        br#"{"flag_no_headers": true, "flag_delimiter": ","}"#,
+        br#"{"comment_char": "", "flag_no_headers": true, "flag_delimiter": ","}"#,
     )
     .unwrap();
     assert!(stats_cache_parsing_opts_conflict(
@@ -382,7 +388,7 @@ fn stats_cache_parsing_opts_conflict_sees_the_sidecar_beside_a_symlink() {
     // metadata exists ONLY beside the "symlink" path, and it disagrees on --no-headers
     std::fs::write(
         dir.path().join("link.stats.csv.json"),
-        br#"{"flag_no_headers": true, "flag_delimiter": ","}"#,
+        br#"{"comment_char": "", "flag_no_headers": true, "flag_delimiter": ","}"#,
     )
     .unwrap();
     assert!(stats_cache_parsing_opts_conflict(
@@ -391,7 +397,7 @@ fn stats_cache_parsing_opts_conflict_sees_the_sidecar_beside_a_symlink() {
     // and the agreeing case is still not a conflict
     std::fs::write(
         dir.path().join("link.stats.csv.json"),
-        br#"{"flag_no_headers": false, "flag_delimiter": ","}"#,
+        br#"{"comment_char": "", "flag_no_headers": false, "flag_delimiter": ","}"#,
     )
     .unwrap();
     assert!(!stats_cache_parsing_opts_conflict(
@@ -403,7 +409,7 @@ fn stats_cache_parsing_opts_conflict_sees_the_sidecar_beside_a_symlink() {
 fn stats_cache_parsing_opts_match_rejects_mismatched_prefer_dmy() {
     let input = Path::new("data.csv");
     let meta = serde_json::json!({
-        "flag_no_headers": false, "flag_delimiter": ",", "flag_prefer_dmy": true
+        "comment_char": "", "flag_no_headers": false, "flag_delimiter": ",", "flag_prefer_dmy": true
     });
     // cache built dmy, consumer parses mdy -> reject: 01/02/2020 is a different instant
     assert!(!stats_cache_parsing_opts_match(
@@ -439,7 +445,7 @@ fn stats_cache_parsing_opts_match_rejects_mismatched_prefer_dmy() {
 fn stats_cache_parsing_opts_match_refuses_a_flexible_cache_to_a_strict_consumer() {
     let input = Path::new("data.csv");
     let flexible_cache = serde_json::json!({
-        "flag_no_headers": false, "flag_delimiter": ",", "flag_flexible": true
+        "comment_char": "", "flag_no_headers": false, "flag_delimiter": ",", "flag_flexible": true
     });
     assert!(!stats_cache_parsing_opts_match(
         &flexible_cache,
@@ -464,7 +470,7 @@ fn stats_cache_parsing_opts_match_refuses_a_flexible_cache_to_a_strict_consumer(
 fn stats_cache_parsing_opts_match_accepts_a_strict_cache_for_a_flexible_run() {
     let input = Path::new("data.csv");
     let strict_cache = serde_json::json!({
-        "flag_no_headers": false, "flag_delimiter": ",", "flag_flexible": false
+        "comment_char": "", "flag_no_headers": false, "flag_delimiter": ",", "flag_flexible": false
     });
     // BOTH directions accept a strict cache - this pins the asymmetry. If someone
     // "restores" a symmetric `==` comparison, the flexible case below fails.
@@ -486,9 +492,26 @@ fn stats_cache_parsing_opts_match_accepts_a_strict_cache_for_a_flexible_run() {
     ));
     // a legacy cache written before the field existed records nothing, and must be read
     // as strict rather than rejected
-    let legacy = serde_json::json!({"flag_no_headers": false, "flag_delimiter": ","});
+    let legacy =
+        serde_json::json!({"comment_char": "", "flag_no_headers": false, "flag_delimiter": ","});
     assert!(stats_cache_parsing_opts_match(
         &legacy, input, false, None, None, false
+    ));
+}
+
+#[test]
+fn stats_cache_parsing_opts_match_refuses_an_unrecorded_comment_char() {
+    // a cache written before the comment character was recorded may have been read with one
+    let input = Path::new("data.csv");
+    let mut meta = serde_json::json!({
+        "comment_char": "", "flag_no_headers": false, "flag_delimiter": ","
+    });
+    assert!(stats_cache_parsing_opts_match(
+        &meta, input, false, None, None, false
+    ));
+    meta.as_object_mut().unwrap().remove("comment_char");
+    assert!(!stats_cache_parsing_opts_match(
+        &meta, input, false, None, None, false
     ));
 }
 

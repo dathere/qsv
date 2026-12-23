@@ -130,6 +130,20 @@ pub(super) fn stats_cache_parsing_opts_match(
         return false;
     }
 
+    // QSV_COMMENT_CHAR decides which rows are skipped. A cache written before it was recorded is
+    // refused: there is no telling whether it was set.
+    if metadata
+        .get("comment_char")
+        .and_then(serde_json::Value::as_str)
+        != Some(
+            crate::config::env_comment_char()
+                .map_or_default(|c| (c as char).to_string())
+                .as_str(),
+        )
+    {
+        return false;
+    }
+
     // --no-headers determines whether the header row is part of the data (and therefore whether
     // field names are real or positional), so it must match the consuming command.
     if metadata
@@ -1133,6 +1147,14 @@ pub fn get_stats_records_readonly(
     let metadata_path = canonical_input_path.with_extension("stats.csv.json");
     let metadata: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&metadata_path).ok()?).ok()?;
+
+    // metadata newer than the JSONL describes a later stats run, not the one the JSONL is from
+    if stats_jsonl_predates_stats_cache(
+        &statsdata_path,
+        [Path::new(&input_path_owned), &canonical_input_path],
+    ) {
+        return None;
+    }
 
     // only a full-file stats cache can be trusted for positional column mapping
     // (a `--select`ed cache may drop or reorder columns relative to the header)

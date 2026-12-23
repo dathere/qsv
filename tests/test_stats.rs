@@ -12467,3 +12467,364 @@ fn stats_unindexed_column_fanout_matches_jobs_1() {
         );
     }
 }
+
+/// Backdates `name`, so a cache written next is newer even where mtimes are coarse.
+fn backdate(wrk: &Workdir, name: &str) {
+    crate::set_mtime(
+        wrk.path(name),
+        std::time::SystemTime::now() - std::time::Duration::from_secs(60),
+    );
+}
+
+#[test]
+fn stats_output_to_an_alias_of_the_cache_keeps_it() {
+    // `./data.stats.csv` names the cached stats CSV, and copying a file onto itself empties it
+    let wrk = Workdir::new("stats_output_to_an_alias_of_the_cache_keeps_it");
+    wrk.create_from_string("data.csv", "v\n1\n2\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+    let cached = wrk.read_to_string("data.stats.csv").unwrap();
+    assert!(!cached.is_empty());
+
+    let absolute = wrk.path("data.stats.csv").to_string_lossy().to_string();
+    for output in ["./data.stats.csv", absolute.as_str()] {
+        let mut cmd = wrk.command("stats");
+        cmd.args(["data.csv", "--output", output]);
+        wrk.assert_success(&mut cmd);
+        assert_eq!(
+            wrk.read_to_string("data.stats.csv").unwrap(),
+            cached,
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn stats_json_output_to_the_cache_is_an_error() {
+    // JSON written over the stats CSV would be served as the cached stats by later runs
+    let wrk = Workdir::new("stats_json_output_to_the_cache_is_an_error");
+    wrk.create_from_string("data.csv", "v\n1\n2\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+    let cached = wrk.read_to_string("data.stats.csv").unwrap();
+
+    for format in ["--jsonl", "--pretty-json"] {
+        // a cache hit, then a recompute
+        for extra in ["--cache-threshold=1", "--force"] {
+            let mut cmd = wrk.command("stats");
+            cmd.args([format, extra, "--output", "./data.stats.csv", "data.csv"]);
+            let stderr = wrk.stderr_on_error(&mut cmd);
+            assert!(stderr.contains("stats cache"), "{format} {extra}: {stderr}");
+            assert_eq!(
+                wrk.read_to_string("data.stats.csv").unwrap(),
+                cached,
+                "{format} {extra}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stats_cache_invalidates_on_comment_char_change() {
+    // QSV_COMMENT_CHAR decides which rows are read, so it is part of cache validity
+    let wrk = Workdir::new("stats_cache_invalidates_on_comment_char_change");
+    wrk.create_from_string("data.csv", "name,v\na,1\n#b,100\n");
+    backdate(&wrk, "data.csv");
+
+    for flag in ["--cardinality", "--everything"] {
+        let mut cmd = wrk.command("stats");
+        cmd.env("QSV_COMMENT_CHAR", "#").args([
+            "--force",
+            "--cache-threshold",
+            "1",
+            flag,
+            "data.csv",
+        ]);
+        assert_eq!(
+            stats_cell(&wrk.read_stdout::<Vec<Vec<String>>>(&mut cmd), 2, "sum"),
+            "1"
+        );
+
+        let mut cmd = wrk.command("stats");
+        cmd.args([flag, "data.csv"]);
+        assert_eq!(
+            stats_cell(&wrk.read_stdout::<Vec<Vec<String>>>(&mut cmd), 2, "sum"),
+            "101",
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn stats_everything_cache_is_not_shared_across_extensions() {
+    // data.tsv and data.tab share data.stats.csv, and here their size and delimiter too
+    let wrk = Workdir::new("stats_everything_cache_is_not_shared_across_extensions");
+    wrk.create_from_string("data.tsv", "v\n1\n2\n");
+    wrk.create_from_string("data.tab", "v\n8\n9\n");
+    backdate(&wrk, "data.tsv");
+    backdate(&wrk, "data.tab");
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--everything", "--cache-threshold", "1", "data.tsv"]);
+    assert_eq!(
+        stats_cell(&wrk.read_stdout::<Vec<Vec<String>>>(&mut cmd), 1, "sum"),
+        "3"
+    );
+
+    let mut cmd = wrk.command("stats");
+    cmd.arg("data.tab");
+    assert_eq!(
+        stats_cell(&wrk.read_stdout::<Vec<Vec<String>>>(&mut cmd), 1, "sum"),
+        "17"
+    );
+}
+
+#[test]
+fn stats_median_is_not_served_from_an_everything_cache() {
+    // --everything has q2_median (blank for two values), not the median column --median adds
+    let wrk = Workdir::new("stats_median_is_not_served_from_an_everything_cache");
+    wrk.create_from_string("data.csv", "v\n1\n2\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--everything", "--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--median", "data.csv"]);
+    assert_eq!(
+        stats_cell(&wrk.read_stdout::<Vec<Vec<String>>>(&mut cmd), 1, "median"),
+        "1.5"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stats_cache_never_destroys_a_linked_input() {
+    let wrk = Workdir::new("stats_cache_never_destroys_a_linked_input");
+    let csv = "v\n1\n2\n";
+
+    // a sidecar path that links to the input: only the link may be replaced
+    for hard in [false, true] {
+        wrk.create_from_string("data.csv", csv);
+        let sidecar = wrk.path("data.stats.csv.json");
+        if hard {
+            std::fs::hard_link(wrk.path("data.csv"), &sidecar).unwrap();
+        } else {
+            std::os::unix::fs::symlink("data.csv", &sidecar).unwrap();
+        }
+        let mut cmd = wrk.command("stats");
+        cmd.args(["--cache-threshold", "1", "data.csv"]);
+        wrk.assert_success(&mut cmd);
+        assert_eq!(
+            wrk.read_to_string("data.csv").unwrap(),
+            csv,
+            "hard link: {hard}"
+        );
+        assert!(
+            wrk.read_to_string("data.stats.csv.json")
+                .unwrap()
+                .contains("canonical_stats_path")
+        );
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::remove_file(wrk.path("data.stats.csv")).unwrap();
+    }
+
+    // an input that links to where a cache file goes: the cache would replace the data
+    for (stem, weight) in [("linked.stats", None), ("linked.stats.weighted", Some("v"))] {
+        for suffix in ["csv", "csv.json", "csv.data.jsonl"] {
+            let target = format!("{stem}.{suffix}");
+            wrk.create_from_string(&target, csv);
+            backdate(&wrk, &target);
+            std::os::unix::fs::symlink(&target, wrk.path("linked.csv")).unwrap();
+            for extra in [
+                "--cache-threshold=1",
+                "--cache-threshold=0",
+                "--force",
+                "--stats-jsonl",
+            ] {
+                let mut cmd = wrk.command("stats");
+                cmd.args([extra, "linked.csv"]);
+                if let Some(weight) = weight {
+                    cmd.args(["--weight", weight]);
+                }
+                let stderr = wrk.stderr_on_error(&mut cmd);
+                assert!(stderr.contains("stats cache"), "{target} {extra}: {stderr}");
+                assert_eq!(
+                    wrk.read_to_string(&target).unwrap(),
+                    csv,
+                    "{target} {extra}"
+                );
+            }
+            std::fs::remove_file(wrk.path("linked.csv")).unwrap();
+            std::fs::remove_file(wrk.path(&target)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn stats_output_to_the_other_weight_cache_is_an_error() {
+    // weighted and unweighted stats have separate caches, each served by its own later runs
+    let wrk = Workdir::new("stats_output_to_the_other_weight_cache_is_an_error");
+    wrk.create_from_string("data.csv", "v,w\n1,1\n2,3\n");
+    backdate(&wrk, "data.csv");
+    let unweighted: &[&str] = &[];
+    let weighted: &[&str] = &["--weight", "w"];
+
+    for (cache, cache_args, other_args) in [
+        ("data.stats.csv", unweighted, weighted),
+        ("data.stats.weighted.csv", weighted, unweighted),
+    ] {
+        // no cache there yet, so it is an ordinary output file, however often it is written
+        for _ in 0..2 {
+            let mut cmd = wrk.command("stats");
+            cmd.args(["data.csv", "--output", cache]).args(other_args);
+            wrk.assert_success(&mut cmd);
+        }
+
+        let mut cmd = wrk.command("stats");
+        cmd.args(["--cache-threshold", "1", "data.csv"])
+            .args(cache_args);
+        wrk.assert_success(&mut cmd);
+        let cached = wrk.read_to_string(cache).unwrap();
+
+        for format in [None, Some("--jsonl"), Some("--pretty-json")] {
+            let mut cmd = wrk.command("stats");
+            cmd.args(["data.csv", "--output", cache])
+                .args(other_args)
+                .args(format);
+            let stderr = wrk.stderr_on_error(&mut cmd);
+            assert!(
+                stderr.contains("stats cache"),
+                "{cache} {format:?}: {stderr}"
+            );
+            assert_eq!(
+                wrk.read_to_string(cache).unwrap(),
+                cached,
+                "{cache} {format:?}"
+            );
+        }
+        std::fs::remove_file(wrk.path(cache).with_extension("csv.json")).unwrap();
+    }
+}
+
+#[test]
+fn stats_jsonl_consumers_check_the_comment_char() {
+    // #b breaks the sort order, but only once QSV_COMMENT_CHAR stops hiding it
+    let wrk = Workdir::new("stats_jsonl_consumers_check_the_comment_char");
+    wrk.create_from_string("data.csv", "c\napple\n#b\nbanana\ncherry\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.env("QSV_COMMENT_CHAR", "#").args([
+        "--cardinality",
+        "--stats-jsonl",
+        "--cache-threshold",
+        "1",
+        "data.csv",
+    ]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.env("QSV_COMMENT_CHAR", "#").arg("data.csv");
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("data.csv");
+    wrk.assert_err(&mut cmd);
+}
+
+#[test]
+fn stats_jsonl_older_than_its_metadata_is_not_trusted() {
+    // A run without --stats-jsonl replaces the metadata but not the JSONL, so the metadata then
+    // vouches for parsing options the JSONL was not built with.
+    let wrk = Workdir::new("stats_jsonl_older_than_its_metadata_is_not_trusted");
+    wrk.create_from_string("data.csv", "c\napple\n#b\nbanana\ncherry\n");
+    crate::set_mtime(
+        wrk.path("data.csv"),
+        std::time::SystemTime::now() - std::time::Duration::from_secs(120),
+    );
+    let mut cmd = wrk.command("stats");
+    cmd.env("QSV_COMMENT_CHAR", "#").args([
+        "--cardinality",
+        "--stats-jsonl",
+        "--cache-threshold",
+        "1",
+        "data.csv",
+    ]);
+    wrk.assert_success(&mut cmd);
+    backdate(&wrk, "data.stats.csv.data.jsonl");
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cardinality", "--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("data.csv");
+    wrk.assert_err(&mut cmd);
+
+    // qsvdp has no extsort
+    #[cfg(any(feature = "feature_capable", feature = "lite"))]
+    {
+        let mut cmd = wrk.command("index");
+        cmd.arg("data.csv");
+        wrk.assert_success(&mut cmd);
+        let mut cmd = wrk.command("extsort");
+        cmd.args(["--select", "c", "data.csv"]);
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        assert_eq!(
+            got,
+            vec![
+                svec!["c"],
+                svec!["#b"],
+                svec!["apple"],
+                svec!["banana"],
+                svec!["cherry"]
+            ]
+        );
+    }
+}
+
+#[test]
+fn stats_jsonl_consumers_refuse_a_cache_with_no_recorded_comment_char() {
+    // older releases did not record it, so such a cache may have been built with one set
+    let wrk = Workdir::new("stats_jsonl_consumers_refuse_a_cache_with_no_recorded_comment_char");
+    wrk.create_from_string("data.csv", "c\napple\n#b\nbanana\ncherry\n");
+    backdate(&wrk, "data.csv");
+    let mut cmd = wrk.command("stats");
+    cmd.env("QSV_COMMENT_CHAR", "#").args([
+        "--cardinality",
+        "--stats-jsonl",
+        "--cache-threshold",
+        "1",
+        "data.csv",
+    ]);
+    wrk.assert_success(&mut cmd);
+
+    let sidecar = wrk.path("data.stats.csv.json");
+    let mut metadata: serde_json::Value =
+        serde_json::from_str(&wrk.read_to_string("data.stats.csv.json").unwrap()).unwrap();
+    assert_eq!(
+        metadata.as_object_mut().unwrap().remove("comment_char"),
+        Some(serde_json::json!("#"))
+    );
+    std::fs::write(&sidecar, metadata.to_string()).unwrap();
+    // still older than the JSONL, so only the missing value can refuse the cache
+    crate::set_mtime(
+        &sidecar,
+        std::time::SystemTime::now() - std::time::Duration::from_secs(30),
+    );
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("data.csv");
+    wrk.assert_err(&mut cmd);
+
+    // stats must refuse it too, or it would keep a cache its consumers never accept
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cardinality", "--cache-threshold", "1", "data.csv"]);
+    wrk.assert_success(&mut cmd);
+    let metadata: serde_json::Value =
+        serde_json::from_str(&wrk.read_to_string("data.stats.csv.json").unwrap()).unwrap();
+    assert_eq!(metadata["comment_char"], "");
+}

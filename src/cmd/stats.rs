@@ -632,6 +632,12 @@ struct StatsArgs {
     // default keeps a cache written before this field existed matching runs without the env var.
     #[serde(default = "default_stats_separator")]
     stats_separator: String,
+    // the comment character the input was READ with, from QSV_COMMENT_CHAR: it decides which rows
+    // are skipped. Empty when unset. A cache without this field may have been read with one, so
+    // it never matches: stats must refuse what util::stats_cache_parsing_opts_match refuses, or
+    // the consumers would keep rejecting a cache that stats keeps.
+    #[serde(default = "unrecorded_comment_char")]
+    comment_char: String,
     flag_output_snappy: bool,
     canonical_input_path: String,
     canonical_stats_path: String,
@@ -649,6 +655,10 @@ struct StatsArgs {
 
 fn default_stats_quote() -> String {
     "\"".to_string()
+}
+
+fn unrecorded_comment_char() -> String {
+    UNRECORDED_COMMENT_CHAR.to_string()
 }
 
 fn default_stats_separator() -> String {
@@ -740,6 +750,7 @@ impl StatsArgs {
             flag_no_quoting: get_bool("flag_no_quoting"),
             preamble_rows: get_u64("preamble_rows"),
             stats_separator: get_str_or("stats_separator", DEFAULT_STATS_SEPARATOR),
+            comment_char: get_str_or("comment_char", UNRECORDED_COMMENT_CHAR),
             flag_output_snappy: get_bool("flag_output_snappy"),
             canonical_input_path: get_str("canonical_input_path"),
             canonical_stats_path: get_str("canonical_stats_path"),
@@ -1333,6 +1344,9 @@ const MAX_ANTIMODES: usize = 10;
 // default length of antimode string before truncating and appending "..."
 const DEFAULT_ANTIMODES_LEN: usize = 100;
 
+// longer than one character, so it equals no comment character a run can have
+const UNRECORDED_COMMENT_CHAR: &str = "unrecorded";
+
 // the default separator we use for stats that have multiple values
 // in one column, i.e. antimodes/modes & percentiles
 pub const DEFAULT_STATS_SEPARATOR: &str = "|";
@@ -1906,6 +1920,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         // set from the resolved rconfig below
         preamble_rows: 0,
         stats_separator: stats_separator_from_env(),
+        // set from the resolved rconfig below
+        comment_char: String::new(),
         // when we write to stdout, we don't use snappy compression
         // when we write to a file with the --output option, we use
         // snappy compression if the file ends with ".sz"
@@ -1957,6 +1973,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         return fail_incorrectusage_clierror!("{format_error}");
     }
     current_stats_args.preamble_rows = rconfig.preamble_rows;
+    current_stats_args.comment_char = rconfig.comment.map_or_default(|c| (c as char).to_string());
     // the RESOLVED setting, not the flag: QSV_NO_HEADERS turns the header row into data too, and
     // a cache keyed on the flag alone was served across that change.
     current_stats_args.flag_no_headers = rconfig.no_headers;
@@ -2120,6 +2137,24 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         //safety: we know the path is a valid PathBuf, so we can use unwrap
         let path_file_stem = path.file_stem().unwrap().to_str().unwrap();
         let stats_file = stats_path(&path, args.flag_weight.is_some())?;
+        // An input that links to one of its own cache paths (data.csv -> data.stats.csv) would have
+        // its data removed or replaced. The reverse link is fine: only the link is replaced.
+        if path.is_symlink() {
+            for cache_file in [
+                stats_file.clone(),
+                stats_file.with_extension("csv.json"),
+                stats_file.with_extension("csv.data.jsonl"),
+            ] {
+                if same_file::is_same_file(&path, &cache_file).unwrap_or(false) {
+                    return fail_clierror!(
+                        "{} links to {}, where its stats cache would be written. Rename one of \
+                         them.",
+                        path.display(),
+                        cache_file.display()
+                    );
+                }
+            }
+        }
         // check if <FILESTEM>.stats.csv file already exists.
         // If it does, check if it was compiled using the same args.
         // However, if the --force flag is set,
@@ -2232,6 +2267,17 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 if stats_file_modified > input_file_modified
                     && (existing_stats_args_json == current_stats_args
                         || existing_stats_args_json.flag_everything
+                            // --everything has q2_median (blank for very few values) instead
+                            // of the `median` column that --median alone produces
+                            && (!current_stats_args.flag_median
+                                || current_stats_args.flag_quartiles
+                                || current_stats_args.flag_everything)
+                            // inputs that differ only in extension (data.tsv, data.tab) share
+                            // a cache path
+                            && Path::new(&existing_stats_args_json.arg_input).extension()
+                                == Path::new(&current_stats_args.arg_input).extension()
+                            && existing_stats_args_json.comment_char
+                                == current_stats_args.comment_char
                             && existing_stats_args_json.flag_infer_dates
                                 == current_stats_args.flag_infer_dates
                             && existing_stats_args_json.flag_dates_whitelist
@@ -2871,12 +2917,15 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             // save the stats args to "<FILESTEM>.stats.csv.json"
             // if we computed the stats
             stats_pathbuf.set_extension("csv.json");
-            // write empty file first so we can canonicalize it
-            std::fs::File::create(stats_pathbuf.clone())?;
+            // Canonicalize the directory, not the sidecar, which may not exist yet. Do not create
+            // it to canonicalize it: if it links to the input, that truncates the input.
             // safety: we know the path is a valid PathBuf, so we can use unwrap
             current_stats_args.canonical_stats_path = stats_pathbuf
-                .clone()
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
                 .canonicalize()?
+                .join(stats_pathbuf.file_name().unwrap())
                 .to_str()
                 .unwrap()
                 .to_string();
@@ -2887,8 +2936,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             };
             // Installed as a derived artifact like the stats CSV above: it records the input's
             // canonical path, size, record count and BLAKE3 hash, so it must not be readable by
-            // anyone the input is not readable by (#4619). The empty placeholder it replaces holds
-            // nothing; installing over it intersects its mode with the input's.
+            // anyone the input is not readable by (#4619).
             let mut sidecar = util::DerivedFile::create(&path, &stats_pathbuf, "statsargs")?;
             sidecar.write_all(json_string.as_bytes())?;
             sidecar.install()?;
@@ -3009,6 +3057,34 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
     }
 
+    // later runs would serve what is written over a stats cache as the cached stats
+    if let (Some(output), Some(path)) = (&args.flag_output, &rconfig.path) {
+        let weighted = args.flag_weight.is_some();
+        for cache_weighted in [false, true] {
+            let cache_file = stats_path(path, cache_weighted)?;
+            if !same_file::is_same_file(output, &cache_file).unwrap_or(false) {
+                continue;
+            }
+            if args.flag_jsonl || args.flag_pretty_json {
+                return fail_incorrectusage_clierror!(
+                    "Cannot write JSON to {output}: it is the stats cache, which must stay CSV."
+                );
+            }
+            // without its sidecar, the other variant's CSV is never served as a cache
+            if cache_weighted != weighted && cache_file.with_extension("csv.json").exists() {
+                return fail_incorrectusage_clierror!(
+                    "Cannot write {} stats to {output}: it is the {} stats cache.",
+                    if weighted { "weighted" } else { "unweighted" },
+                    if cache_weighted {
+                        "weighted"
+                    } else {
+                        "unweighted"
+                    },
+                );
+            }
+        }
+    }
+
     if args.flag_jsonl || args.flag_pretty_json {
         // JSON stdout output mode: emit the per-column stats as JSON Lines (--jsonl)
         // or a single pretty JSON array (--pretty-json), reusing the same serialization
@@ -3053,7 +3129,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         handle.flush()?;
     } else if let Some(output) = args.flag_output {
         // if we're outputting to a file, copy the stats file to the output file
-        if currstats_filename != output {
+        // by identity, not name: copying the cache onto an alias of itself would empty it
+        if !same_file::is_same_file(&currstats_filename, &output).unwrap_or(false) {
             if output_delim == b',' && !snappy {
                 // same format as cache - just copy the file
                 fs::copy(currstats_filename, output)?;

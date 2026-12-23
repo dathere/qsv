@@ -352,6 +352,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                                 }
                             },
                             JsonlType::Null => "null",
+                            // stats infers all-zero values like "00" as Integer, but JSON
+                            // numbers can't have leading zeros
+                            JsonlType::Integer
+                                if field.len() > 1
+                                    && field.trim_start_matches(['-', '0']).is_empty() =>
+                            {
+                                "0"
+                            },
                             JsonlType::Integer => field,
                             JsonlType::Number => {
                                 if field.is_empty() {
@@ -420,13 +428,17 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 /// check if a field is a boolean
 /// by checking the first character of the field
 /// and the field's domain is true/false, yes/no
+/// returns '_' for an empty field (null) and '*' for any other value,
+/// so a value like "pending" isn't mistaken for the null in 1/null
 fn boolcheck(field_str: &str, lowercase_buffer: &mut String) -> char {
     let mut chars = field_str.chars();
-    let mut first_char = chars.next().unwrap_or('_');
+    let Some(mut first_char) = chars.next() else {
+        return '_';
+    };
     first_char.make_ascii_lowercase();
 
     if field_str.len() < 2 {
-        return first_char;
+        return if first_char == '_' { '*' } else { first_char };
     }
 
     // we use to_lowercase_into to avoid allocations for this function
@@ -434,6 +446,6 @@ fn boolcheck(field_str: &str, lowercase_buffer: &mut String) -> char {
     util::to_lowercase_into(field_str, lowercase_buffer);
     match lowercase_buffer.as_str() {
         "true" | "false" | "yes" | "no" => first_char,
-        _ => '_',
+        _ => '*',
     }
 }

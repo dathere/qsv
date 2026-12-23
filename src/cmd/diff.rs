@@ -116,9 +116,10 @@ diff options:
                                 warn when there is no cache or the cache can't tell.
                                 Create the cache for each CSV with
                                 `qsv stats --cardinality --stats-jsonl`.
-                                "on" also checks every key of each CSV whose keys the
-                                cache doesn't prove unique. This takes more memory
-                                and time, less with a stats cache.
+                                "on" also checks every key of both CSVs while diffing,
+                                so it finds duplicates without a stats cache. This
+                                takes more time and memory (28 to 52 bytes per row,
+                                less with a stats cache).
                                 "off" skips the check. [default: auto]
     -j, --jobs <arg>            The number of jobs to run in parallel.
                                 When not set, the number of jobs is set to the number
@@ -271,9 +272,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             } else {
                 KeyUniqueness::Unknown { rows: None }
             };
-            if let KeyUniqueness::Unknown { rows } = uniqueness
-                && check_keys == CheckKeys::On
-            {
+            if check_keys == CheckKeys::On {
+                // a cache can outlive its data (e.g. a same-size file copied over with an older
+                // mtime), so its proof of uniqueness doesn't replace the scan
+                let rows = match uniqueness {
+                    KeyUniqueness::Unique { rows } => Some(rows),
+                    KeyUniqueness::Unknown { rows } => rows,
+                    KeyUniqueness::Duplicates { .. } => None,
+                };
                 let capacity_hint = rows.and_then(|rows| usize::try_from(rows).ok());
                 diff_builder =
                     diff_builder.duplicate_key_check(side, DuplicateKeyCheck::On { capacity_hint });

@@ -1480,8 +1480,6 @@ fn diff_check_keys_on_finds_duplicates_without_cache() {
     {
         let wrk = Workdir::new(&format!("diff_check_keys_on_finds_duplicates_{i}"));
         create_check_keys_csvs(&wrk);
-        // unique.csv is proven unique, so only dup.csv is checked
-        create_stats_cache(&wrk, "unique.csv", &["--cardinality"]);
         wrk.create_from_string("out.csv", "keep me");
 
         let mut cmd = wrk.command("diff");
@@ -1513,4 +1511,53 @@ fn diff_check_keys_on_accepts_unique_keys() {
         "on",
     ]);
     wrk.assert_success(&mut cmd);
+}
+
+#[test]
+fn diff_check_keys_on_checks_the_selected_key() {
+    // no row repeats, and the cache can't rule out 3 distinct a,b pairs
+    let wrk = Workdir::new("diff_check_keys_on_checks_the_selected_key");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["a", "b", "c"],
+            svec!["A", "1", "x"],
+            svec!["A", "1", "y"],
+            svec!["B", "2", "z"],
+        ],
+    );
+    create_stats_cache(&wrk, "data.csv", &["--cardinality"]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["data.csv", "data.csv", "-k", "a,b"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["data.csv", "data.csv", "-k", "a,b", "--check-keys", "on"]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("CSV 'data.csv' has duplicate keys: the key at line 3"),
+        "{got}"
+    );
+}
+
+#[test]
+fn diff_check_keys_on_does_not_trust_a_cache_that_says_unique() {
+    let wrk = Workdir::new("diff_check_keys_on_does_not_trust_a_cache");
+    create_check_keys_csvs(&wrk);
+    create_stats_cache(&wrk, "unique.csv", &["--cardinality"]);
+
+    // same size and an older mtime, so the cache still looks current
+    let dup = wrk.read_to_string("dup.csv").unwrap();
+    assert_eq!(dup.len(), wrk.read_to_string("unique.csv").unwrap().len());
+    wrk.create_from_string("unique.csv", &dup);
+    crate::set_mtime(
+        wrk.path("unique.csv"),
+        std::time::SystemTime::now() - std::time::Duration::from_secs(120),
+    );
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["unique.csv", "unique.csv", "--check-keys", "on"]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("the key at line 3 repeats"), "{got}");
 }

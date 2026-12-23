@@ -1101,7 +1101,9 @@ pub fn get_stats_records_readonly(
 /// What the stats cache says about the uniqueness of a (compound) key.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyUniqueness {
-    Unique,
+    Unique {
+        rows: u64,
+    },
     /// The key has at most `max_distinct` distinct values, fewer than there are `rows`.
     Duplicates {
         max_distinct: u64,
@@ -1150,7 +1152,7 @@ pub fn stats_cache_key_uniqueness(
 fn key_uniqueness(cardinalities: &[Option<u64>], rows: u64) -> KeyUniqueness {
     // one unique column makes the whole key unique
     if cardinalities.contains(&Some(rows)) {
-        return KeyUniqueness::Unique;
+        return KeyUniqueness::Unique { rows };
     }
     // pigeonhole: there can't be more distinct keys than combinations of column values
     let max_distinct = cardinalities
@@ -1561,13 +1563,13 @@ mod tests {
         let dups = |max_distinct, rows| Duplicates { max_distinct, rows };
         let unknown = |rows| Unknown { rows: Some(rows) };
 
-        assert_eq!(key_uniqueness(&[Some(4)], 4), Unique);
+        assert_eq!(key_uniqueness(&[Some(4)], 4), Unique { rows: 4 });
         assert_eq!(key_uniqueness(&[Some(3)], 4), dups(3, 4));
         assert_eq!(key_uniqueness(&[None], 4), unknown(4));
 
         // compound keys
-        assert_eq!(key_uniqueness(&[Some(1), Some(4)], 4), Unique);
-        assert_eq!(key_uniqueness(&[None, Some(4)], 4), Unique);
+        assert_eq!(key_uniqueness(&[Some(1), Some(4)], 4), Unique { rows: 4 });
+        assert_eq!(key_uniqueness(&[None, Some(4)], 4), Unique { rows: 4 });
         assert_eq!(key_uniqueness(&[Some(1), Some(3)], 4), dups(3, 4));
         assert_eq!(key_uniqueness(&[Some(2), Some(2)], 4), unknown(4));
         assert_eq!(key_uniqueness(&[None, Some(1)], 4), unknown(4));

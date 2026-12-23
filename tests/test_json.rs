@@ -259,10 +259,11 @@ fn json_house_diff() {
     let enum2_output: String = wrk.stdout(&mut enum2_cmd);
     wrk.create_from_string("House2_enum.csv", enum2_output.as_str());
 
-    // qsv diff House.csv House2.csv -k 2
+    // qsv diff House.csv House2.csv -k 1
+    // key on date (0-based index 1), as id has duplicates
     let mut diff_cmd = wrk.command("diff");
-    diff_cmd.args(vec!["House.csv", "House2.csv", "-k", "2"]);
-    let diff_output: String = wrk.stdout(&mut diff_cmd);
+    diff_cmd.args(vec!["House.csv", "House2.csv", "-k", "1"]);
+    let diff_output: String = wrk.stdout_on_success(&mut diff_cmd);
 
     assert!(diff_output.lines().count() == 1);
 }

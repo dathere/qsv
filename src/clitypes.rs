@@ -404,6 +404,18 @@ impl From<csv::Error> for CliError {
     }
 }
 
+impl From<csv_diff::CsvDiffError> for CliError {
+    fn from(err: csv_diff::CsvDiffError) -> CliError {
+        match err {
+            csv_diff::CsvDiffError::Csv(e) => From::from(e),
+            csv_diff::CsvDiffError::KeyColumnOutOfRange { .. } => {
+                CliError::IncorrectUsage(err.to_string())
+            },
+            _ => CliError::Other(err.to_string()),
+        }
+    }
+}
+
 impl From<io::Error> for CliError {
     fn from(err: io::Error) -> CliError {
         CliError::Io(err)

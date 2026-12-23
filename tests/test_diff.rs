@@ -1138,3 +1138,76 @@ fn diff_different_column_counts_is_error() {
         );
     }
 }
+
+#[test]
+fn diff_key_index_out_of_range_is_error() {
+    for (i, key) in ["2", "5", "0,5"].into_iter().enumerate() {
+        let wrk = Workdir::new(&format!("diff_key_index_out_of_range_is_error_{i}"));
+        wrk.create("left.csv", vec![svec!["id", "v"], svec!["1", "a"]]);
+        wrk.create("right.csv", vec![svec!["id", "v"], svec!["1", "b"]]);
+
+        let mut cmd = wrk.command("diff");
+        cmd.args(["--key", key, "left.csv", "right.csv"]);
+
+        let got = wrk.stderr_on_error(&mut cmd);
+        assert!(got.contains("out of range"), "key={key}: {got}");
+    }
+}
+
+// csv-diff only checks records, so it can't catch this without any
+#[test]
+fn diff_key_index_out_of_range_headers_only_is_error() {
+    let wrk = Workdir::new("diff_key_index_out_of_range_headers_only_is_error");
+    wrk.create("left.csv", vec![svec!["id", "v"]]);
+    wrk.create("right.csv", vec![svec!["id", "v"]]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--key", "5", "left.csv", "right.csv"]);
+
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("key column index 5 is out of range"), "{got}");
+}
+
+#[test]
+fn diff_sort_index_out_of_range_is_error() {
+    let wrk = Workdir::new("diff_sort_index_out_of_range_is_error");
+    wrk.create("left.csv", vec![svec!["id", "v"], svec!["1", "a"]]);
+    wrk.create("right.csv", vec![svec!["id", "v"], svec!["1", "b"]]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--sort-columns", "2", "left.csv", "right.csv"]);
+
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("sort column index 2 is out of range"), "{got}");
+}
+
+#[test]
+fn diff_last_column_index_is_in_range() {
+    let wrk = Workdir::new("diff_last_column_index_is_in_range");
+    wrk.create("left.csv", vec![svec!["v", "id"], svec!["a", "1"]]);
+    wrk.create("right.csv", vec![svec!["v", "id"], svec!["b", "1"]]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--key", "1", "--sort-columns", "1", "left.csv", "right.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["diffresult", "v", "id"],
+        svec!["-", "a", "1"],
+        svec!["+", "b", "1"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn diff_explicit_key_index_with_empty_csvs() {
+    let wrk = Workdir::new("diff_explicit_key_index_with_empty_csvs");
+    wrk.create_from_string("left.csv", "");
+    wrk.create_from_string("right.csv", "");
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["--key", "0", "left.csv", "right.csv"]);
+
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(got, "");
+}

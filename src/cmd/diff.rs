@@ -184,8 +184,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     let headers_left = csv_rdr_left.byte_headers()?;
     let headers_right = csv_rdr_right.byte_headers()?;
 
-    // csv-diff compares rows field by field only up to the shorter row, so a
-    // width mismatch would hide an extra column or fail mid-output
+    // CsvDiffWriter needs rows of equal width: a width mismatch would fail
+    // mid-output or index past the end of the shorter row
     if !headers_left.is_empty()
         && !headers_right.is_empty()
         && headers_left.len() != headers_right.len()
@@ -327,13 +327,27 @@ fn parse_indices_or_colnames(
     kind: &str,
 ) -> Result<Vec<usize>, CliError> {
     if s.chars().all(|c| c.is_ascii_digit() || c == ',') {
-        return s
+        let indices = s
             .split(',')
             .map(str::parse::<usize>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| {
                 CliError::IncorrectUsage(format!("Invalid {kind} column index list '{s}': {err}"))
-            });
+            })?;
+
+        // an empty CSV has no columns to check against
+        for num_cols in [headers_left.len(), headers_right.len()] {
+            if num_cols > 0
+                && let Some(idx) = indices.iter().find(|&&idx| idx >= num_cols)
+            {
+                return fail_incorrectusage_clierror!(
+                    "The {kind} column index {idx} is out of range. Indices are 0-based, so the \
+                     last column is {}.",
+                    num_cols - 1
+                );
+            }
+        }
+        return Ok(indices);
     }
 
     let left_indices = s.col_names_to_indices(',', headers_left, "left")?;

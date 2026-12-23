@@ -1107,8 +1107,10 @@ pub enum KeyUniqueness {
         max_distinct: u64,
         rows:         u64,
     },
-    /// There is no usable cache, or it can't decide.
-    Unknown,
+    /// There is no usable cache, or it can't decide. `rows` is the row count, if the cache has it.
+    Unknown {
+        rows: Option<u64>,
+    },
 }
 
 /// Does an EXISTING, CURRENT stats cache prove the key made of `key_cols` (original column
@@ -1121,21 +1123,21 @@ pub fn stats_cache_key_uniqueness(
 ) -> KeyUniqueness {
     let Some((stats, metadata)) = load_stats_cache_readonly(input_path, no_headers, delimiter)
     else {
-        return KeyUniqueness::Unknown;
+        return KeyUniqueness::Unknown { rows: None };
     };
+    let rows = metadata
+        .get("record_count")
+        .and_then(serde_json::Value::as_u64);
     // an estimate can't be compared with an exact row count
     if metadata
         .get("flag_cardinality_method")
         .and_then(|v| v.as_str())
         != Some("exact")
     {
-        return KeyUniqueness::Unknown;
+        return KeyUniqueness::Unknown { rows };
     }
-    let Some(rows) = metadata
-        .get("record_count")
-        .and_then(serde_json::Value::as_u64)
-    else {
-        return KeyUniqueness::Unknown;
+    let Some(rows) = rows else {
+        return KeyUniqueness::Unknown { rows: None };
     };
     let cardinalities: Vec<Option<u64>> = key_cols
         .iter()
@@ -1159,7 +1161,7 @@ fn key_uniqueness(cardinalities: &[Option<u64>], rows: u64) -> KeyUniqueness {
         Some(max_distinct) if max_distinct < rows => {
             KeyUniqueness::Duplicates { max_distinct, rows }
         },
-        _ => KeyUniqueness::Unknown,
+        _ => KeyUniqueness::Unknown { rows: Some(rows) },
     }
 }
 
@@ -1557,22 +1559,23 @@ mod tests {
     #[test]
     fn key_uniqueness_decides_only_when_proven() {
         let dups = |max_distinct, rows| Duplicates { max_distinct, rows };
+        let unknown = |rows| Unknown { rows: Some(rows) };
 
         assert_eq!(key_uniqueness(&[Some(4)], 4), Unique);
         assert_eq!(key_uniqueness(&[Some(3)], 4), dups(3, 4));
-        assert_eq!(key_uniqueness(&[None], 4), Unknown);
+        assert_eq!(key_uniqueness(&[None], 4), unknown(4));
 
         // compound keys
         assert_eq!(key_uniqueness(&[Some(1), Some(4)], 4), Unique);
         assert_eq!(key_uniqueness(&[None, Some(4)], 4), Unique);
         assert_eq!(key_uniqueness(&[Some(1), Some(3)], 4), dups(3, 4));
-        assert_eq!(key_uniqueness(&[Some(2), Some(2)], 4), Unknown);
-        assert_eq!(key_uniqueness(&[None, Some(1)], 4), Unknown);
+        assert_eq!(key_uniqueness(&[Some(2), Some(2)], 4), unknown(4));
+        assert_eq!(key_uniqueness(&[None, Some(1)], 4), unknown(4));
 
         // a wrapping product would be 0
         assert_eq!(
             key_uniqueness(&[Some(1 << 32), Some(1 << 32)], (1 << 32) + 1),
-            Unknown
+            unknown((1 << 32) + 1)
         );
     }
 }

@@ -109,13 +109,16 @@ diff options:
                                 a non-empty value in any added or deleted row. Otherwise
                                 it is dropped. Can be combined with --drop-equal-fields.
     --check-keys <mode>         Whether to check that key values are unique before the
-                                diff: "auto" or "off".
+                                diff: "auto", "on" or "off".
                                 "auto" uses an existing, up-to-date stats cache with
                                 cardinalities, and fails if it proves that a CSV has
                                 duplicate keys. It doesn't compute stats, and doesn't
                                 warn when there is no cache or the cache can't tell.
                                 Create the cache for each CSV with
                                 `qsv stats --cardinality --stats-jsonl`.
+                                "on" also checks every key of each CSV whose keys the
+                                cache doesn't prove unique. This takes more memory
+                                and time, less with a stats cache.
                                 "off" skips the check. [default: auto]
     -j, --jobs <arg>            The number of jobs to run in parallel.
                                 When not set, the number of jobs is set to the number
@@ -133,7 +136,10 @@ use std::io::{self, Write};
 
 use csv::ByteRecord;
 use csv_diff::{
-    csv_diff::CsvByteDiffBuilder, csv_headers::Headers, diff_result::DiffByteRecords,
+    CsvDiffError, Side,
+    csv_diff::{CsvByteDiffBuilder, DuplicateKeyCheck},
+    csv_headers::Headers,
+    diff_result::DiffByteRecords,
     diff_row::DiffByteRecord,
 };
 use serde::Deserialize;
@@ -169,6 +175,7 @@ struct Args {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckKeys {
     Auto,
+    On,
     Off,
 }
 
@@ -177,10 +184,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let check_keys = match args.flag_check_keys.to_ascii_lowercase().as_str() {
         "auto" => CheckKeys::Auto,
+        "on" => CheckKeys::On,
         "off" => CheckKeys::Off,
         other => {
             return fail_incorrectusage_clierror!(
-                "Invalid --check-keys mode '{other}'. Use 'auto' or 'off'."
+                "Invalid --check-keys mode '{other}'. Use 'auto', 'on' or 'off'."
             );
         },
     };
@@ -237,18 +245,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .map(|s| parse_indices_or_colnames(s, headers_left, headers_right, "sort"))
         .transpose()?;
 
-    // before the writer is created, so a failed check leaves an existing output file alone
-    if check_keys == CheckKeys::Auto {
+    let mut diff_builder =
+        CsvByteDiffBuilder::new().primary_key_columns(primary_key_cols.iter().copied());
+    if check_keys != CheckKeys::Off {
         for (side, input, no_headers, delimiter, headers) in [
             (
-                "left",
+                Side::Left,
                 args.arg_input_left.as_deref(),
                 args.flag_no_headers_left,
                 args.flag_delimiter_left,
                 headers_left,
             ),
             (
-                "right",
+                Side::Right,
                 args.arg_input_right.as_deref(),
                 args.flag_no_headers_right,
                 args.flag_delimiter_right,
@@ -257,12 +266,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         ] {
             // diff ignores QSV_NO_HEADERS and QSV_TOGGLE_HEADERS, but the stats cache doesn't.
             // Where they disagree, the cache describes other rows than the ones diff compares.
-            if resolved_no_headers(no_headers) != no_headers {
-                continue;
-            }
-            if let KeyUniqueness::Duplicates { max_distinct, rows } =
+            let uniqueness = if resolved_no_headers(no_headers) == no_headers {
                 util::stats_cache_key_uniqueness(input, no_headers, delimiter, &primary_key_cols)
+            } else {
+                KeyUniqueness::Unknown { rows: None }
+            };
+            if let KeyUniqueness::Unknown { rows } = uniqueness
+                && check_keys == CheckKeys::On
             {
+                let capacity_hint = rows.and_then(|rows| usize::try_from(rows).ok());
+                diff_builder =
+                    diff_builder.duplicate_key_check(side, DuplicateKeyCheck::On { capacity_hint });
+            }
+            if let KeyUniqueness::Duplicates { max_distinct, rows } = uniqueness {
                 let key = primary_key_cols
                     .iter()
                     .map(|&col| {
@@ -285,22 +301,38 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
     }
 
-    let wtr = Config::new(args.flag_output.as_ref())
-        .delimiter(args.flag_delimiter_output)
-        .writer()?;
-
     util::njobs(args.flag_jobs);
 
     // ===== DIFF PROCESSING =====
 
-    let csv_diff = CsvByteDiffBuilder::new()
-        .primary_key_columns(primary_key_cols.clone())
+    let csv_diff = diff_builder
         .build()
         .map_err(|e| CliError::Other(format!("Cannot instantiate diff: {e}")))?;
 
     let mut diff_byte_records = csv_diff
         .diff(csv_rdr_left.into(), csv_rdr_right.into())
-        .try_to_diff_byte_records()?;
+        .try_to_diff_byte_records()
+        .map_err(|e| match e {
+            CsvDiffError::DuplicateKey { side, line } => {
+                let input = match side {
+                    Side::Left => &args.arg_input_left,
+                    Side::Right => &args.arg_input_right,
+                };
+                CliError::Other(format!(
+                    "The {side} CSV '{}' has duplicate keys: the key at line {line} repeats an \
+                     earlier one. Duplicate keys make the diff unreliable.\nUse `qsv extdedup` \
+                     with --select to find them, another --key, or `--check-keys off` to diff \
+                     anyway.",
+                    input.as_deref().unwrap_or_default()
+                ))
+            },
+            e => e.into(),
+        })?;
+
+    // created only now, so a failed check or diff leaves an existing output file alone
+    let wtr = Config::new(args.flag_output.as_ref())
+        .delimiter(args.flag_delimiter_output)
+        .writer()?;
 
     match sort_cols {
         Some(sort_cols) => {

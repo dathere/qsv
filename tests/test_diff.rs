@@ -1468,3 +1468,49 @@ fn diff_check_keys_auto_ignores_cache_of_other_extension() {
     cmd.args(["data.tab", "other.tab"]);
     wrk.assert_success(&mut cmd);
 }
+
+#[test]
+fn diff_check_keys_on_finds_duplicates_without_cache() {
+    for (i, (left, right, side)) in [
+        ("dup.csv", "unique.csv", "left"),
+        ("unique.csv", "dup.csv", "right"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let wrk = Workdir::new(&format!("diff_check_keys_on_finds_duplicates_{i}"));
+        create_check_keys_csvs(&wrk);
+        // unique.csv is proven unique, so only dup.csv is checked
+        create_stats_cache(&wrk, "unique.csv", &["--cardinality"]);
+        wrk.create_from_string("out.csv", "keep me");
+
+        let mut cmd = wrk.command("diff");
+        cmd.args([left, right, "--check-keys", "on", "-o", "out.csv"]);
+
+        let got = wrk.stderr_on_error(&mut cmd);
+        assert!(
+            got.contains(&format!(
+                "The {side} CSV 'dup.csv' has duplicate keys: the key at line 3"
+            )),
+            "{got}"
+        );
+        assert_eq!(wrk.read_to_string("out.csv").unwrap(), "keep me");
+    }
+}
+
+#[test]
+fn diff_check_keys_on_accepts_unique_keys() {
+    // grp,one is not unique, id,one is, and neither CSV has a cache
+    let wrk = Workdir::new("diff_check_keys_on_accepts_unique_keys");
+    create_check_keys_csvs(&wrk);
+    let mut cmd = wrk.command("diff");
+    cmd.args([
+        "unique.csv",
+        "unique.csv",
+        "-k",
+        "one,id",
+        "--check-keys",
+        "on",
+    ]);
+    wrk.assert_success(&mut cmd);
+}

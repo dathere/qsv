@@ -21,6 +21,12 @@
     ],
     "options": [
       {
+        "flag": "--check-keys",
+        "type": "string",
+        "description": "Whether to check that key values are unique before the diff: \"auto\", \"on\" or \"off\". \"auto\" uses an existing, up-to-date stats cache with cardinalities, and fails if it proves that a CSV has duplicate keys. It doesn't compute stats, and doesn't warn when there is no cache or the cache can't tell. Create the cache for each CSV with `qsv stats --cardinality --stats-jsonl`. \"on\" also checks every key of both CSVs while diffing, so it finds duplicates without a stats cache. This takes more time and memory (28 to 52 bytes per row, less with a stats cache). \"off\" skips the check.",
+        "default": "auto"
+      },
+      {
         "flag": "--delimiter",
         "type": "string",
         "description": "Set ALL delimiters to this character. Overrides --delimiter-right, --delimiter-left and --delimiter-output."

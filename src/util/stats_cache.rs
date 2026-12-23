@@ -1090,12 +1090,91 @@ pub fn get_stats_records_flexible(
 /// `QSV_STATSCACHE_MODE=none`, the input is stdin / a special format, or any
 /// IO/parse problem occurs. Unlike [`get_stats_records`], it NEVER regenerates
 /// the cache.
-#[allow(clippy::missing_panics_doc)]
 pub fn get_stats_records_readonly(
     input_path: Option<&str>,
     no_headers: bool,
     delimiter: Option<Delimiter>,
 ) -> Option<Vec<StatsData>> {
+    load_stats_cache_readonly(input_path, no_headers, delimiter).map(|(stats, _)| stats)
+}
+
+/// What the stats cache says about the uniqueness of a (compound) key.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyUniqueness {
+    Unique {
+        rows: u64,
+    },
+    /// The key has at most `max_distinct` distinct values, fewer than there are `rows`.
+    Duplicates {
+        max_distinct: u64,
+        rows:         u64,
+    },
+    /// There is no usable cache, or it can't decide. `rows` is the row count, if the cache has it.
+    Unknown {
+        rows: Option<u64>,
+    },
+}
+
+/// Does an EXISTING, CURRENT stats cache prove the key made of `key_cols` (original column
+/// positions) unique, or prove that it has duplicates? Never computes stats or counts rows.
+pub fn stats_cache_key_uniqueness(
+    input_path: Option<&str>,
+    no_headers: bool,
+    delimiter: Option<Delimiter>,
+    key_cols: &[usize],
+) -> KeyUniqueness {
+    let Some((stats, metadata)) = load_stats_cache_readonly(input_path, no_headers, delimiter)
+    else {
+        return KeyUniqueness::Unknown { rows: None };
+    };
+    let rows = metadata
+        .get("record_count")
+        .and_then(serde_json::Value::as_u64);
+    // an estimate can't be compared with an exact row count
+    if metadata
+        .get("flag_cardinality_method")
+        .and_then(|v| v.as_str())
+        != Some("exact")
+    {
+        return KeyUniqueness::Unknown { rows };
+    }
+    let Some(rows) = rows else {
+        return KeyUniqueness::Unknown { rows: None };
+    };
+    let cardinalities: Vec<Option<u64>> = key_cols
+        .iter()
+        .map(|&col| stats.get(col).map(|s| s.cardinality).filter(|&c| c > 0))
+        .collect();
+    key_uniqueness(&cardinalities, rows)
+}
+
+/// `None` is an unknown cardinality.
+fn key_uniqueness(cardinalities: &[Option<u64>], rows: u64) -> KeyUniqueness {
+    // one unique column makes the whole key unique
+    if cardinalities.contains(&Some(rows)) {
+        return KeyUniqueness::Unique { rows };
+    }
+    // pigeonhole: there can't be more distinct keys than combinations of column values
+    let max_distinct = cardinalities
+        .iter()
+        .copied()
+        .try_fold(1_u64, |product, c| Some(product.saturating_mul(c?)));
+    match max_distinct {
+        Some(max_distinct) if max_distinct < rows => {
+            KeyUniqueness::Duplicates { max_distinct, rows }
+        },
+        _ => KeyUniqueness::Unknown { rows: Some(rows) },
+    }
+}
+
+/// The records and the metadata of a stats cache that passed every check described in
+/// [`get_stats_records_readonly`].
+#[allow(clippy::missing_panics_doc)]
+fn load_stats_cache_readonly(
+    input_path: Option<&str>,
+    no_headers: bool,
+    delimiter: Option<Delimiter>,
+) -> Option<(Vec<StatsData>, serde_json::Value)> {
     // honor the stats-cache opt-out (same mechanism as frequency/schema/profile)
     let env_mode = env::var("QSV_STATSCACHE_MODE")
         .unwrap_or_else(|_| DEFAULT_STATSCACHE_MODE.to_string())
@@ -1153,6 +1232,16 @@ pub fn get_stats_records_readonly(
         &statsdata_path,
         [Path::new(&input_path_owned), &canonical_input_path],
     ) {
+        return None;
+    }
+
+    // files that differ only in extension (data.tsv, data.tab) share a cache path
+    if metadata
+        .get("canonical_input_path")
+        .and_then(|v| v.as_str())
+        .map(Path::new)
+        != Some(canonical_input_path.as_path())
+    {
         return None;
     }
 
@@ -1239,6 +1328,12 @@ pub fn get_stats_records_readonly(
                 .map(ToString::to_string),
             // nullcount is a base streaming stat always present; fail closed if absent
             nullcount: v.get("nullcount").and_then(serde_json::Value::as_u64)?,
+            // 0 means unknown: null without --cardinality, and a ">=N" string when
+            // --mode-cardinality-cap dropped the count
+            cardinality: v
+                .get("cardinality")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
             ..Default::default()
         };
         csv_stats.push(stats);
@@ -1247,7 +1342,7 @@ pub fn get_stats_records_readonly(
     if csv_stats.is_empty() || csv_stats.len() != header_count {
         return None;
     }
-    Some(csv_stats)
+    Some((csv_stats, metadata))
 }
 
 /// Does the stats cache *prove* the single selected column is already in
@@ -1457,4 +1552,32 @@ pub fn ensure_advanced_stats_cache(input: &str) -> CliResult<bool> {
         Some(code) => format!("qsv moarstats exited with code: {code}{detail}"),
         None => format!("qsv moarstats terminated by a signal{detail}"),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KeyUniqueness::*, key_uniqueness};
+
+    #[test]
+    fn key_uniqueness_decides_only_when_proven() {
+        let dups = |max_distinct, rows| Duplicates { max_distinct, rows };
+        let unknown = |rows| Unknown { rows: Some(rows) };
+
+        assert_eq!(key_uniqueness(&[Some(4)], 4), Unique { rows: 4 });
+        assert_eq!(key_uniqueness(&[Some(3)], 4), dups(3, 4));
+        assert_eq!(key_uniqueness(&[None], 4), unknown(4));
+
+        // compound keys
+        assert_eq!(key_uniqueness(&[Some(1), Some(4)], 4), Unique { rows: 4 });
+        assert_eq!(key_uniqueness(&[None, Some(4)], 4), Unique { rows: 4 });
+        assert_eq!(key_uniqueness(&[Some(1), Some(3)], 4), dups(3, 4));
+        assert_eq!(key_uniqueness(&[Some(2), Some(2)], 4), unknown(4));
+        assert_eq!(key_uniqueness(&[None, Some(1)], 4), unknown(4));
+
+        // a wrapping product would be 0
+        assert_eq!(
+            key_uniqueness(&[Some(1 << 32), Some(1 << 32)], (1 << 32) + 1),
+            unknown((1 << 32) + 1)
+        );
+    }
 }

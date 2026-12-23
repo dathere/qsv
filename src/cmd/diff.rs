@@ -142,7 +142,7 @@ use super::rename::rename_headers_all_generic;
 use crate::{
     CliResult,
     clitypes::CliError,
-    config::{Config, Delimiter},
+    config::{Config, Delimiter, resolved_no_headers},
     util::{self, KeyUniqueness},
 };
 
@@ -255,6 +255,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 headers_right,
             ),
         ] {
+            // diff ignores QSV_NO_HEADERS and QSV_TOGGLE_HEADERS, but the stats cache doesn't.
+            // Where they disagree, the cache describes other rows than the ones diff compares.
+            if resolved_no_headers(no_headers) != no_headers {
+                continue;
+            }
             if let KeyUniqueness::Duplicates { max_distinct, rows } =
                 util::stats_cache_key_uniqueness(input, no_headers, delimiter, &primary_key_cols)
             {

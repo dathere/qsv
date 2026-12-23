@@ -1214,7 +1214,10 @@ fn diff_explicit_key_index_with_empty_csvs() {
 
 fn create_stats_cache(wrk: &Workdir, csv: &str, args: &[&str]) {
     // the cache must be newer than the CSV, and mtimes can be coarse
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    crate::set_mtime(
+        wrk.path(csv),
+        std::time::SystemTime::now() - std::time::Duration::from_secs(60),
+    );
     let mut cmd = wrk.command("stats");
     cmd.args([csv, "--stats-jsonl"]).args(args);
     wrk.assert_success(&mut cmd);
@@ -1362,8 +1365,11 @@ fn diff_check_keys_auto_ignores_stale_cache() {
     let wrk = Workdir::new("diff_check_keys_auto_ignores_stale_cache");
     create_check_keys_csvs(&wrk);
     create_stats_cache(&wrk, "dup.csv", &["--cardinality"]);
-    std::thread::sleep(std::time::Duration::from_millis(50));
     wrk.create_from_string("dup.csv", "id,grp,one\n1,a,x\n2,a,x\n3,b,x\n");
+    crate::set_mtime(
+        wrk.path("dup.csv"),
+        std::time::SystemTime::now() + std::time::Duration::from_secs(60),
+    );
 
     let mut cmd = wrk.command("diff");
     cmd.args(["dup.csv", "unique.csv"]);
@@ -1426,4 +1432,39 @@ fn diff_check_keys_invalid_mode() {
 
     let got = wrk.stderr_on_error(&mut cmd);
     assert!(got.contains("Invalid --check-keys mode 'maybe'"), "{got}");
+}
+
+// stats honors these variables and diff doesn't, so the cache counts the header as a row
+#[test]
+fn diff_check_keys_auto_ignores_cache_with_other_header_setting() {
+    for var in ["QSV_NO_HEADERS", "QSV_TOGGLE_HEADERS"] {
+        let wrk = Workdir::new(&format!("diff_check_keys_other_header_setting_{var}"));
+        // the header repeats in the data
+        wrk.create_from_string("left.csv", "id,v\nid,a\n2,b\n");
+        wrk.create_from_string("right.csv", "id,v\nid,a\n2,b\n");
+        create_stats_cache(&wrk, "left.csv", &["--cardinality", "--no-headers"]);
+
+        let mut cmd = wrk.command("diff");
+        cmd.env(var, "1").args(["left.csv", "right.csv"]);
+        let output = wrk.output(&mut cmd);
+        assert!(output.status.success(), "{var}: {output:?}");
+    }
+}
+
+// data.tsv and data.tab share a cache path, and the two files have the same size
+#[test]
+fn diff_check_keys_auto_ignores_cache_of_other_extension() {
+    let wrk = Workdir::new("diff_check_keys_auto_ignores_cache_of_other_extension");
+    wrk.create_from_string("data.tsv", "id\tv\n1\ta\n1\tb\n");
+    wrk.create_from_string("data.tab", "id\tv\n1\ta\n2\tb\n");
+    wrk.create_from_string("other.tab", "id\tv\n1\ta\n2\tb\n");
+    crate::set_mtime(
+        wrk.path("data.tab"),
+        std::time::SystemTime::now() - std::time::Duration::from_secs(60),
+    );
+    create_stats_cache(&wrk, "data.tsv", &["--cardinality"]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["data.tab", "other.tab"]);
+    wrk.assert_success(&mut cmd);
 }

@@ -1231,6 +1231,16 @@ fn load_stats_cache_readonly(
         return None;
     }
 
+    // files that differ only in extension (data.tsv, data.tab) share a cache path
+    if metadata
+        .get("canonical_input_path")
+        .and_then(|v| v.as_str())
+        .map(Path::new)
+        != Some(canonical_input_path.as_path())
+    {
+        return None;
+    }
+
     // only a full-file stats cache can be trusted for positional column mapping
     // (a `--select`ed cache may drop or reorder columns relative to the header)
     if metadata.get("flag_select").and_then(|v| v.as_str()) != Some("<All>") {

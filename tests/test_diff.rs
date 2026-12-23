@@ -1561,3 +1561,39 @@ fn diff_check_keys_on_does_not_trust_a_cache_that_says_unique() {
     let got = wrk.stderr_on_error(&mut cmd);
     assert!(got.contains("the key at line 3 repeats"), "{got}");
 }
+
+#[test]
+fn diff_no_headers_finishes_with_one_rayon_thread() {
+    let wrk = Workdir::new("diff_no_headers_finishes_with_one_rayon_thread");
+    wrk.create_from_string("left.csv", "1,a\n2,b\n");
+    wrk.create_from_string("right.csv", "1,a\n2,c\n");
+
+    let mut cmd = wrk.command("diff");
+    cmd.env("RAYON_NUM_THREADS", "1").args([
+        "left.csv",
+        "right.csv",
+        "--no-headers-left",
+        "--no-headers-right",
+        "-o",
+        "out.csv",
+    ]);
+
+    // it used to hang, so don't wait forever
+    let mut child = cmd.spawn().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("diff did not finish");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(status.success());
+
+    let got = wrk.read_to_string("out.csv").unwrap();
+    assert_eq!(dos2unix(&got), "diffresult,_col_1,_col_2\n-,2,b\n+,2,c\n");
+}

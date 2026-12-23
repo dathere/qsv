@@ -27,6 +27,9 @@ $ qsv extdedup --select keycol data.csv --no-output
 
 The duplicate count will be printed to stderr.
 
+If a CSV has a stats cache that proves it has duplicate keys, diff fails.
+See the check-keys option.
+
 
 <a name="examples"></a>
 
@@ -139,6 +142,7 @@ qsv diff --help
 | &nbsp;`‑‑sort‑columns`&nbsp; | string | The column indices by which the diff result should be sorted as a comma separated list of indices, e.g. 0,1,2 or column names, e.g. name,age. Records in the diff result that are marked as "modified" ("delete" and "add" records that have the same key, but have different content) will always be kept together in the sorted diff result and so won't be sorted independently from each other. Note that when selecting columns by name, only the left CSV's headers are used to match the column names and it is assumed that the right CSV has the same selected column names in the same order as the left CSV. |  |
 | &nbsp;`‑‑drop‑equal‑fields`&nbsp; | flag | Drop values of equal fields in modified rows of the CSV diff result (and replace them with the empty string). Key field values will not be dropped. |  |
 | &nbsp;`‑‑drop‑equal‑columns`&nbsp; | flag | Drop entire columns from the diff result that have no differences anywhere. A column is kept if it is a key column, if it differs in any modified row, or if it has a non-empty value in any added or deleted row. Otherwise it is dropped. Can be combined with --drop-equal-fields. |  |
+| &nbsp;`‑‑check‑keys`&nbsp; | string | Whether to check that key values are unique before the diff: "auto" or "off". "auto" uses an existing, up-to-date stats cache with cardinalities, and fails if it proves that a CSV has duplicate keys. It doesn't compute stats, and doesn't warn when there is no cache or the cache can't tell. Create the cache for each CSV with `qsv stats --cardinality --stats-jsonl`. "off" skips the check. | `auto` |
 | &nbsp;`‑j,`<br>`‑‑jobs`&nbsp; | integer | The number of jobs to run in parallel. When not set, the number of jobs is set to the number of CPUs detected. |  |
 
 <a name="common-options"></a>

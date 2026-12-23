@@ -1211,3 +1211,219 @@ fn diff_explicit_key_index_with_empty_csvs() {
     let got: String = wrk.stdout_on_success(&mut cmd);
     assert_eq!(got, "");
 }
+
+fn create_stats_cache(wrk: &Workdir, csv: &str, args: &[&str]) {
+    // the cache must be newer than the CSV, and mtimes can be coarse
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut cmd = wrk.command("stats");
+    cmd.args([csv, "--stats-jsonl"]).args(args);
+    wrk.assert_success(&mut cmd);
+}
+
+fn create_check_keys_csvs(wrk: &Workdir) {
+    wrk.create(
+        "unique.csv",
+        vec![
+            svec!["id", "grp", "one"],
+            svec!["1", "a", "x"],
+            svec!["2", "a", "x"],
+            svec!["3", "b", "x"],
+        ],
+    );
+    wrk.create(
+        "dup.csv",
+        vec![
+            svec!["id", "grp", "one"],
+            svec!["1", "a", "x"],
+            svec!["1", "a", "x"],
+            svec!["3", "b", "x"],
+        ],
+    );
+}
+
+#[test]
+fn diff_check_keys_auto_fails_on_proven_duplicates() {
+    for (i, (left, right, side)) in [
+        ("dup.csv", "unique.csv", "left"),
+        ("unique.csv", "dup.csv", "right"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let wrk = Workdir::new(&format!("diff_check_keys_auto_fails_{i}"));
+        create_check_keys_csvs(&wrk);
+        wrk.create_from_string("out.csv", "keep me");
+        create_stats_cache(&wrk, "dup.csv", &["--cardinality"]);
+
+        let mut cmd = wrk.command("diff");
+        cmd.args([left, right, "--output", "out.csv"]);
+
+        let got = wrk.stderr_on_error(&mut cmd);
+        assert!(
+            got.contains(&format!("The {side} CSV 'dup.csv' has duplicate keys")),
+            "{got}"
+        );
+        assert!(
+            got.contains("at most 2 distinct values of key 'id' in 3 rows"),
+            "{got}"
+        );
+        assert!(got.contains("extdedup") && got.contains("--check-keys off"));
+        assert_eq!(wrk.read_to_string("out.csv").unwrap(), "keep me");
+    }
+}
+
+#[test]
+fn diff_check_keys_off_ignores_proven_duplicates() {
+    let wrk = Workdir::new("diff_check_keys_off_ignores_proven_duplicates");
+    create_check_keys_csvs(&wrk);
+    create_stats_cache(&wrk, "dup.csv", &["--cardinality"]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["dup.csv", "unique.csv", "--check-keys", "off"]);
+    wrk.assert_success(&mut cmd);
+}
+
+#[test]
+fn diff_check_keys_compound() {
+    for (i, (key, fails)) in [
+        // 2 * 1 combinations in 3 rows
+        ("grp,one", true),
+        // id is unique, so the key is too
+        ("one,id", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let wrk = Workdir::new(&format!("diff_check_keys_compound_{i}"));
+        create_check_keys_csvs(&wrk);
+        create_stats_cache(&wrk, "unique.csv", &["--cardinality"]);
+
+        let mut cmd = wrk.command("diff");
+        cmd.args(["unique.csv", "unique.csv", "--key", key]);
+        if fails {
+            let got = wrk.stderr_on_error(&mut cmd);
+            assert!(got.contains("of key 'grp,one' in 3 rows"), "{got}");
+        } else {
+            wrk.assert_success(&mut cmd);
+        }
+    }
+}
+
+// None of these caches proves anything, and auto doesn't warn about that.
+#[test]
+fn diff_check_keys_auto_is_silent_when_undecided() {
+    for (i, stats_args) in [
+        None,
+        // no cardinality in the cache
+        Some(vec![]),
+        // cardinality is ">=1"
+        Some(vec!["--cardinality", "--mode-cardinality-cap", "1"]),
+        // column positions don't match the CSV's
+        Some(vec!["--cardinality", "--select", "grp"]),
+        // the header is a row
+        Some(vec!["--cardinality", "--no-headers"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let wrk = Workdir::new(&format!("diff_check_keys_auto_is_silent_{i}"));
+        create_check_keys_csvs(&wrk);
+        if let Some(stats_args) = &stats_args {
+            create_stats_cache(&wrk, "dup.csv", stats_args);
+        }
+
+        let mut cmd = wrk.command("diff");
+        cmd.args(["dup.csv", "unique.csv"]);
+        let output = wrk.output(&mut cmd);
+        assert!(output.status.success(), "{stats_args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{stats_args:?}: {output:?}");
+    }
+}
+
+// HyperLogLog is only available on little-endian targets
+#[cfg(target_endian = "little")]
+#[test]
+fn diff_check_keys_auto_ignores_approx_cardinality() {
+    let wrk = Workdir::new("diff_check_keys_auto_ignores_approx_cardinality");
+    create_check_keys_csvs(&wrk);
+    create_stats_cache(
+        &wrk,
+        "dup.csv",
+        &["--cardinality", "--cardinality-method", "approx"],
+    );
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["dup.csv", "unique.csv"]);
+    wrk.assert_success(&mut cmd);
+}
+
+#[test]
+fn diff_check_keys_auto_ignores_stale_cache() {
+    let wrk = Workdir::new("diff_check_keys_auto_ignores_stale_cache");
+    create_check_keys_csvs(&wrk);
+    create_stats_cache(&wrk, "dup.csv", &["--cardinality"]);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    wrk.create_from_string("dup.csv", "id,grp,one\n1,a,x\n2,a,x\n3,b,x\n");
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["dup.csv", "unique.csv"]);
+    wrk.assert_success(&mut cmd);
+}
+
+// The right cache is only usable with the right side's --no-headers, and its row count
+// differs from the left's.
+#[test]
+fn diff_check_keys_uses_per_side_rows_and_headers() {
+    let wrk = Workdir::new("diff_check_keys_uses_per_side_rows_and_headers");
+    wrk.create_from_string("left.csv", "id,v\n1,a\n2,b\n3,c\n");
+    wrk.create_from_string("right.csv", "1,a\n1,b\n");
+    create_stats_cache(&wrk, "left.csv", &["--cardinality"]);
+    create_stats_cache(&wrk, "right.csv", &["--cardinality", "--no-headers"]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["left.csv", "right.csv", "--no-headers-right"]);
+
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("The right CSV 'right.csv' has duplicate keys"),
+        "{got}"
+    );
+    assert!(
+        got.contains("1 distinct values of key '0' in 2 rows"),
+        "{got}"
+    );
+}
+
+#[test]
+fn diff_check_keys_no_headers_duplicates_name_the_index() {
+    let wrk = Workdir::new("diff_check_keys_no_headers_duplicates_name_the_index");
+    wrk.create_from_string("dup.csv", "a,1\na,2\n");
+    wrk.create_from_string("other.csv", "a,1\nb,2\n");
+    create_stats_cache(&wrk, "dup.csv", &["--cardinality", "--no-headers"]);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args([
+        "dup.csv",
+        "other.csv",
+        "--no-headers-left",
+        "--no-headers-right",
+    ]);
+
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("1 distinct values of key '0' in 2 rows"),
+        "{got}"
+    );
+}
+
+#[test]
+fn diff_check_keys_invalid_mode() {
+    let wrk = Workdir::new("diff_check_keys_invalid_mode");
+    create_check_keys_csvs(&wrk);
+
+    let mut cmd = wrk.command("diff");
+    cmd.args(["dup.csv", "unique.csv", "--check-keys", "maybe"]);
+
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("Invalid --check-keys mode 'maybe'"), "{got}");
+}

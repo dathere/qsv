@@ -11,6 +11,9 @@ NOTE: diff does not support stdin. A file path is required for both arguments.
 
       The duplicate count will be printed to stderr.
 
+      If a CSV has a stats cache that proves it has duplicate keys, diff fails.
+      See the check-keys option.
+
 Examples:
 
 # Find the difference between two CSVs
@@ -105,6 +108,15 @@ diff options:
                                 column, if it differs in any modified row, or if it has
                                 a non-empty value in any added or deleted row. Otherwise
                                 it is dropped. Can be combined with --drop-equal-fields.
+    --check-keys <mode>         Whether to check that key values are unique before the
+                                diff: "auto" or "off".
+                                "auto" uses an existing, up-to-date stats cache with
+                                cardinalities, and fails if it proves that a CSV has
+                                duplicate keys. It doesn't compute stats, and doesn't
+                                warn when there is no cache or the cache can't tell.
+                                Create the cache for each CSV with
+                                `qsv stats --cardinality --stats-jsonl`.
+                                "off" skips the check. [default: auto]
     -j, --jobs <arg>            The number of jobs to run in parallel.
                                 When not set, the number of jobs is set to the number
                                 of CPUs detected.
@@ -131,7 +143,7 @@ use crate::{
     CliResult,
     clitypes::CliError,
     config::{Config, Delimiter},
-    util,
+    util::{self, KeyUniqueness},
 };
 
 #[derive(Deserialize)]
@@ -151,10 +163,27 @@ struct Args {
     flag_drop_equal_fields:  bool,
     flag_drop_equal_columns: bool,
     flag_delimiter:          Option<Delimiter>,
+    flag_check_keys:         String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckKeys {
+    Auto,
+    Off,
 }
 
 pub fn run(argv: &[&str]) -> CliResult<()> {
     let mut args: Args = util::get_args(USAGE, argv)?;
+
+    let check_keys = match args.flag_check_keys.to_ascii_lowercase().as_str() {
+        "auto" => CheckKeys::Auto,
+        "off" => CheckKeys::Off,
+        other => {
+            return fail_incorrectusage_clierror!(
+                "Invalid --check-keys mode '{other}'. Use 'auto' or 'off'."
+            );
+        },
+    };
 
     if let Some(delim) = args.flag_delimiter {
         [
@@ -207,6 +236,49 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .as_deref()
         .map(|s| parse_indices_or_colnames(s, headers_left, headers_right, "sort"))
         .transpose()?;
+
+    // before the writer is created, so a failed check leaves an existing output file alone
+    if check_keys == CheckKeys::Auto {
+        for (side, input, no_headers, delimiter, headers) in [
+            (
+                "left",
+                args.arg_input_left.as_deref(),
+                args.flag_no_headers_left,
+                args.flag_delimiter_left,
+                headers_left,
+            ),
+            (
+                "right",
+                args.arg_input_right.as_deref(),
+                args.flag_no_headers_right,
+                args.flag_delimiter_right,
+                headers_right,
+            ),
+        ] {
+            if let KeyUniqueness::Duplicates { max_distinct, rows } =
+                util::stats_cache_key_uniqueness(input, no_headers, delimiter, &primary_key_cols)
+            {
+                let key = primary_key_cols
+                    .iter()
+                    .map(|&col| {
+                        if no_headers {
+                            col.to_string()
+                        } else {
+                            String::from_utf8_lossy(&headers[col]).into_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                return fail_clierror!(
+                    "The {side} CSV '{}' has duplicate keys: its stats cache shows at most \
+                     {max_distinct} distinct values of key '{key}' in {rows} rows. Duplicate keys \
+                     make the diff unreliable.\nUse `qsv extdedup` with --select to find them, \
+                     another --key, or `--check-keys off` to diff anyway.",
+                    input.unwrap_or_default()
+                );
+            }
+        }
+    }
 
     let wtr = Config::new(args.flag_output.as_ref())
         .delimiter(args.flag_delimiter_output)

@@ -410,12 +410,14 @@ impl Args {
         #[allow(clippy::cast_precision_loss)]
         let nchunks = if let Some(flag_chunks) = self.flag_chunks {
             chunk_size = (idx_count as f64 / flag_chunks as f64).ceil() as usize;
-            flag_chunks
+            // rounding chunk_size up can leave fewer chunks than requested, and
+            // a chunk that starts past the last record can't be seeked to
+            util::num_of_chunks(idx_count as usize, chunk_size)
         } else {
             chunk_size = self.flag_size;
             util::num_of_chunks(idx_count as usize, self.flag_size)
         };
-        if nchunks == 1 {
+        if nchunks <= 1 {
             // there's only one chunk, we can just do a sequential split
             // which has less overhead and better error handling
             return self.sequential_split();

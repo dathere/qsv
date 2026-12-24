@@ -562,7 +562,7 @@ serial_test = { version = "4.0", features = ["file_locks"] }
 # Also returns an error for a key column missing from a record (dathere/csv-diff#3),
 # can detect duplicate keys (dathere/csv-diff#4), and doesn't hang on headerless CSVs
 # with one rayon thread (dathere/csv-diff#12).
-csv-diff = { git = "https://github.com/dathere/csv-diff", rev = "ce957512d348f0a46a009e976d882b1d66055f4b" }
+csv-diff = { git = "https://github.com/dathere/csv-diff", rev = "645b62cc2847e39d5d62d9e15510e9d61d5c7c21" }
 # polars-readstat-rs depends on these directly; redirect them onto the same git polars
 # revision qsv pins, otherwise a second, incompatible polars tree resolves from crates.io. (#5021)
 polars-core  = { git = "https://github.com/pola-rs/polars", rev = "fb0949a5fa9a057e08b95692af0e17594c4268a6" }

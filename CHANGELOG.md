@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `diff` compares CSVs faster, because `csv-diff` now passes rows between threads in batches of 256. In `csv-diff`'s own benchmarks, comparing two 1M-row, 9-column CSVs took 13 to 29% less time, with the same peak memory. Output is unchanged ([csv-diff#13](https://github.com/dathere/csv-diff/pull/13)).
+- `diff` compares CSVs faster, because `csv-diff` now passes rows between threads in batches of 256. In `csv-diff`'s own benchmarks, comparing two 1M-row, 9-column CSVs took 13 to 29% less time, with the same peak memory. Output is unchanged ([csv-diff#13](https://github.com/dathere/csv-diff/pull/13), [#5243](https://github.com/dathere/qsv/pull/5243)).
 - `qsv-stats` 0.60 ([release notes](https://github.com/dathere/qsv-stats/releases/tag/0.60.0), [#5227](https://github.com/dathere/qsv/pull/5227)) fixes these `stats --percentiles` bugs on the exact (default, unweighted) path:
   - Values were mislabeled when `--percentile-list` was unsorted or had duplicates. The list was sorted and deduplicated, but the results were labeled in request order, so `90,10` gave `90: 10|10: 90` and `90,10,50,50` dropped a label. Each value now appears under its own label, in request order, duplicates included.
   - Some percentiles returned the value one rank too high: a float `ceil` overshot when `p × n / 100` was a whole number, so on 1..100 p7, p14, p28, p55 and p56 returned 8, 15, 29, 56 and 57. Ranks now use integer math. This also changes `moarstats` winsorized and trimmed means that use those percentiles.

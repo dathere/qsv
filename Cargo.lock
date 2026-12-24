@@ -1929,7 +1929,7 @@ dependencies = [
 [[package]]
 name = "csv-diff"
 version = "0.1.2"
-source = "git+https://github.com/dathere/csv-diff?rev=ce957512d348f0a46a009e976d882b1d66055f4b#ce957512d348f0a46a009e976d882b1d66055f4b"
+source = "git+https://github.com/dathere/csv-diff?rev=645b62cc2847e39d5d62d9e15510e9d61d5c7c21#645b62cc2847e39d5d62d9e15510e9d61d5c7c21"
 dependencies = [
  "ahash",
  "crossbeam-channel",

@@ -1689,6 +1689,25 @@ fn split_chunks_idx_fewer_chunks_than_requested() {
 }
 
 #[test]
+fn split_idx_headers_only() {
+    for (i, args) in [["--chunks", "3"], ["--size", "3"]].into_iter().enumerate() {
+        let wrk = Workdir::new(&format!("split_idx_headers_only_{i}"));
+        wrk.create_indexed("in.csv", vec![svec!["n"]]);
+
+        let mut cmd = wrk.command("split");
+        cmd.args(args).arg(wrk.path("out")).arg("in.csv");
+        wrk.run(&mut cmd);
+
+        let files: Vec<_> = std::fs::read_dir(wrk.path("out"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["0.csv"], "{args:?}");
+        split_eq!(wrk, "out/0.csv", "n\n");
+    }
+}
+
+#[test]
 fn split_chunks_zero_rejected() {
     // Regression: parallel_split previously divided by zero; both code paths
     // (sequential and parallel) must reject `--chunks 0`.

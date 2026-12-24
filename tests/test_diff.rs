@@ -1154,7 +1154,7 @@ fn diff_key_index_out_of_range_is_error() {
     }
 }
 
-// csv-diff only checks records, so it can't catch this without any
+// qsv-diff only checks records, so it can't catch this without any
 #[test]
 fn diff_key_index_out_of_range_headers_only_is_error() {
     let wrk = Workdir::new("diff_key_index_out_of_range_headers_only_is_error");

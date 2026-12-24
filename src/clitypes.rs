@@ -404,11 +404,11 @@ impl From<csv::Error> for CliError {
     }
 }
 
-impl From<csv_diff::CsvDiffError> for CliError {
-    fn from(err: csv_diff::CsvDiffError) -> CliError {
+impl From<qsv_diff::CsvDiffError> for CliError {
+    fn from(err: qsv_diff::CsvDiffError) -> CliError {
         match err {
-            csv_diff::CsvDiffError::Csv(e) => From::from(e),
-            csv_diff::CsvDiffError::KeyColumnOutOfRange { .. } => {
+            qsv_diff::CsvDiffError::Csv(e) => From::from(e),
+            qsv_diff::CsvDiffError::KeyColumnOutOfRange { .. } => {
                 CliError::IncorrectUsage(err.to_string())
             },
             _ => CliError::Other(err.to_string()),

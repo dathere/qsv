@@ -191,7 +191,6 @@ crc32fast = { version = "1.4", optional = true }
 crossbeam-channel = "0.5"
 crossterm = { version = "0.29", optional = true }
 csv = "1.4"
-csv-diff = "0.1"
 csv-index = "0.1"
 csv-nose = { version = "2", default-features = false, features = [
     "runtime-dispatch-simd",
@@ -441,6 +440,7 @@ pyo3 = { version = "0.30", features = ["auto-initialize"], optional = true }
 # CKAN scheming specs (e.g. dataset-druf.yaml).
 yaml_serde = { version = "0.10", optional = true }
 qsv-dateparser = "0.20"
+qsv-diff = "0.2"
 qsv_docopt = "1.10"
 qsv-stats = "0.60"
 qsv_currency = "0.8"
@@ -556,13 +556,6 @@ quickcheck  = { version = "1", default-features = false }
 serial_test = { version = "4.0", features = ["file_locks"] }
 
 [patch.crates-io]
-# csv-diff 0.1.2 + field-boundary-aware hashing: `1,23` and `12,3` hashed the same,
-# so `diff` reported real changes as equal (#5221). Upstream MR:
-# https://gitlab.com/janriemer/csv-diff/-/merge_requests/42
-# Also returns an error for a key column missing from a record (dathere/csv-diff#3),
-# can detect duplicate keys (dathere/csv-diff#4), and doesn't hang on headerless CSVs
-# with one rayon thread (dathere/csv-diff#12).
-csv-diff = { git = "https://github.com/dathere/csv-diff", rev = "645b62cc2847e39d5d62d9e15510e9d61d5c7c21" }
 # polars-readstat-rs depends on these directly; redirect them onto the same git polars
 # revision qsv pins, otherwise a second, incompatible polars tree resolves from crates.io. (#5021)
 polars-core  = { git = "https://github.com/pola-rs/polars", rev = "fb0949a5fa9a057e08b95692af0e17594c4268a6" }

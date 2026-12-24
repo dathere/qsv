@@ -136,7 +136,7 @@ Common options:
 use std::io::{self, Write};
 
 use csv::ByteRecord;
-use csv_diff::{
+use qsv_diff::{
     CsvDiffError, Side,
     csv_diff::{CsvByteDiffBuilder, DuplicateKeyCheck},
     csv_headers::Headers,

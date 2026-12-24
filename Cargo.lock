@@ -1927,20 +1927,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "csv-diff"
-version = "0.1.2"
-source = "git+https://github.com/dathere/csv-diff?rev=645b62cc2847e39d5d62d9e15510e9d61d5c7c21#645b62cc2847e39d5d62d9e15510e9d61d5c7c21"
-dependencies = [
- "ahash",
- "crossbeam-channel",
- "csv",
- "mown",
- "rayon",
- "thiserror 2.0.24",
- "xxhash-rust",
-]
-
-[[package]]
 name = "csv-index"
 version = "0.1.6"
 source = "git+https://github.com/dathere/rust-csv?branch=qsv-tuned#1be3567a8d18c62bd558db0ba6b0cd6f3fcf8527"
@@ -6967,7 +6953,6 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "csv",
- "csv-diff",
  "csv-index",
  "csv-nose",
  "csvlens",
@@ -7036,6 +7021,7 @@ dependencies = [
  "proj4wkt",
  "pyo3",
  "qsv-dateparser",
+ "qsv-diff",
  "qsv-stats",
  "qsv-tabwriter",
  "qsv_currency",
@@ -7103,6 +7089,21 @@ dependencies = [
  "chrono",
  "fast-float2",
  "regex",
+]
+
+[[package]]
+name = "qsv-diff"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60e75f69e73950851223ff1f243ed202e8928f286621d6834cdd85e1f8d87be1"
+dependencies = [
+ "ahash",
+ "crossbeam-channel",
+ "csv",
+ "mown",
+ "rayon",
+ "thiserror 2.0.24",
+ "xxhash-rust",
 ]
 
 [[package]]

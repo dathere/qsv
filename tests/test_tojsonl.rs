@@ -434,6 +434,55 @@ fn tojsonl_boolean_y_null() {
     assert_eq!(got, expected);
 }
 
+// only an empty value pairs up with t/1/y as null, any other text keeps the column a string
+#[test]
+#[serial]
+fn tojsonl_not_boolean_truthy_and_text() {
+    let wrk = Workdir::new("tojsonl_not_boolean_truthy_and_text");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["status", "answer", "flag", "ok", "mark", "active"],
+            svec!["1", "yes", "Y", "t", "1", "1"],
+            svec!["pending", "unknown", "N/A", "error", "_", ""],
+            svec!["1", "yes", "Y", "t", "1", "1"],
+        ],
+    );
+
+    let mut cmd = wrk.command("tojsonl");
+    cmd.arg("in.csv");
+
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let expected = r#"{"status":"1","answer":"yes","flag":"Y","ok":"t","mark":"1","active":true}
+{"status":"pending","answer":"unknown","flag":"N/A","ok":"error","mark":"_","active":false}
+{"status":"1","answer":"yes","flag":"Y","ok":"t","mark":"1","active":true}"#;
+    assert_eq!(got, expected);
+}
+
+#[test]
+#[serial]
+fn tojsonl_integer_all_zeros_is_valid_json() {
+    let wrk = Workdir::new("tojsonl_integer_all_zeros_is_valid_json");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["a", "b"],
+            svec!["00", "-10"],
+            svec!["1", "000"],
+            svec!["5", "0"],
+        ],
+    );
+
+    let mut cmd = wrk.command("tojsonl");
+    cmd.arg("in.csv");
+
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let expected = r#"{"a":0,"b":-10}
+{"a":1,"b":0}
+{"a":5,"b":0}"#;
+    assert_eq!(got, expected);
+}
+
 #[test]
 #[serial]
 fn tojsonl_nested() {

@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `diff` now uses [`qsv-diff`](https://crates.io/crates/qsv-diff) 0.2, our fork of `csv-diff`, which has the speedup and several of the `diff` fixes in this release.
+- `diff` now uses [`qsv-diff`](https://crates.io/crates/qsv-diff) 0.2, our fork of `csv-diff`, which has the speedup and several of the `diff` fixes in this release ([#5244](https://github.com/dathere/qsv/pull/5244)).
 - `diff` compares CSVs faster, because `qsv-diff` passes rows between threads in batches of 256. In its own benchmarks, comparing two 1M-row, 9-column CSVs took 13 to 29% less time, with the same peak memory. Output is unchanged ([qsv-diff#13](https://github.com/dathere/qsv-diff/pull/13), [#5243](https://github.com/dathere/qsv/pull/5243)).
 - `qsv-stats` 0.60 ([release notes](https://github.com/dathere/qsv-stats/releases/tag/0.60.0), [#5227](https://github.com/dathere/qsv/pull/5227)) fixes these `stats --percentiles` bugs on the exact (default, unweighted) path:
   - Values were mislabeled when `--percentile-list` was unsorted or had duplicates. The list was sorted and deduplicated, but the results were labeled in request order, so `90,10` gave `90: 10|10: 90` and `90,10,50,50` dropped a label. Each value now appears under its own label, in request order, duplicates included.

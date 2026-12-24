@@ -1692,11 +1692,15 @@ fn split_chunks_idx_fewer_chunks_than_requested() {
 fn split_idx_headers_only() {
     for (i, args) in [["--chunks", "3"], ["--size", "3"]].into_iter().enumerate() {
         let wrk = Workdir::new(&format!("split_idx_headers_only_{i}"));
-        wrk.create_indexed("in.csv", vec![svec!["n"]]);
+        wrk.create("in.csv", vec![svec!["n"]]);
+
+        let mut cmd = wrk.command("index");
+        cmd.arg("in.csv");
+        wrk.assert_success(&mut cmd);
 
         let mut cmd = wrk.command("split");
         cmd.args(args).arg(wrk.path("out")).arg("in.csv");
-        wrk.run(&mut cmd);
+        wrk.assert_success(&mut cmd);
 
         let files: Vec<_> = std::fs::read_dir(wrk.path("out"))
             .unwrap()

@@ -268,3 +268,60 @@ fn rename_pairwise_flag() {
     ];
     assert_eq!(got, expected);
 }
+
+#[test]
+fn rename_pairwise_quoted_names() {
+    let wrk = Workdir::new("rename_pairwise_quoted_names");
+    wrk.create(
+        "in.csv",
+        vec![svec!["id", "Name, full", "dob"], svec!["1", "Ann", "1990"]],
+    );
+
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise")
+        .arg(r#""Name, full",name,"dob","birth, date""#)
+        .arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["id", "name", "birth, date"],
+        svec!["1", "Ann", "1990"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn rename_pairwise_no_match() {
+    let wrk = Workdir::new("rename_pairwise_no_match");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    // "ID" is not a column. This must not fall back to renaming both columns by position.
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise").arg("ID,birthdate").arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(!got.status.success());
+    assert!(got.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        "usage error: None of the old column names given with --pairwise were found in the CSV \
+         headers.\n"
+    );
+}
+
+#[test]
+fn rename_pairwise_odd_number() {
+    let wrk = Workdir::new("rename_pairwise_odd_number");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise").arg("id,key,dob").arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(!got.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        "usage error: Invalid number of arguments for pair-based renaming. Expected even number \
+         of values, got 3.\n"
+    );
+}

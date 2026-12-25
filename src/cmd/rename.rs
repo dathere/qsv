@@ -78,21 +78,23 @@ struct Args {
 pub fn run(argv: &[&str]) -> CliResult<()> {
     let args: Args = util::get_args(USAGE, argv)?;
 
-    if args.flag_pairwise && args.flag_no_headers {
-        return fail_incorrectusage_clierror!(
-            "--pairwise cannot be used with --no-headers, as there are no old column names to \
-             rename."
-        );
-    }
-
     let rconfig = Config::new(args.arg_input.as_ref())
         .delimiter(args.flag_delimiter)
         .no_headers_flag(args.flag_no_headers);
 
+    // use the resolved setting, as QSV_NO_HEADERS and QSV_TOGGLE_HEADERS can override the flag
+    let no_headers = rconfig.no_headers;
+    if args.flag_pairwise && no_headers {
+        return fail_incorrectusage_clierror!(
+            "--pairwise needs a header row, but headers are turned off (by --no-headers, \
+             QSV_NO_HEADERS or QSV_TOGGLE_HEADERS)."
+        );
+    }
+
     let mut rdr = rconfig.reader()?;
     let mut wtr = Config::new(args.flag_output.as_ref()).writer()?;
 
-    if args.flag_no_headers {
+    if no_headers {
         // Input has no header row, so read the first record to determine column count
         let mut record = csv::ByteRecord::new();
         if !rdr.read_byte_record(&mut record)? {

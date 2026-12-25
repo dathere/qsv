@@ -363,10 +363,47 @@ fn rename_pairwise_no_headers() {
     assert!(!got.status.success());
     assert_eq!(
         String::from_utf8_lossy(&got.stderr),
-        "usage error: --pairwise cannot be used with --no-headers, as there are no old column \
-         names to rename.\n"
+        "usage error: --pairwise needs a header row, but headers are turned off (by --no-headers, \
+         QSV_NO_HEADERS or QSV_TOGGLE_HEADERS).\n"
     );
     assert!(!wrk.path("out.csv").exists());
+}
+
+#[test]
+fn rename_pairwise_no_headers_envvars() {
+    let wrk = Workdir::new("rename_pairwise_no_headers_envvars");
+    wrk.create("in.csv", vec![svec!["1", "1990-01-01"]]);
+
+    // "1" is data, not a column name
+    for envvar in ["QSV_NO_HEADERS", "QSV_TOGGLE_HEADERS"] {
+        let mut cmd = wrk.command("rename");
+        cmd.env(envvar, "1")
+            .arg("--pairwise")
+            .arg("1,key")
+            .arg("in.csv");
+
+        let got = cmd.output().unwrap();
+        assert!(!got.status.success(), "{envvar}");
+        assert!(got.stdout.is_empty(), "{envvar}");
+    }
+}
+
+#[test]
+fn rename_pairwise_toggle_headers() {
+    let wrk = Workdir::new("rename_pairwise_toggle_headers");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    // with QSV_TOGGLE_HEADERS, --no-headers means that the CSV has headers
+    let mut cmd = wrk.command("rename");
+    cmd.env("QSV_TOGGLE_HEADERS", "1")
+        .arg("--pairwise")
+        .arg("--no-headers")
+        .arg("id,key")
+        .arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![svec!["key", "dob"], svec!["1", "1990-01-01"]];
+    assert_eq!(got, expected);
 }
 
 #[test]

@@ -9461,13 +9461,14 @@ fn sqlp_correlated_subquery_reads_outer_row_anywhere() {
                 ],
             ),
             (
-                "SELECT x, (SELECT a FROM t WHERE t.k = o.x ORDER BY a * o.x DESC LIMIT 1) AS n \
-                 FROM o ORDER BY x",
+                // the sort key is a, then -3a: the outer row sets the direction
+                "SELECT x, (SELECT a FROM t WHERE t.k < o.x ORDER BY a * (3 - o.x) DESC LIMIT 1) \
+                 AS n FROM o ORDER BY x",
                 vec![
                     svec!["x", "n"],
-                    svec!["1", "20"],
-                    svec!["2", "30"],
-                    svec!["6", ""],
+                    svec!["1", ""],
+                    svec!["2", "20"],
+                    svec!["6", "10"],
                 ],
             ),
             (
@@ -9506,8 +9507,10 @@ fn sqlp_correlated_subquery_reads_outer_row_anywhere() {
                 vec![svec!["x"], svec!["1"]],
             ),
             (
-                "SELECT x FROM o WHERE v > ALL (SELECT y.v FROM o AS y WHERE y.x < o.x) ORDER BY x",
-                vec![svec!["x"], svec!["1"], svec!["2"], svec!["6"]],
+                // x = 1 compares with no rows (true), x = 6 with 1 and 5 (false)
+                "SELECT x FROM o WHERE v > ALL (SELECT 2 * y.v + 1 FROM o AS y WHERE y.x < o.x) \
+                 ORDER BY x",
+                vec![svec!["x"], svec!["1"], svec!["2"]],
             ),
             (
                 "SELECT x, l.kk FROM o, LATERAL (SELECT k AS kk FROM i WHERE k = o.x UNION ALL \

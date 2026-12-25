@@ -9397,3 +9397,242 @@ fn sqlp_select_star_order_and_aggregate_fixes() {
     ];
     assert_eq!(got, expected);
 }
+
+/// Runs each query with and without `--streaming` against `o`, `i` and `t`.
+fn assert_outer_row_queries(name: &str, cases: &[(&str, Vec<Vec<String>>)]) {
+    let wrk = Workdir::new(name);
+    wrk.create(
+        "o.csv",
+        vec![
+            svec!["x", "v"],
+            svec!["1", "0"],
+            svec!["2", "2"],
+            svec!["6", "5"],
+        ],
+    );
+    wrk.create(
+        "i.csv",
+        vec![
+            svec!["k", "g"],
+            svec!["1", "5"],
+            svec!["1", "6"],
+            svec!["2", "2"],
+            svec!["3", "1"],
+        ],
+    );
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["k", "a"],
+            svec!["1", "10"],
+            svec!["1", "20"],
+            svec!["2", "30"],
+        ],
+    );
+
+    for streaming in [false, true] {
+        for (sql, expected) in cases {
+            let mut cmd = wrk.command("sqlp");
+            cmd.args(["o.csv", "i.csv", "t.csv"]).arg(sql);
+            if streaming {
+                cmd.arg("--streaming");
+            }
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(&got, expected, "query: {sql}, streaming: {streaming}");
+        }
+    }
+}
+
+#[test]
+fn sqlp_correlated_subquery_reads_outer_row_anywhere() {
+    // pola-rs/polars#31385, #31793, #31806: a subquery may read the outer row in its SELECT
+    // list, ORDER BY, nested derived tables, set operations and nested subqueries, with
+    // OFFSET, and under ALL. Each of these errored before. Expected rows match DuckDB.
+    assert_outer_row_queries(
+        "sqlp_correlated_subquery_reads_outer_row_anywhere",
+        &[
+            (
+                "SELECT x, (SELECT SUM(a * o.x) FROM t WHERE t.k = o.x) AS n FROM o ORDER BY x",
+                vec![
+                    svec!["x", "n"],
+                    svec!["1", "30"],
+                    svec!["2", "60"],
+                    svec!["6", ""],
+                ],
+            ),
+            (
+                "SELECT x, (SELECT a FROM t WHERE t.k = o.x ORDER BY a * o.x DESC LIMIT 1) AS n \
+                 FROM o ORDER BY x",
+                vec![
+                    svec!["x", "n"],
+                    svec!["1", "20"],
+                    svec!["2", "30"],
+                    svec!["6", ""],
+                ],
+            ),
+            (
+                "SELECT x, (SELECT a FROM t WHERE t.k = o.x ORDER BY a LIMIT 1 OFFSET 1) AS n \
+                 FROM o ORDER BY x",
+                vec![
+                    svec!["x", "n"],
+                    svec!["1", "20"],
+                    svec!["2", ""],
+                    svec!["6", ""],
+                ],
+            ),
+            (
+                "SELECT x, (SELECT COUNT(*) FROM (SELECT DISTINCT * FROM (SELECT a FROM t WHERE k \
+                 = x) AS d1) AS d2) AS n FROM o ORDER BY x",
+                vec![
+                    svec!["x", "n"],
+                    svec!["1", "2"],
+                    svec!["2", "1"],
+                    svec!["6", "0"],
+                ],
+            ),
+            (
+                "SELECT x, (SELECT COUNT(*) FROM (SELECT a FROM t WHERE k = x UNION SELECT a FROM \
+                 t WHERE k = x + 1) AS d) AS n FROM o ORDER BY x",
+                vec![
+                    svec!["x", "n"],
+                    svec!["1", "3"],
+                    svec!["2", "1"],
+                    svec!["6", "0"],
+                ],
+            ),
+            (
+                "SELECT x FROM o WHERE x IN (SELECT k FROM i WHERE k NOT IN (SELECT t.k FROM t \
+                 WHERE t.k = o.v)) ORDER BY x",
+                vec![svec!["x"], svec!["1"]],
+            ),
+            (
+                "SELECT x FROM o WHERE v > ALL (SELECT y.v FROM o AS y WHERE y.x < o.x) ORDER BY x",
+                vec![svec!["x"], svec!["1"], svec!["2"], svec!["6"]],
+            ),
+            (
+                "SELECT x, l.kk FROM o, LATERAL (SELECT k AS kk FROM i WHERE k = o.x UNION ALL \
+                 SELECT v) AS l ORDER BY 1, 2",
+                vec![
+                    svec!["x", "kk"],
+                    svec!["1", "0"],
+                    svec!["1", "1"],
+                    svec!["1", "1"],
+                    svec!["2", "2"],
+                    svec!["2", "2"],
+                    svec!["6", "5"],
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn sqlp_correlated_subquery_wrong_results_fixed() {
+    // Each query ran before, but returned wrong rows. Expected rows match DuckDB.
+    assert_outer_row_queries(
+        "sqlp_correlated_subquery_wrong_results_fixed",
+        &[
+            // pola-rs/polars#31793: the unaliased `v + 1` doesn't hide the outer `v`
+            (
+                "SELECT v, (SELECT COUNT(*) FROM (SELECT x, v + 1 FROM o) AS d WHERE v >= x) AS n \
+                 FROM o ORDER BY v",
+                vec![
+                    svec!["v", "n"],
+                    svec!["0", "0"],
+                    svec!["2", "2"],
+                    svec!["5", "2"],
+                ],
+            ),
+            // pola-rs/polars#31826: ORDER BY k reads the column, not the item Polars names `k`
+            // (DuckDB gives that item another name)
+            (
+                "SELECT o.x, l.k FROM o, LATERAL (SELECT ABS(k - o.v) FROM i ORDER BY k LIMIT 1) \
+                 AS l ORDER BY o.x",
+                vec![
+                    svec!["x", "k"],
+                    svec!["1", "1"],
+                    svec!["2", "1"],
+                    svec!["6", "4"],
+                ],
+            ),
+            // pola-rs/polars#31835: `t.k` is NULL in the ROLLUP total row
+            (
+                "SELECT k, (SELECT COUNT(*) FROM i WHERE i.k = t.k) AS n FROM t GROUP BY \
+                 ROLLUP(k) ORDER BY k NULLS LAST",
+                vec![
+                    svec!["k", "n"],
+                    svec!["1", "2"],
+                    svec!["2", "1"],
+                    svec!["", "0"],
+                ],
+            ),
+            // pola-rs/polars#31827: RANDOM() draws a value per outer row and per group
+            (
+                "SELECT COUNT(DISTINCT r) AS n FROM (SELECT (SELECT MAX(RANDOM()) FROM i WHERE \
+                 i.k = 1 AND o.x > 0) AS r FROM o) AS q",
+                vec![svec!["n"], svec!["3"]],
+            ),
+            (
+                "SELECT COUNT(DISTINCT r) AS n FROM (SELECT k, MAX(RANDOM()) AS r FROM i GROUP BY \
+                 k) AS q",
+                vec![svec!["n"], svec!["3"]],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn sqlp_unnest_join_keeps_the_qualified_list() {
+    // pola-rs/polars#31836: the list stays readable as `q.l` when UNNEST's column has its name.
+    let wrk = Workdir::new("sqlp_unnest_join_keeps_the_qualified_list");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["g", "id"],
+            svec!["A", "1"],
+            svec!["A", "2"],
+            svec!["B", "3"],
+        ],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg(
+            "SELECT q.l, u.l AS e FROM (SELECT g, ARRAY_AGG(id ORDER BY id) AS l FROM t GROUP BY \
+             g) AS q CROSS JOIN UNNEST(q.l) AS u(l) ORDER BY e",
+        )
+        .args(["--format", "jsonl"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(
+        got.trim(),
+        "{\"l\":[1,2],\"e\":1}\n{\"l\":[1,2],\"e\":2}\n{\"l\":[3],\"e\":3}"
+    );
+}
+
+#[test]
+fn sqlp_log10_and_grouped_real_sum_are_accurate() {
+    let wrk = Workdir::new("sqlp_log10_and_grouped_real_sum_are_accurate");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["id", "g", "f"],
+            svec!["1", "a", "16777216"],
+            svec!["2", "a", "1"],
+            svec!["3", "a", "1"],
+        ],
+    );
+
+    // pola-rs/polars#31764: log10(1000) was 2.9999999999999996
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT LOG10(id * 1000) AS a, LOG(id * 1000) AS b FROM t WHERE id = 1");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["a", "b"], svec!["3.0", "3.0"]]);
+
+    // pola-rs/polars#31747: a grouped REAL sum accumulates as f64. As f32, 16777216 + 1
+    // rounds back to 16777216.
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT g, CAST(SUM(CAST(f AS REAL)) AS BIGINT) AS s FROM t GROUP BY g");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["g", "s"], svec!["a", "16777218"]]);
+}

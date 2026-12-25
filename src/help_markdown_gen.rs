@@ -1804,6 +1804,41 @@ fn format_examples(lines: &[String]) -> String {
     md
 }
 
+/// The flags an option line defines, e.g. `-c, --new-column <name>  Text` gives `-c` and
+/// `--new-column`. Empty for any other line.
+fn flags_defined_on_line(line: &str) -> Vec<&str> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('-') || trimmed.starts_with("- ") {
+        return Vec::new();
+    }
+    // two spaces separate the flags from the description
+    let definition = trimmed.split_once("  ").map_or(trimmed, |(flags, _)| flags);
+    definition
+        .split([' ', ',', '='])
+        .filter(|token| token.starts_with('-') && !token.trim_start_matches('-').is_empty())
+        .collect()
+}
+
+/// Flags listed under an "arguments:" heading but not under any "options:" heading.
+/// The Arguments table only has `<arg>` entries, so these would be missing from the help page.
+fn flags_only_under_arguments(usage_text: &str) -> Vec<String> {
+    let sections = parse_usage_sections(usage_text);
+    let option_flags: Vec<&str> = sections
+        .option_groups
+        .iter()
+        .flat_map(|(_, lines)| lines)
+        .flat_map(|line| flags_defined_on_line(line))
+        .collect();
+
+    sections
+        .arguments_text
+        .iter()
+        .flat_map(|line| flags_defined_on_line(line))
+        .filter(|flag| !option_flags.contains(flag))
+        .map(ToString::to_string)
+        .collect()
+}
+
 /// Parse the arguments section text into structured arguments
 fn parse_arguments_section(lines: &[String]) -> Vec<ParsedArgument> {
     let mut args = Vec::new();
@@ -2553,6 +2588,17 @@ pub fn generate_help_markdown() -> CliResult<()> {
             },
         };
 
+        let misplaced_flags = flags_only_under_arguments(&usage_text);
+        if !misplaced_flags.is_empty() {
+            eprintln!(
+                "  ❌ Listed under an \"arguments:\" heading, so missing from the help page: {}. \
+                 Move to an \"options:\" heading.",
+                misplaced_flags.join(", ")
+            );
+            error_count += 1;
+            continue;
+        }
+
         let source_path = cmd_file
             .trim_prefix(&repo_root)
             .to_string_lossy()
@@ -3228,6 +3274,55 @@ mod tests {
             md.contains("```text\n( ) . % + - * ? [ ] ^ $"),
             "special-char line should be fenced, got:\n{md}"
         );
+    }
+
+    #[test]
+    fn test_flags_only_under_arguments() {
+        let usage = r#"
+Some description.
+
+Usage:
+    qsv foo [options] <headers>
+
+foo arguments:
+    <headers>              The headers.
+                           - a bullet, not a flag. Pass -1 or --all for all.
+    --pairwise             Only listed here.
+    -m, --mode=<arg>       Only listed here too.
+    --formatstr=<string>   Also listed under options.
+    -j, --jobs <arg>       Only the long flag is listed under options.
+
+foo options:
+    -f, --formatstr <string>  The format. See --pairwise.
+    --jobs <arg>           The number of jobs.
+
+Common options:
+    -h, --help             Display this message
+"#;
+        assert_eq!(
+            flags_only_under_arguments(usage),
+            vec!["--pairwise", "-m", "--mode", "-j"]
+        );
+    }
+
+    #[test]
+    fn test_no_command_has_flags_only_under_arguments() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let commands = extract_commands_from_readme(repo_root).unwrap();
+        assert!(!commands.is_empty());
+        for cmd in commands {
+            let mut cmd_file = repo_root.join(format!("src/cmd/{}.rs", cmd.source_file));
+            if !cmd_file.exists() {
+                cmd_file = repo_root.join(format!("src/cmd/{}/mod.rs", cmd.source_file));
+            }
+            let usage = extract_usage_from_file(&cmd_file).unwrap();
+            let misplaced = flags_only_under_arguments(&usage);
+            assert!(
+                misplaced.is_empty(),
+                "{}: move {misplaced:?} to an \"options:\" heading",
+                cmd.invocation_name
+            );
+        }
     }
 
     #[test]

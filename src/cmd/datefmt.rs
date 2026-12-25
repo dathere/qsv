@@ -45,16 +45,15 @@ datefmt arguments:
                                 Note that the <column> argument supports multiple columns.
                                 See 'qsv select --help' for the format details.
 
+    <input>                     The input file to read from. If not specified, reads from stdin.
+
+datefmt options:
     --formatstr=<string>        The date format to use for the datefmt operation.
                                 For formats, see
                                 https://docs.rs/chrono/latest/chrono/format/strftime/
                                 Default to ISO 8601 / RFC 3339 date & time format -
                                 "%Y-%m-%dT%H:%M:%S%z" - e.g. 2001-07-08T00:34:60.026490+09:30
                                 [default: %+]
-        
-    <input>                     The input file to read from. If not specified, reads from stdin.
-
-datefmt options:
     -c, --new-column <name>     Put the transformed values in new column(s) instead of replacing
                                 the source column(s). When the selection has multiple columns,
                                 pass a comma-separated list of new column names that match the

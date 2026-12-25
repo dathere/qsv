@@ -5,7 +5,7 @@
 **[Table of Contents](TableOfContents.md)** | **Source: [src/cmd/rename.rs](https://github.com/dathere/qsv/blob/master/src/cmd/rename.rs)**
 
 <a name="nav"></a>
-[Description](#description) | [Examples](#examples) | [Usage](#usage) | [Arguments](#arguments) | [Common Options](#common-options)
+[Description](#description) | [Examples](#examples) | [Usage](#usage) | [Arguments](#arguments) | [Rename Options](#rename-options) | [Common Options](#common-options)
 
 <a name="description"></a>
 
@@ -72,6 +72,14 @@ qsv rename --help
 | &nbsp;Argument&nbsp;&nbsp; | Description |
 |----------|-------------|
 | &nbsp;`<headers>`&nbsp; | The new headers to use for the CSV. Separate multiple headers with a comma. If "_all_generic" is given, the headers will be renamed to generic column names, where the column name uses the format "_col_N" where N is the 1-based column index. Alternatively, specify pairs of old,new column names to rename only specific columns. |
+
+<a name="rename-options"></a>
+
+## Rename Options [↩](#nav)
+
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
+|--------|------|-------------|--------|
+| &nbsp;`‑‑pairwise`&nbsp; | flag | Invoke pairwise renaming. Old names that are not in the CSV are skipped with a warning. It is an error if none of the old names are in the CSV. |  |
 
 <a name="common-options"></a>
 

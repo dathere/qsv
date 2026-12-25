@@ -41,6 +41,8 @@ rename arguments:
                            the format "_col_N" where N is the 1-based column index.
                            Alternatively, specify pairs of old,new column names
                            to rename only specific columns.
+
+rename options:
     --pairwise             Invoke pairwise renaming. Old names that are not in the
                            CSV are skipped with a warning. It is an error if none
                            of the old names are in the CSV.

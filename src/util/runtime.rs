@@ -299,11 +299,13 @@ pub fn init_allocator_runtime() {
     }
 }
 
-/// mimalloc v3 holds freed memory for `purge_delay` ms (default 1000) before returning it to
-/// the OS. On Windows MSVC that kept `stats -E` peak working set ~60% above the system
-/// allocator for no speed gain; purging immediately (0) matched the system allocator's peak
-/// and kept mimalloc's `frequency` speedup (~9-15%). A `MIMALLOC_PURGE_DELAY` set in the
-/// environment or `.env` wins; `QSV_NO_ALLOC_TUNING` leaves mimalloc's default alone.
+/// By default (`purge_delay` = 1000 ms) mimalloc 3.7 keeps most freed memory for 4x that delay
+/// (`arena_purge_mult`) before returning it to the OS; ranges of 32 MiB or more go back
+/// immediately. Measured with 3.7.3 on Windows MSVC, that default kept `stats -E` peak working
+/// set ~60% above the system allocator while saving only 2-3% wall time. Purging immediately (0)
+/// matched the system allocator's peak and kept mimalloc's `frequency` speedup (~12-14%). A
+/// `MIMALLOC_PURGE_DELAY` set in the environment or `.env` wins; `QSV_NO_ALLOC_TUNING` leaves
+/// mimalloc's default alone.
 #[cfg(all(feature = "mimalloc", not(feature = "jemallocator")))]
 pub fn init_allocator_runtime() {
     use mimalloc::sys::mi_option_purge_delay;

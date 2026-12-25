@@ -41,7 +41,9 @@ rename arguments:
                            the format "_col_N" where N is the 1-based column index.
                            Alternatively, specify pairs of old,new column names
                            to rename only specific columns.
-    --pairwise             Invoke pairwise renaming.
+    --pairwise             Invoke pairwise renaming. Old names that are not in the
+                           CSV are skipped with a warning. It is an error if none
+                           of the old names are in the CSV.
 
 Common options:
     -h, --help             Display this message
@@ -169,6 +171,19 @@ fn parse_rename_pairs(
     if !original_headers.iter().any(|h| rename_map.contains_key(h)) {
         return fail_incorrectusage_clierror!(
             "None of the old column names given with --pairwise were found in the CSV headers."
+        );
+    }
+
+    let not_found: Vec<String> = pairs
+        .iter()
+        .step_by(2)
+        .filter(|old_name| !original_headers.iter().any(|h| h == *old_name))
+        .map(|old_name| format!("\"{}\"", String::from_utf8_lossy(old_name)))
+        .collect();
+    if !not_found.is_empty() {
+        wwarn!(
+            "Warning: --pairwise columns not found, skipped: {}",
+            not_found.join(", ")
         );
     }
 

@@ -345,3 +345,38 @@ fn rename_pairwise_multiline() {
         "usage error: The --pairwise names must be on a single line. Separate them with commas.\n"
     );
 }
+
+#[test]
+fn rename_pairwise_partial_match_warns() {
+    let wrk = Workdir::new("rename_pairwise_partial_match_warns");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise")
+        .arg(r#"id,key,DOB,birthdate,"Name, full",name"#)
+        .arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(got.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&got.stdout),
+        "key,dob\n1,1990-01-01\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        "Warning: --pairwise columns not found, skipped: \"DOB\", \"Name, full\"\n"
+    );
+}
+
+#[test]
+fn rename_pairwise_full_match_no_warning() {
+    let wrk = Workdir::new("rename_pairwise_full_match_no_warning");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise").arg("id,key").arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(got.status.success());
+    assert!(got.stderr.is_empty());
+}

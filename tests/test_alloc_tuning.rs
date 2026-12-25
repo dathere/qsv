@@ -79,9 +79,9 @@ fn alloc_tuning_dotenv_opt_out_honored_at_startup() {
     );
 }
 
-// The purge_delay option index (15) is hard-coded because libmimalloc-sys has no binding
-// for it. Asserting the value read before the override is mimalloc v3's documented 1000 ms
-// default catches an index shift in a mimalloc bump.
+// The log's second value is read back from mimalloc, so this proves the override took effect.
+// The first is mimalloc v3's default; if a bump changes it, re-check that overriding it is
+// still worthwhile.
 #[cfg(all(feature = "mimalloc", not(feature = "jemallocator")))]
 #[test]
 fn alloc_tuning_mimalloc_purge_delay_zeroed() {

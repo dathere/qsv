@@ -149,6 +149,15 @@ jobs:
         cat docs/publishing_assets/README.txt docs/publishing_assets/qsv-${{ matrix.job.target }}.txt > qsv-${{ needs.analyze-tags.outputs.previous-tag }}/README
     - name: install 7zip
       run: brew install sevenzip
+    # Warn only: an embedded path is minor and shouldn't block a release.
+    - name: Check binaries for local paths
+      shell: bash
+      run: |
+        for f in qsv-${{ needs.analyze-tags.outputs.previous-tag }}/qsv*; do
+          if LC_ALL=C grep -qaF "$HOME/" "$f"; then
+            echo "::warning::$(basename "$f") contains the runner's home directory path"
+          fi
+        done
     - name: zip up binaries
       run: 7zz a -tzip qsv-${{ needs.analyze-tags.outputs.previous-tag }}-${{ matrix.job.target }}.zip ./qsv-${{ needs.analyze-tags.outputs.previous-tag }}/* -mx=9 -mmt=on
     - name: install zipsign

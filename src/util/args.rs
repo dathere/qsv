@@ -39,7 +39,11 @@ const DEFAULT_FREEMEMORY_HEADROOM_PCT: u8 = 20;
 /// Windows) and therefore catches `./data.csv`, symlinks AND hard links. Canonicalizing
 /// cannot: two hard links to one inode have two distinct canonical paths.
 ///
-/// Two known bounds, both accepted deliberately:
+/// Stdin counts as an input too: `qsv rename a,b -o data.csv < data.csv` truncates the file
+/// that stdin still reads from. A pipe (`cat data.csv | qsv … -o data.csv`) can't be caught, as
+/// it doesn't tell where its data came from.
+///
+/// Known bounds, accepted deliberately:
 ///  - Docopt reports values, not their ROLE, so any USER-SUPPLIED argument that happens to name an
 ///    existing file is treated as an input. `qsv select letter in.csv -o letter`, with a file named
 ///    `letter` present, is refused even though the selector is not an input. Distinguishing them
@@ -49,6 +53,8 @@ const DEFAULT_FREEMEMORY_HEADROOM_PCT: u8 = 20;
 ///    passed.
 ///  - A path named inside a query string — `qsv sqlp "select * from read_csv('d.csv')" -o d.csv` —
 ///    is not a value of its own and is not seen.
+///  - Stdin is refused even if the command wouldn't read it, for the same reason as the first
+///    bound.
 pub(super) fn check_output_is_not_input(vals: &ArgvMap, argv: &[&str]) -> CliResult<()> {
     let Some(out_val) = vals.find("--output") else {
         // this command has no --output flag at all
@@ -65,6 +71,16 @@ pub(super) fn check_output_is_not_input(vals: &ArgvMap, argv: &[&str]) -> CliRes
     // early exits are what keep the guard quiet on ordinary invocations.
     if !out_path.is_file() {
         return Ok(());
+    }
+
+    let stdin_is_output = same_file::Handle::stdin()
+        .and_then(|stdin| Ok(stdin == same_file::Handle::from_path(out_path)?))
+        .unwrap_or(false);
+    if stdin_is_output {
+        return fail_clierror!(
+            "--output ({output}) is the same file as an input (stdin). qsv would truncate the \
+             input before reading it, losing the data. Pass a different --output."
+        );
     }
 
     // Compare by pointer, not by key or by string. Docopt stores `-o` and `--output` as

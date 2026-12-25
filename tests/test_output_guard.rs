@@ -247,3 +247,47 @@ fn output_guard_still_catches_a_user_typed_value_matching_the_output() {
         "a refusal must leave the file untouched"
     );
 }
+
+/// `qsv select ... -o in.csv < in.csv`: no argument names the input, but stdin reads from it.
+/// The input is larger than the read buffer, so a missing guard leaves partial output.
+#[test]
+fn output_guard_blocks_redirected_stdin() {
+    let wrk = Workdir::new("output_guard_blocks_redirected_stdin");
+    let data = format!("letter,number\n{}", "alpha,13\n".repeat(100_000));
+
+    for args in [&["select", "letter,number"][..], &["rename", "a,b"][..]] {
+        wrk.create_from_string("in.csv", &data);
+
+        let mut cmd = wrk.command(args[0]);
+        cmd.arg(args[1])
+            .args(["--output", "in.csv"])
+            .stdin(std::fs::File::open(wrk.path("in.csv")).unwrap());
+        let got = cmd.output().unwrap();
+
+        assert!(!got.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&got.stderr);
+        assert!(
+            stderr.contains("is the same file as an input (stdin)"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            wrk.read_to_string("in.csv").unwrap() == data,
+            "{args:?}: the input must be left untouched"
+        );
+    }
+}
+
+/// Negative case: stdin redirected from another file may overwrite an existing output.
+#[test]
+fn output_guard_allows_redirected_stdin_to_other_file() {
+    let wrk = setup("output_guard_allows_redirected_stdin_to_other_file");
+    wrk.create_from_string("other.csv", "stale\n1\n");
+
+    let mut cmd = wrk.command("select");
+    cmd.arg("letter,number")
+        .args(["--output", "other.csv"])
+        .stdin(std::fs::File::open(wrk.path("in.csv")).unwrap());
+    wrk.assert_success(&mut cmd);
+
+    assert_eq!(wrk.read_to_string("other.csv").unwrap(), DATA);
+}

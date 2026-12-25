@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - XLSB files failed to open when their workbook relationships use a namespace prefix.
   - `--error-format formula` and `both` failed on an XLSB sheet with a `CHOOSE()` that doesn't have exactly three choices. In XLS files, they reported formulas with a reference intersection or union as "Unrecognised formula". In XLS and XLSB files, a double quote inside a formula's string literal is now doubled, as Excel writes it (`"a""b"`, not `"a"b"`).
 
-  More malformed XLS and XLSB files now return errors instead of panicking or overflowing the stack.
+  More malformed XLS and XLSB files now return errors instead of panicking or overflowing the stack ([#5251](https://github.com/dathere/qsv/pull/5251)).
 
 - `tikv-jemallocator` 0.8 ([release notes](https://github.com/tikv/jemallocator/releases/tag/0.8.0)) updates the bundled jemalloc from 5.3.1 to [5.4.0](https://github.com/jemalloc/jemalloc/releases/tag/5.4.0). Each thread's allocation cache now adapts to recent demand instead of using a fixed refill and flush policy. The seven `tcache` `malloc_conf` options that 5.4.0 removed are now silently ignored if set through `_RJEM_MALLOC_CONF` ([#5175](https://github.com/dathere/qsv/pull/5175)).
 - The `aarch64-unknown-linux-musl` prebuilt binaries now use jemalloc instead of the system allocator, like the other Linux builds. They previously couldn't build jemalloc, because of an atomics-detection problem in Ubuntu's musl toolchain ([#5176](https://github.com/dathere/qsv/pull/5176)).

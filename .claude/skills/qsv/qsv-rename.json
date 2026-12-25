@@ -38,7 +38,7 @@
       {
         "flag": "--pairwise",
         "type": "flag",
-        "description": "Invoke pairwise renaming. Old names that are not in the CSV are skipped with a warning. It is an error if none of the old names are in the CSV."
+        "description": "Invoke pairwise renaming. Old names that are not in the CSV are skipped with a warning. It is an error if none of the old names are in the CSV. Cannot be used with the --no-headers option."
       }
     ]
   },

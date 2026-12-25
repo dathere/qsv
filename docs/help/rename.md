@@ -79,7 +79,7 @@ qsv rename --help
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
 |--------|------|-------------|--------|
-| &nbsp;`‑‑pairwise`&nbsp; | flag | Invoke pairwise renaming. Old names that are not in the CSV are skipped with a warning. It is an error if none of the old names are in the CSV. |  |
+| &nbsp;`‑‑pairwise`&nbsp; | flag | Invoke pairwise renaming. Old names that are not in the CSV are skipped with a warning. It is an error if none of the old names are in the CSV. Cannot be used with the --no-headers option. |  |
 
 <a name="common-options"></a>
 

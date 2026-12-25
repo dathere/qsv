@@ -46,6 +46,7 @@ rename options:
     --pairwise             Invoke pairwise renaming. Old names that are not in the
                            CSV are skipped with a warning. It is an error if none
                            of the old names are in the CSV.
+                           Cannot be used with the --no-headers option.
 
 Common options:
     -h, --help             Display this message
@@ -81,10 +82,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .delimiter(args.flag_delimiter)
         .no_headers_flag(args.flag_no_headers);
 
+    // use the resolved setting, as QSV_NO_HEADERS and QSV_TOGGLE_HEADERS can override the flag
+    let no_headers = rconfig.no_headers;
+    if args.flag_pairwise && no_headers {
+        return fail_incorrectusage_clierror!(
+            "--pairwise needs a header row, but headers are turned off (by --no-headers, \
+             QSV_NO_HEADERS or QSV_TOGGLE_HEADERS)."
+        );
+    }
+
     let mut rdr = rconfig.reader()?;
     let mut wtr = Config::new(args.flag_output.as_ref()).writer()?;
 
-    if args.flag_no_headers {
+    if no_headers {
         // Input has no header row, so read the first record to determine column count
         let mut record = csv::ByteRecord::new();
         if !rdr.read_byte_record(&mut record)? {

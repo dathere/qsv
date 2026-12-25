@@ -1808,7 +1808,7 @@ fn format_examples(lines: &[String]) -> String {
 /// `--new-column`. Empty for any other line.
 fn flags_defined_on_line(line: &str) -> Vec<&str> {
     let trimmed = line.trim();
-    if !trimmed.starts_with('-') {
+    if !trimmed.starts_with('-') || trimmed.starts_with("- ") {
         return Vec::new();
     }
     // two spaces separate the flags from the description
@@ -1833,9 +1833,9 @@ fn flags_only_under_arguments(usage_text: &str) -> Vec<String> {
     sections
         .arguments_text
         .iter()
-        .map(|line| flags_defined_on_line(line))
-        .filter(|flags| !flags.is_empty() && !flags.iter().any(|f| option_flags.contains(f)))
-        .map(|flags| flags.join(", "))
+        .flat_map(|line| flags_defined_on_line(line))
+        .filter(|flag| !option_flags.contains(flag))
+        .map(ToString::to_string)
         .collect()
 }
 
@@ -2593,7 +2593,7 @@ pub fn generate_help_markdown() -> CliResult<()> {
             eprintln!(
                 "  ❌ Listed under an \"arguments:\" heading, so missing from the help page: {}. \
                  Move to an \"options:\" heading.",
-                misplaced_flags.join("; ")
+                misplaced_flags.join(", ")
             );
             error_count += 1;
             continue;
@@ -3286,20 +3286,22 @@ Usage:
 
 foo arguments:
     <headers>              The headers.
-                           - a bullet, not a flag
+                           - a bullet, not a flag. Pass -1 or --all for all.
     --pairwise             Only listed here.
     -m, --mode=<arg>       Only listed here too.
     --formatstr=<string>   Also listed under options.
+    -j, --jobs <arg>       Only the long flag is listed under options.
 
 foo options:
     -f, --formatstr <string>  The format. See --pairwise.
+    --jobs <arg>           The number of jobs.
 
 Common options:
     -h, --help             Display this message
 "#;
         assert_eq!(
             flags_only_under_arguments(usage),
-            vec!["--pairwise".to_string(), "-m, --mode".to_string()]
+            vec!["--pairwise", "-m", "--mode", "-j"]
         );
     }
 

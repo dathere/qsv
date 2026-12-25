@@ -97,6 +97,7 @@ qsv datefmt --help
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
 |--------|------|-------------|--------|
+| &nbsp;`‑‑formatstr=<string>`&nbsp; | string | The date format to use for the datefmt operation. For formats, see <https://docs.rs/chrono/latest/chrono/format/strftime/> Default to ISO 8601 / RFC 3339 date & time format - "%Y-%m-%dT%H:%M:%S%z" - e.g. 2001-07-08T00:34:60.026490+09:30 | `%+` |
 | &nbsp;`‑c,`<br>`‑‑new‑column`&nbsp; | string | Put the transformed values in new column(s) instead of replacing the source column(s). When the selection has multiple columns, pass a comma-separated list of new column names that match the selection count (e.g. --new-column 'open_iso,close_iso' for 'OpenDate,CloseDate'). To rename in place instead, use --rename. |  |
 | &nbsp;`‑r,`<br>`‑‑rename`&nbsp; | string | New name for the transformed column. |  |
 | &nbsp;`‑‑prefer‑dmy`&nbsp; | flag | Prefer to parse dates in dmy format. Otherwise, use mdy format. |  |

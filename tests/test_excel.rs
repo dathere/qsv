@@ -2095,18 +2095,30 @@ fn excel_xlsb_choose_formula_with_error_format() {
 }
 
 #[test]
-fn excel_malformed_xls_errors_without_panicking() {
-    // calamine < 0.41 panicked on a shared string followed by an empty CONTINUE record
-    let wrk = Workdir::new("excel_malformed_xls_errors_without_panicking");
-    let file = wrk.load_test_file("excel-calamine-sst-empty-continue.xls");
+fn excel_malformed_files_error_without_panicking() {
+    // calamine < 0.41 panicked on an XLS shared string followed by an empty CONTINUE record,
+    // and on an XLSB shared string table header with no data
+    let wrk = Workdir::new("excel_malformed_files_error_without_panicking");
 
-    let mut cmd = wrk.command("excel");
-    cmd.arg(file);
-    let stderr = wrk.stderr_on_error(&mut cmd);
-    assert!(
-        stderr.contains("Continued record too short") && !stderr.contains("panicked"),
-        "unexpected stderr: {stderr}"
-    );
+    for (fixture, message) in [
+        (
+            "excel-calamine-sst-empty-continue.xls",
+            "Continued record too short",
+        ),
+        (
+            "excel-calamine-empty-begin-sst.xlsb",
+            "Unrecognized BrtBeginSst record length",
+        ),
+    ] {
+        let file = wrk.load_test_file(fixture);
+        let mut cmd = wrk.command("excel");
+        cmd.arg(file);
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(
+            stderr.contains(message) && !stderr.contains("panicked"),
+            "{fixture}: unexpected stderr: {stderr}"
+        );
+    }
 }
 
 #[test]

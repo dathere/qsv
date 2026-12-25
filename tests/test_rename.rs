@@ -347,6 +347,29 @@ fn rename_pairwise_multiline() {
 }
 
 #[test]
+fn rename_pairwise_no_headers() {
+    let wrk = Workdir::new("rename_pairwise_no_headers");
+    wrk.create("in.csv", vec![svec!["1", "1990-01-01"]]);
+
+    // the pair must not be inserted as the header row
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise")
+        .arg("--no-headers")
+        .arg("id,key")
+        .args(["--output", "out.csv"])
+        .arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(!got.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        "usage error: --pairwise cannot be used with --no-headers, as there are no old column \
+         names to rename.\n"
+    );
+    assert!(!wrk.path("out.csv").exists());
+}
+
+#[test]
 fn rename_pairwise_partial_match_warns() {
     let wrk = Workdir::new("rename_pairwise_partial_match_warns");
     wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);

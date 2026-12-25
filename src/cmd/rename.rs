@@ -46,6 +46,7 @@ rename options:
     --pairwise             Invoke pairwise renaming. Old names that are not in the
                            CSV are skipped with a warning. It is an error if none
                            of the old names are in the CSV.
+                           Cannot be used with the --no-headers option.
 
 Common options:
     -h, --help             Display this message
@@ -76,6 +77,13 @@ struct Args {
 
 pub fn run(argv: &[&str]) -> CliResult<()> {
     let args: Args = util::get_args(USAGE, argv)?;
+
+    if args.flag_pairwise && args.flag_no_headers {
+        return fail_incorrectusage_clierror!(
+            "--pairwise cannot be used with --no-headers, as there are no old column names to \
+             rename."
+        );
+    }
 
     let rconfig = Config::new(args.arg_input.as_ref())
         .delimiter(args.flag_delimiter)

@@ -325,3 +325,23 @@ fn rename_pairwise_odd_number() {
          of values, got 3.\n"
     );
 }
+
+#[test]
+fn rename_pairwise_multiline() {
+    let wrk = Workdir::new("rename_pairwise_multiline");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    // the second line must not be silently ignored
+    let mut cmd = wrk.command("rename");
+    cmd.arg("--pairwise")
+        .arg("id,key\ndob,birthdate")
+        .arg("in.csv");
+
+    let got = cmd.output().unwrap();
+    assert!(!got.status.success());
+    assert!(got.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        "usage error: The --pairwise names must be on a single line. Separate them with commas.\n"
+    );
+}

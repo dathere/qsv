@@ -144,7 +144,13 @@ fn parse_rename_pairs(
 ) -> CliResult<csv::ByteRecord> {
     // parse the pairs as CSV, so quoted column names can contain commas
     let mut pairs_rdr = csv::Reader::from_reader(pairs_str.as_bytes());
-    let pairs = pairs_rdr.byte_headers()?;
+    let pairs = pairs_rdr.byte_headers()?.clone();
+    // only the first CSV record is used, so don't silently drop the rest
+    if pairs_rdr.byte_records().next().is_some() {
+        return fail_incorrectusage_clierror!(
+            "The --pairwise names must be on a single line. Separate them with commas."
+        );
+    }
     if !pairs.len().is_multiple_of(2) {
         return fail_incorrectusage_clierror!(
             "Invalid number of arguments for pair-based renaming. Expected even number of values, \

@@ -92,14 +92,16 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     }
 
     let mut rdr = rconfig.reader()?;
-    let mut wtr = Config::new(args.flag_output.as_ref()).writer()?;
+    // opening the output truncates it, so only do so once the new headers are validated
+    let open_output = || Config::new(args.flag_output.as_ref()).writer();
+    let mut wtr;
 
     if no_headers {
         // Input has no header row, so read the first record to determine column count
         let mut record = csv::ByteRecord::new();
         if !rdr.read_byte_record(&mut record)? {
-            // No data
-            return Ok(());
+            // No data, so the output is empty
+            return Ok(open_output()?.flush()?);
         }
         // Determine new headers
         let num_cols = record.len();
@@ -117,6 +119,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 new_headers.len()
             );
         }
+        wtr = open_output()?;
         wtr.write_record(&new_headers)?;
         wtr.write_record(&record)?;
         while rdr.read_byte_record(&mut record)? {
@@ -143,6 +146,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             }
             new_headers
         };
+        wtr = open_output()?;
         wtr.write_record(&new_headers)?;
         let mut record = csv::ByteRecord::new();
         while rdr.read_byte_record(&mut record)? {

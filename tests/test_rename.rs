@@ -440,3 +440,41 @@ fn rename_pairwise_full_match_no_warning() {
     assert!(got.status.success());
     assert!(got.stderr.is_empty());
 }
+
+#[test]
+fn rename_error_keeps_existing_output() {
+    let wrk = Workdir::new("rename_error_keeps_existing_output");
+    wrk.create("in.csv", vec![svec!["id", "dob"], svec!["1", "1990-01-01"]]);
+
+    for args in [
+        &["--pairwise", "missing,key"][..],
+        &["a,b,c"][..],
+        &["--no-headers", "a,b,c"][..],
+    ] {
+        wrk.create_from_string("out.csv", "keep me");
+
+        let mut cmd = wrk.command("rename");
+        cmd.args(args).args(["--output", "out.csv", "in.csv"]);
+
+        let got = cmd.output().unwrap();
+        assert!(!got.status.success(), "{args:?}");
+        assert_eq!(
+            std::fs::read_to_string(wrk.path("out.csv")).unwrap(),
+            "keep me",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn rename_no_headers_empty_input_empties_output() {
+    let wrk = Workdir::new("rename_no_headers_empty_input_empties_output");
+    wrk.create_from_string("in.csv", "");
+    wrk.create_from_string("out.csv", "old output");
+
+    let mut cmd = wrk.command("rename");
+    cmd.args(["--no-headers", "a,b", "--output", "out.csv", "in.csv"]);
+
+    wrk.assert_success(&mut cmd);
+    assert_eq!(std::fs::read_to_string(wrk.path("out.csv")).unwrap(), "");
+}

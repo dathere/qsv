@@ -52,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   Malformed XLS, XLSB and ODS files now return errors instead of panicking or using up all memory ([#5174](https://github.com/dathere/qsv/pull/5174)).
 
+- `calamine` 0.41 ([release notes](https://github.com/tafia/calamine/releases/tag/v0.41.0)) fixes more `excel` bugs. All but the formula fixes also apply to spreadsheets passed to `describegpt --context-file`:
+  - Plain numbers in XLS files from Excel 5.0/95 and earlier could be exported as dates (`1` as `1900-01-01`).
+  - XLSX values stored in a CDATA section were read as empty or truncated.
+  - XLSX, XLSM and XLSB files failed to open with "header inconsistency detected" when their zip timestamps disagree, which Excel tolerates.
+  - XLSB files failed to open when their workbook relationships use a namespace prefix.
+  - `--error-format formula` and `both` failed on an XLSB sheet with a `CHOOSE()` that doesn't have exactly three choices. In XLS files, they reported formulas with a reference intersection or union as "Unrecognised formula". In XLS and XLSB files, a double quote inside a formula's string literal is now doubled, as Excel writes it (`"a""b"`, not `"a"b"`).
+
+  More malformed XLS and XLSB files now return errors instead of panicking or overflowing the stack.
+
 - `tikv-jemallocator` 0.8 ([release notes](https://github.com/tikv/jemallocator/releases/tag/0.8.0)) updates the bundled jemalloc from 5.3.1 to [5.4.0](https://github.com/jemalloc/jemalloc/releases/tag/5.4.0). Each thread's allocation cache now adapts to recent demand instead of using a fixed refill and flush policy. The seven `tcache` `malloc_conf` options that 5.4.0 removed are now silently ignored if set through `_RJEM_MALLOC_CONF` ([#5175](https://github.com/dathere/qsv/pull/5175)).
 - The `aarch64-unknown-linux-musl` prebuilt binaries now use jemalloc instead of the system allocator, like the other Linux builds. They previously couldn't build jemalloc, because of an atomics-detection problem in Ubuntu's musl toolchain ([#5176](https://github.com/dathere/qsv/pull/5176)).
 - The x86_64 Windows MSVC prebuilt binaries now use mimalloc instead of the Windows system allocator: `frequency` runs about 9–16% faster and `stats -E` about the same speed, with the same peak memory. qsv sets mimalloc's purge delay to 0 so freed memory returns to the OS immediately; mimalloc's 1000 ms default raised `stats -E` peak memory by ~60%. Set `MIMALLOC_PURGE_DELAY` to override, or `QSV_NO_ALLOC_TUNING` to keep mimalloc's default ([#5177](https://github.com/dathere/qsv/pull/5177)).

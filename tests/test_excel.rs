@@ -2013,6 +2013,103 @@ fn excel_range_error_formula_uses_the_sheet_column() {
 }
 
 #[test]
+fn excel_xlsx_zip_time_mismatch() {
+    // calamine < 0.41 refused to open a workbook whose zip local headers have a different last
+    // modified time than the central directory ("header inconsistency detected")
+    let wrk = Workdir::new("excel_xlsx_zip_time_mismatch");
+    let file = wrk.load_test_file("excel-calamine-zip-time-mismatch.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["label", "value"],
+        svec!["celsius", "22.2222"],
+        svec!["fahrenheit", "72"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn excel_xlsx_cdata_cells() {
+    // calamine < 0.41 read cell values in a CDATA section as empty (A2) or truncated (A3)
+    let wrk = Workdir::new("excel_xlsx_cdata_cells");
+    let file = wrk.load_test_file("excel-calamine-cell-cdata.xlsx");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["42", "43"]; 3]);
+}
+
+#[test]
+fn excel_xlsb_namespaced_relationships() {
+    // calamine < 0.41 failed to open XLSB files whose workbook relationships have a namespace
+    // prefix, as Python's ElementTree writes them
+    let wrk = Workdir::new("excel_xlsb_namespaced_relationships");
+    let file = wrk.load_test_file("excel-calamine-relationships-namespace-prefix.xlsb");
+
+    for (sheet, value) in [("Sheet1", "first"), ("Sheet2", "second")] {
+        let mut cmd = wrk.command("excel");
+        cmd.args(["--sheet", sheet]).arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, vec![svec![value]], "{sheet}");
+    }
+}
+
+#[test]
+fn excel_xls_biff5_numbers_are_not_dates() {
+    // calamine < 0.41 read a BIFF5 "GENERAL" number format as "ENERAL", took it for a date
+    // format, and exported plain numbers as dates (1 as 1900-01-01)
+    let wrk = Workdir::new("excel_xls_biff5_numbers_are_not_dates");
+    let file = wrk.load_test_file("excel-calamine-biff5-general-format.xls");
+
+    let mut cmd = wrk.command("excel");
+    cmd.args(["--range", "A1:H3"]).arg(file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["GENNAIO", "", "FEBBRAIO", "", "MARZO", "", "APRILE", ""],
+        svec!["1", "Capodanno", "1", "Sabato", "1", "Sabato", "1", "8"],
+        svec!["2", "", "2", "Domenica", "2", "Domenica", "2", "8"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn excel_xlsb_choose_formula_with_error_format() {
+    // --error-format formula|both reads every formula in the sheet, and calamine < 0.41 failed
+    // on a CHOOSE() without exactly three choices, so the whole export failed
+    let wrk = Workdir::new("excel_xlsb_choose_formula_with_error_format");
+    let file = wrk.load_test_file("excel-calamine-formula-choose.xlsb");
+
+    for format in ["formula", "both"] {
+        let mut cmd = wrk.command("excel");
+        cmd.args(["--error-format", format]).arg(&file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![svec!["a"], svec!["b"], svec!["c"], svec!["d"]],
+            "--error-format {format}"
+        );
+    }
+}
+
+#[test]
+fn excel_malformed_xls_errors_without_panicking() {
+    // calamine < 0.41 panicked on a shared string followed by an empty CONTINUE record
+    let wrk = Workdir::new("excel_malformed_xls_errors_without_panicking");
+    let file = wrk.load_test_file("excel-calamine-sst-empty-continue.xls");
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg(file);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        stderr.contains("Continued record too short") && !stderr.contains("panicked"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
 fn excel_named_range() {
     let wrk = Workdir::new("excel_named_range");
 

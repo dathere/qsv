@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `CASE`/`IF` mixing a date/time branch with an ISO string literal now returns a date/time column instead of a string column, so comparisons on it match and every row prints the same way (with `--try-parsedates`: `2021-01-01T00:00:00.000000`, not `2021-01-01` beside `2020-01-01 12:00:00.000000`) ([pola-rs/polars#31531](https://github.com/pola-rs/polars/pull/31531)).
 - `viz smart` data drawers expose one set of column controls to assistive technology. The scrolling table retains its column headings ([#4593](https://github.com/dathere/qsv/issues/4593)).
 - `stats --quantile-method approx` could print Date quartiles and percentiles one day early: the t-digest's estimate was truncated to the previous day when it landed before midnight. Approx Date quantiles are now snapped to the nearest day, so they can move by one day and match exact quantiles more often ([#5187](https://github.com/dathere/qsv/pull/5187)).
+- The Apple Silicon prebuilt binaries no longer contain the build machine's home directory in their embedded source paths ([#5247](https://github.com/dathere/qsv/pull/5247)).
 
 ## [30.0.0] - 2026-11-30 🧬 The "Data Twins & Time Buckets" Release ⏱️
 

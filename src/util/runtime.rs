@@ -299,18 +299,16 @@ pub fn init_allocator_runtime() {
     }
 }
 
-/// mimalloc v3 holds freed memory for `purge_delay` ms (default 1000) before returning it to
-/// the OS. On Windows MSVC that kept `stats -E` peak working set ~60% above the system
-/// allocator for no speed gain; purging immediately (0) matched the system allocator's peak
-/// and kept mimalloc's `frequency` speedup (~9-15%). A `MIMALLOC_PURGE_DELAY` set in the
-/// environment or `.env` wins; `QSV_NO_ALLOC_TUNING` leaves mimalloc's default alone.
+/// By default (`purge_delay` = 1000 ms) mimalloc 3.7 keeps most freed memory for 4x that delay
+/// (`arena_purge_mult`) before returning it to the OS; ranges of 32 MiB or more go back
+/// immediately. Measured with 3.7.3 on Windows MSVC, that default kept `stats -E` peak working
+/// set ~60% above the system allocator while saving only 2-3% wall time. Purging immediately (0)
+/// matched the system allocator's peak and kept mimalloc's `frequency` speedup (~12-14%). A
+/// `MIMALLOC_PURGE_DELAY` set in the environment or `.env` wins; `QSV_NO_ALLOC_TUNING` leaves
+/// mimalloc's default alone.
 #[cfg(all(feature = "mimalloc", not(feature = "jemallocator")))]
 pub fn init_allocator_runtime() {
-    // libmimalloc-sys has no binding for this option; 15 is its position in mimalloc v3's
-    // `mi_option_e`. test_alloc_tuning asserts the value read here is the documented 1000 ms
-    // default, so an enum reshuffle in a mimalloc bump fails a test instead of silently
-    // retuning a different option.
-    const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+    use mimalloc::sys::mi_option_purge_delay;
 
     if get_envvar_flag("QSV_NO_ALLOC_TUNING") {
         log::info!("alloc tuning disabled via QSV_NO_ALLOC_TUNING");
@@ -328,21 +326,11 @@ pub fn init_allocator_runtime() {
         },
         Err(_) => 0,
     };
-    // safety: mi_option_get takes the option index by value and returns a c_long; no pointers
-    // cross the FFI boundary. mimalloc bounds-checks the index (out of range returns 0), so a
-    // wrong index cannot read outside its option table; test_alloc_tuning checks that index 15
-    // really is purge_delay (it must read back the documented 1000 ms default).
-    let before = unsafe { libmimalloc_sys::mi_option_get(MI_OPTION_PURGE_DELAY) };
-    // safety: mi_option_set takes the index and value by value and is bounds-checked like
-    // mi_option_get (out of range is a no-op). It is documented as not thread safe because it
-    // does a plain store of an aligned `long` into mimalloc's global option table. It runs once,
-    // from main() before any qsv worker threads start; the only other threads that may be alive
-    // are flexi_logger's flush/cleanup threads, whose allocations can read purge_delay
-    // concurrently and see either the old or the new value, both valid. The option is already
-    // initialized (by mimalloc at startup and by the read above), so a concurrent reader cannot
-    // re-initialize it from the environment and undo this store.
-    unsafe { libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, value) };
-    log::info!("mimalloc purge_delay: {before} -> {value}");
+    let before = mimalloc::option_get(mi_option_purge_delay);
+    mimalloc::option_set(mi_option_purge_delay, value);
+    // log the value read back, not the one requested, so the log shows what took effect
+    let after = mimalloc::option_get(mi_option_purge_delay);
+    log::info!("mimalloc purge_delay: {before} -> {after}");
 }
 
 #[cfg(not(any(

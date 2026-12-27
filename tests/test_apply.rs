@@ -2168,6 +2168,8 @@ fn apply_ops_currencytonum() {
             svec!["CAD ($5.00)"],
             svec!["US ($1,234.56)"],
             svec!["$ - 5"],
+            svec!["AWG -ƒ5"],
+            svec!["AWG (ƒ5)"],
             // only one sign is applied, and other hyphens & parentheses are not a sign
             svec!["$-5"],
             svec!["-$-5"],
@@ -2242,6 +2244,8 @@ fn apply_ops_currencytonum() {
         svec!["-5.00"],
         svec!["-5.00"],
         svec!["-1234.56"],
+        svec!["-5.00"],
+        svec!["-5.00"],
         svec!["-5.00"],
         svec!["-5.00"],
         svec!["-5.00"],

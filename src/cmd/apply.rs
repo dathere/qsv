@@ -1655,8 +1655,10 @@ fn apply_operations(
 
                             // the regex only sees a '-' right before the digits, so for cells
                             // like "-$5", "(£5)", "$(5)" & "USD -$5", reuse the sign parsed above
+                            // ƒ is listed separately as Unicode classifies it as a letter, not
+                            // \p{Sc}
                             let sign_before_num_re: &'static Regex =
-                                regex_oncelock!(r"[-(]\s*\p{Sc}?\s*$");
+                                regex_oncelock!(r"[-(]\s*[\p{Sc}ƒ]?\s*$");
                             if (cell.trim_start().starts_with(['-', '('])
                                 || sign_before_num_re.is_match(&cell[..numparts.start()]))
                                 && *currency_val.value() < 0.into()

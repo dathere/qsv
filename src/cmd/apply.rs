@@ -1645,8 +1645,20 @@ fn apply_operations(
                             regex_oncelock!(r"-?(?:\d{1,3}(?:[,. ]\d{3})+|(?:\d+))(?:[,.]\d+)?");
 
                         if let Some(numparts) = numparts_re.find(cell) {
+                            // the regex starts at a digit, so for cells like "$.50", include the
+                            // decimal point. The '.' in "Rs.500" & "S/.50" is part of the symbol
+                            let leading_decimal_re: &'static Regex = regex_oncelock!(
+                                r"(?:^|[^\p{L}\d/.,]|ƒ|\b[A-Z]{3})\.$|(?:^|[^\d.,]),$"
+                            );
+                            let num_start =
+                                if leading_decimal_re.is_match(&cell[..numparts.start()]) {
+                                    numparts.start() - 1
+                                } else {
+                                    numparts.start()
+                                };
+
                             // use the same workaround as above to handle 3 decimal places
-                            let numparts_str = numparts.as_str();
+                            let numparts_str = &cell[num_start..numparts.end()];
                             let mut numparts_val = if fract_3digits.is_match(numparts_str) {
                                 format!("{numparts_str}0")
                             } else {
@@ -1660,7 +1672,7 @@ fn apply_operations(
                             let sign_before_num_re: &'static Regex =
                                 regex_oncelock!(r"[-(]\s*[\p{Sc}ƒ]?\s*$");
                             if (cell.trim_start().starts_with(['-', '('])
-                                || sign_before_num_re.is_match(&cell[..numparts.start()]))
+                                || sign_before_num_re.is_match(&cell[..num_start]))
                                 && *currency_val.value() < 0.into()
                                 && !numparts_val.starts_with('-')
                             {

@@ -186,11 +186,14 @@ pub(super) fn to_scoring_sql(sql: &str, file_stem: &str, use_duckdb: bool) -> St
     } else {
         std::borrow::Cow::Borrowed(sql)
     };
-    // The LLM may have quoted the placeholder itself
+    unquote_table_placeholder(&sql).replace(INPUT_TABLE_NAME, &table_name)
+}
+
+/// Drop quotes that the LLM put around `{INPUT_TABLE_NAME}`, as what replaces it brings its own.
+pub(super) fn unquote_table_placeholder(sql: &str) -> String {
     table_ref_regex(INPUT_TABLE_NAME)
-        .replace_all(&sql, format!("${{1}} {INPUT_TABLE_NAME}"))
+        .replace_all(sql, format!("${{1}} {INPUT_TABLE_NAME}"))
         .replace(&format!(r#""{INPUT_TABLE_NAME}""#), INPUT_TABLE_NAME)
-        .replace(INPUT_TABLE_NAME, &table_name)
 }
 
 /// Undo `to_scoring_sql`: put `{INPUT_TABLE_NAME}` back wherever the file stem is used as a table.

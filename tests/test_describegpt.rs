@@ -5526,6 +5526,21 @@ fn describegpt_forget_removes_a_prompt_answer_and_keeps_its_dictionary() {
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
 
+/// With QSV_TOGGLE_HEADERS, the only record is data, not a header.
+#[test]
+fn describegpt_accepts_one_headerless_record() {
+    let wrk = Workdir::new("describegpt_one_headerless_record");
+    wrk.create_from_string("in.csv", "1,x\n");
+    let mut cmd = wrk.command("describegpt");
+    set_describegpt_testing_envvars(&mut cmd);
+    cmd.env("QSV_TOGGLE_HEADERS", "1").arg("in.csv").args([
+        "--description",
+        "--prepare-context",
+        "--no-cache",
+    ]);
+    wrk.assert_success(&mut cmd);
+}
+
 /// A file stem that only parses quoted: a valid query runs without an LLM repair, and a repaired
 /// query that quotes the table name runs too.
 #[test]
@@ -5539,12 +5554,27 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
         format!("```sql\n{select} SUM(a) AS n\nFROM {table}\nWHERE a > 0\n```")
     };
     let good = query("SELECT", "{INPUT_TABLE_NAME}");
+    let quoted = query("SELECT", "\"{INPUT_TABLE_NAME}\"");
     let bad = query("SELEC", "{INPUT_TABLE_NAME}");
     let repaired = query("SELECT", "\"boston311-100\"");
 
+    // `from boston311-100` in a literal isn't the table
+    let literal = good.replace("a > 0", "b <> 'from boston311-100'");
+    let defaults = ["--score-max-retries", "3"];
+    let retry_all = ["--score-max-retries", "2", "--score-threshold", "101"];
+
     // the first call is for the dictionary
-    for (answers, expected_calls) in [(vec![good], 2), (vec![bad, repaired], 3)] {
+    for (answers, score_args, expected_calls) in [
+        (vec![&good], &defaults[..], 2),
+        (vec![&literal], &defaults, 2),
+        (vec![&quoted], &defaults, 2),
+        (vec![&quoted], &["--no-score-sql"], 2),
+        (vec![&bad, &repaired], &defaults, 3),
+        // the repair that scored is run, although the refinement after it is invalid
+        (vec![&bad, &repaired, &bad], &retry_all, 4),
+    ] {
         let (base_url, answer, calls) = start_llm_mock();
+        let answers: Vec<&str> = answers.into_iter().map(String::as_str).collect();
         *answer.lock().unwrap() = format!(
             "{}\x1e{}",
             mock_dictionary_answer("Same"),
@@ -5560,7 +5590,8 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
             .arg("boston311-100.csv")
             .args(["--base-url", &base_url, "--model", "mock-model"])
             .args(["--prompt", "What is the sum of a?"])
-            .args(["--sql-results", "results.csv", "--no-cache"]);
+            .args(["--sql-results", "results.csv", "--no-cache"])
+            .args(score_args);
         wrk.assert_success(&mut cmd);
 
         assert_eq!(calls.load(Ordering::SeqCst), expected_calls);

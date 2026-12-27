@@ -694,7 +694,7 @@ use dictionary::{
 use duckdb_sql::{
     build_score_refinement_prompt, escape_sql_string, extract_sql_sample, handle_sql_error,
     quote_table_name, restore_table_placeholder, run_duckdb_query, score_sql_query,
-    should_use_duckdb, to_scoring_sql,
+    should_use_duckdb, to_scoring_sql, unquote_table_placeholder,
 };
 use session::{
     SessionMessage, SessionState, apply_sliding_window, check_message_relevance, load_session,
@@ -1213,7 +1213,9 @@ static QSV_DUCKDB_PATH_ENV: &str = "QSV_DUCKDB_PATH";
 
 // Shared regex for matching read_csv_auto function calls
 static READ_CSV_AUTO_REGEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new("read_csv_auto\\([^)]*\\)").expect("Invalid regex pattern")
+    // a `)` inside a quoted argument (`'data(1).csv'`) doesn't end the call
+    regex::Regex::new(r#"(?i)\bread_csv_auto\s*\((?:'[^']*'|"[^"]*"|[^)'"])*\)"#)
+        .expect("Invalid regex pattern")
 });
 
 static DEFAULT_REDIS_CONN_STRING: OnceLock<String> = OnceLock::new();
@@ -5702,6 +5704,8 @@ fn execute_sql_query_phase(
         return fail_clierror!("Failed to extract SQL query from custom prompt response");
     };
 
+    sql_query = unquote_table_placeholder(&sql_query);
+
     // Score SQL before execution (enabled by default, disable with --no-score-sql)
     // When polars feature is disabled, scoresql only works with --duckdb
     #[cfg(feature = "polars")]
@@ -5728,6 +5732,8 @@ fn execute_sql_query_phase(
             .and_then(|s| s.to_str())
             .unwrap_or("input");
         let table_name = quote_table_name(file_stem);
+        // The query to run is kept beside the one to score, as converting back is lossy
+        let mut candidate_sql = sql_query.clone();
         let mut scoring_sql = to_scoring_sql(&sql_query, file_stem, use_duckdb);
         let mut best_sql_template = sql_query.clone();
         let mut best_score: u32 = 0;
@@ -5742,7 +5748,7 @@ fn execute_sql_query_phase(
 
                     if score > best_score {
                         best_score = score;
-                        best_sql_template = restore_table_placeholder(&scoring_sql, file_stem);
+                        best_sql_template.clone_from(&candidate_sql);
                     }
 
                     if score >= threshold || attempt > max_retries {
@@ -5755,8 +5761,6 @@ fn execute_sql_query_phase(
                                 None,
                             );
                         }
-                        // Restore {INPUT_TABLE_NAME} so the downstream replacement works
-                        sql_query.clone_from(&best_sql_template);
                         break;
                     }
 
@@ -5788,18 +5792,17 @@ fn execute_sql_query_phase(
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
                                 scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
+                                candidate_sql = restore_table_placeholder(&scoring_sql, file_stem);
                             } else {
                                 print_status(
                                     "  LLM refinement had no SQL block. Using best query.",
                                     None,
                                 );
-                                sql_query.clone_from(&best_sql_template);
                                 break;
                             }
                         },
                         Err(e) => {
                             log::warn!("SQL refinement LLM call failed: {e}");
-                            sql_query.clone_from(&best_sql_template);
                             break;
                         },
                     }
@@ -5808,10 +5811,7 @@ fn execute_sql_query_phase(
                     // scoresql itself failed — SQL is likely invalid, counts as score=0
                     log::warn!("scoresql failed: {e}");
                     if attempt > max_retries {
-                        print_status(
-                            "  scoresql failed on all attempts. Proceeding with original query.",
-                            None,
-                        );
+                        print_status("  scoresql failed on all attempts. Using best query.", None);
                         break;
                     }
                     // Feed the error to the LLM as feedback
@@ -5838,6 +5838,7 @@ fn execute_sql_query_phase(
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
                                 scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
+                                candidate_sql = restore_table_placeholder(&scoring_sql, file_stem);
                             } else {
                                 break;
                             }
@@ -5847,6 +5848,9 @@ fn execute_sql_query_phase(
                 },
             }
         }
+
+        // the original query, if none could be scored
+        sql_query = best_sql_template;
     }
 
     if should_use_duckdb() {
@@ -7639,6 +7643,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // perform_analysis, as cached analysis results skip that. `--forget` only clears cache entries.
     if !args.flag_forget
         && !Config::new(Some(&input_path))
+            // as stats and frequency do, for QSV_TOGGLE_HEADERS
+            .no_headers_flag(false)
             .reader()?
             .read_byte_record(&mut csv::ByteRecord::new())?
     {
@@ -8121,8 +8127,13 @@ mod tests {
     /// plan it, as the file stem isn't a path.
     #[test]
     fn to_scoring_sql_replaces_read_csv_auto_in_duckdb_mode() {
-        for arg in ["{INPUT_TABLE_NAME}", "'{INPUT_TABLE_NAME}'", "\"a-b\""] {
-            let sql = format!("SELECT 1\nFROM read_csv_auto({arg})\nWHERE x");
+        for call in [
+            "read_csv_auto({INPUT_TABLE_NAME})",
+            "read_csv_auto('{INPUT_TABLE_NAME}')",
+            "READ_CSV_AUTO (\"a-b\")",
+            "read_csv_auto(\"a(1)\", header = true)",
+        ] {
+            let sql = format!("SELECT 1\nFROM {call}\nWHERE x");
             let scoring = to_scoring_sql(&sql, "a-b", true);
             assert_eq!(scoring, "SELECT 1\nFROM \"a-b\"\nWHERE x");
             assert_eq!(

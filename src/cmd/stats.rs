@@ -401,7 +401,7 @@ stats options:
                                 * 0 to suppress caching.
                                 * 1 to force caching.
                                 * DEPRECATED: a negative number to automatically create an index
-                                  when the input file size is greater than abs(arg) in bytes.
+                                  when the input file size is at least abs(arg) bytes.
                                   If the negative number ends with 5, it will delete the index
                                   file and the stats cache file after the stats run. Otherwise,
                                   the index file and the cache files are kept.
@@ -456,8 +456,8 @@ Common options:
                            check runs whenever stats takes the non-parallel
                            path with non-streaming columns. On OOM (in either
                            NORMAL or CONSERVATIVE mode), qsv auto-creates an
-                           index when no index exists (skipped for stdin and
-                           for non-default quoting) AND
+                           index when no index exists (skipped for
+                           non-default quoting) AND
                            switches to approx quantile + approx cardinality
                            methods (DataSketches t-digest and HyperLogLog)
                            where compatible. The sketch fallback can also

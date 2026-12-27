@@ -305,7 +305,7 @@ Common options:
                            check runs whenever frequency takes the
                            non-parallel path. On OOM (in either NORMAL or
                            CONSERVATIVE mode), qsv auto-creates an index when
-                           no index exists (skipped for stdin) AND switches
+                           no index exists AND switches
                            to the Frequent Items sketch (Apache DataSketches
                            Misra-Gries, equivalent to `--sketch-method
                            frequent_items`) where compatible. The sketch

@@ -430,7 +430,7 @@ By default, `stats` produces **exact, deterministic** results. Three opt-in flag
 
 **OOM auto-fallback:** Whenever `stats` takes the non-parallel path with non-streaming columns, it runs an in-memory load check via `util::mem_file_check`. By default the check is **NORMAL mode** (file size vs. total memory − headroom). Passing `--memcheck` (or setting the `QSV_MEMORY_CHECK` env var) switches to **CONSERVATIVE mode** (file size vs. available + free_swap × platform_factor − headroom), which is stricter and trips OOM far more readily. If the check fails in either mode, `stats` layers two fallbacks before propagating the OOM error:
 
-1. **Auto-create an index** (when no index exists and input is not stdin) to switch to parallel/indexed processing.
+1. **Auto-create an index** (when no index exists and the input uses default quoting) to switch to parallel/indexed processing.
 2. **Auto-enable approx DataSketches estimators** — flips `--quantile-method` and `--cardinality-method` from `exact` to `approx` where the explicit-validation guards would have accepted them. Specifically:
    - `--quantile-method` auto-enables, with or without `--weight` (weighted runs use UDDSketch); if `--mad` or `--everything` is also set, MAD is auto-disabled (mirroring the existing `--quantile-method approx` guard).
    - `--cardinality-method` auto-enables unless `--infer-boolean` is set, or modes are computed (`--mode`/`--everything`) with no `--mode-cardinality-cap`. In that case the exact distinct-value table is kept for the modes anyway, so approx cardinality would save no memory; a `wwarn!` points to `--mode-cardinality-cap` instead, which is what bounds that table.
@@ -1259,14 +1259,14 @@ Most `stats`/`frequency` invocations on multi-GB files **do not** need special h
 
 - **Streaming stats are constant-memory.** All 27 streaming statistics ([list above](#streaming-vs-non-streaming-statistics)) — `sum`, `min`, `max`, `min_length`/`max_length`/`avg_length`, `mean`/`stddev`/`variance`/`cv`, `sem`, `geometric_mean`/`harmonic_mean`, `nullcount`/`sparsity`, type-counts, `sort_order`/`sortiness`, `is_ascii`, `max_precision`, and `range` — run in O(1) memory regardless of row count. A plain `qsv stats huge.csv` on a 1 TB file with no non-streaming flags will not OOM.
 - **`frequency` uses memory-aware chunking by default.** With an index, it samples the first 1000 records, estimates per-record + HashMap overhead, and sizes chunks to fit available memory.
-- **OOM auto-fallback is on by default.** When non-streaming `stats` or `frequency` would exceed the memory-check budget, qsv first tries to auto-create an index (for non-stdin inputs), then auto-enables DataSketches estimators where the flags allow. A `wwarn!` line is printed listing each auto-enabled estimator.
+- **OOM auto-fallback is on by default.** When non-streaming `stats` or `frequency` would exceed the memory-check budget, qsv first tries to auto-create an index, then auto-enables DataSketches estimators where the flags allow. A `wwarn!` line is printed listing each auto-enabled estimator.
 - **Exact mode/cardinality memory warning.** On the indexed parallel path, when exact mode/cardinality tracking is estimated to need more than 80% of available memory and no `--mode-cardinality-cap` is set, `stats` warns and suggests setting the cap (plus `--cardinality-method approx` to keep approximate cardinalities for capped columns). The estimate errs high, so the warning can fire on runs that would still fit.
 
 You only need the recipes in this section when:
 
 1. You are requesting **non-streaming stats** (any of `--mode`, `--cardinality`, `--quartiles`, `--median`, `--mad`, `--percentiles`, or `--everything`) on a file too large to materialize the per-column state in memory, **or**
 2. You are running `frequency` on columns whose distinct-value count could blow up the HashMap (UUIDs, free-text, timestamps with sub-second precision), **or**
-3. You are reading from **stdin** (no index can be auto-created — the OOM fallback can still engage the sketch path, but cannot use indexed parallelism), **or**
+3. You are reading from **stdin** (`stats` and exact `frequency` save it to a temporary file first, so they need that much temp space, and an index auto-created for it is not kept for the next run), **or**
 4. You are on a **big-endian** target (see [Platform Note](#platform-note-big-endian-targets)).
 
 ### Memory Pressure Points
@@ -1310,7 +1310,7 @@ What each non-default flag contributes:
 
 What this gives you, in order of memory savings:
 
-1. **Indexed parallel processing.** Without an index, `stats` runs sequentially; with an index, work is split into memory-aware chunks (sized by `QSV_STATS_CHUNK_MEMORY_MB`) processed in parallel and merged.
+1. **Indexed parallel processing.** Without an index, `stats` reads the file as a single stream (though it can still [split the work by column](#indexing-for-parallelism)); with an index, work is split into memory-aware chunks (sized by `QSV_STATS_CHUNK_MEMORY_MB`) processed in parallel and merged.
 2. **t-digest for quantiles.** Median, q1/q2/q3, IQR, fences, skewness, and `--percentiles` all read from a ~200-centroid t-digest per column instead of sorting the full column. Error is ~1% rank error, more accurate at the tails. **Caveat:** `TDigestMut::merge` is associative but not chunk-count-invariant, so different `--jobs` values can yield ~1% differences across runs. Pin `--jobs 1` for run-to-run determinism. `--mad` is auto-disabled with a warning. With `--weight`, a ~250 KB UDDSketch per column replaces the t-digest; its error is relative to the value, and its result is the same for any `--jobs` value.
 3. **HLL for cardinality.** Columns whose mode tracker exceeds the cap get `cardinality` and `uniqueness_ratio` from a ~5 KB HyperLogLog (~1.5% RSE, clamped to the row count); columns under the cap keep the tracker's exact count. The HLL union is associative and order-invariant, so the estimate is stable across *parallel* `--jobs` values — `--jobs 2`, `4` and `8` agree exactly. **Caveat:** `--jobs 1` is NOT in that set. Only the chunked parallel path merges per-chunk sketches through the HLL union, and a single-threaded run never reaches it, so it **can** report a different estimate than a parallel run. Whether it actually does depends on the column: while the distinct-value count is low enough that the sketch is still exact, both paths agree (a 5-distinct-value column reads 5 either way), and they can diverge once the sketch starts estimating. Measured on a 39,627-row indexed fixture, one column read 39,215 at `--jobs 1` and 38,524 at `--jobs 2/4/8` (exact: 39,627). Both are within tolerance and each is deterministic; they are simply not the same number. Pin `--jobs` for run-to-run comparability.
 4. **Cap on mode/antimode tracker.** Without this, the mode tracker grows with each column's distinct-value count, which approaches the row count on ID-like columns. With it set to, e.g., `1000000`, columns whose tracker exceeds that drop to `*HIGH_CARDINALITY` for mode/antimode while every other statistic remains valid.
@@ -1352,16 +1352,16 @@ qsv index huge.csv      # creates huge.csv.idx; updated automatically when stale
 
 An index matters much more for `frequency` than for `stats`:
 
-- **`frequency`** needs an index to use more than one core. Without one (or with `--jobs 1`) it reads the file in a single pass. With one, the file is split into chunks across cores (`-j N` or auto-detected), each chunk is counted independently, and the results are merged.
-- **`stats`** is parallel without an index. With 3 or more jobs, each batch of rows is split by column across the thread pool, so default runs go about as fast as the CSV can be parsed (with 1 or 2 jobs it uses a single consumer). Building an index just for one run usually costs more than it saves: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and was faster only with 2 jobs and `--everything`. An index still pays off when you run `stats` repeatedly on the same file. That's why a negative `--cache-threshold` (auto-index when the file is larger than abs(value) bytes) is deprecated.
+- **`frequency`** needs an index to count rows in parallel. Without one (or with `--jobs 1`) it counts them sequentially, and only the ranking of the counted columns is parallel. With one, the file is split into chunks across cores (`-j N` or auto-detected), each chunk is counted independently, and the results are merged. Either way, a second pass is needed when trimming whitespace changes a value in a column the stats cache lists as all-unique, because that column then has to be counted.
+- **`stats`** is parallel without an index. With 2 or more jobs, reading overlaps with computing. With 3 or more jobs and at least 2 selected columns, each batch of rows is split by column across the thread pool, so default runs go about as fast as the CSV can be parsed (otherwise one thread does most of the computing). Building an index just for one run usually costs more than it saves: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and was faster only with 2 jobs and `--everything`. An index still pays off when you run `stats` repeatedly on the same file. That's why a negative `--cache-threshold` (auto-index when the file is at least abs(value) bytes) is deprecated.
 
 What an index adds for both commands:
 
 - **Parallel chunking.** Work is split across cores into chunks that are processed independently and merged. For `stats`, this is the path used when an index exists.
 - **Memory-aware chunk sizing.** With `QSV_STATS_CHUNK_MEMORY_MB` / `QSV_FREQ_CHUNK_MEMORY_MB` unset (the default), qsv samples the first 1000 records, estimates per-record memory, and picks a chunk size that fits available memory.
-- **OOM fallback.** When `util::mem_file_check` trips and no index exists, `stats` and `frequency` try to auto-create one before falling back to sketches. Auto-creation is skipped for stdin (not seekable), so `cat huge.csv | qsv frequency …` can't use indexed parallelism. Pipe to a file first if you can.
+- **OOM fallback.** When `util::mem_file_check` trips and no index exists, `stats` and `frequency` try to auto-create one before falling back to sketches. This works for stdin too, because both commands save it to a temporary file first, but that index is deleted with the temporary file. Save the input to a file yourself to reuse the index across runs. The exception is `frequency --sketch-method frequent_items` with CSV output, which streams stdin and never uses an index for it.
 
-To build the index automatically, set `QSV_AUTOINDEX_SIZE=<bytes>`: any CSV larger than that gets an index on first use. That's worth it for `frequency` and for repeated `stats` runs.
+To build the index automatically, set `QSV_AUTOINDEX_SIZE=<bytes>`: any CSV of at least that size gets an index on first use, unless it's read with non-default quoting (`--quote`, `--escape`, `--no-quoting`) or `QSV_SNIFF_PREAMBLE` skips preamble rows in it. That's worth it for `frequency` and for repeated `stats` runs.
 
 ### Environment Variable Cheat Sheet
 
@@ -1369,7 +1369,7 @@ Most relevant for large-file work (see [ENVIRONMENT_VARIABLES.md](https://github
 
 | Variable | Effect |
 |:---|:---|
-| `QSV_AUTOINDEX_SIZE` | Minimum file size (bytes) for automatic index creation. Set this so big inputs always get indexed. |
+| `QSV_AUTOINDEX_SIZE` | Minimum file size (bytes) for automatic index creation. Set this so big inputs get indexed on first use. |
 | `QSV_MEMORY_CHECK` | Switches `util::mem_file_check` from NORMAL (`file size vs. total memory − headroom`) to CONSERVATIVE (`file size vs. available + free_swap × platform_factor − headroom`). Trips OOM far more readily, so the auto-fallback engages sooner. |
 | `QSV_FREEMEMORY_HEADROOM_PCT` | Free-memory headroom for the memory check (default 20%). Set to `0` to skip the check entirely (use at your own risk). |
 | `QSV_STATS_CHUNK_MEMORY_MB` | Per-chunk memory cap for `stats` (positive integer in MB). `0` = dynamic sizing. `-1` = CPU-based chunking (chunks = rows/cores; ignores memory). |

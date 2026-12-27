@@ -81,8 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `describegpt` rejects a file with no data rows before calling the LLM. It used to send the LLM a prompt without any data in it, and return whatever it made up.
-- `describegpt --prompt --sql-results` runs more of the SQL that the LLM writes:
+- `describegpt` rejects a file with no data rows before calling the LLM. It used to send the LLM a prompt without any data in it, and return whatever it made up ([#5258](https://github.com/dathere/qsv/pull/5258)).
+- `describegpt --prompt --sql-results` runs more of the SQL that the LLM writes ([#5258](https://github.com/dathere/qsv/pull/5258)):
   - A retried query that quoted the table name (`FROM "data"`) kept the closing quote and failed with a syntax error, in both Polars and DuckDB mode.
   - Queries on files whose names need quoting, such as `boston311-100.csv`, failed validation in Polars mode, so a good query was sent back to the LLM for repair.
   - With DuckDB, the `read_csv_auto` queries that the LLM is told to write always failed validation, which cost an LLM call per query.

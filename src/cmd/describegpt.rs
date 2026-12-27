@@ -693,7 +693,8 @@ use dictionary::{
 };
 use duckdb_sql::{
     build_score_refinement_prompt, escape_sql_string, extract_sql_sample, handle_sql_error,
-    run_duckdb_query, score_sql_query, should_use_duckdb,
+    quote_table_name, restore_table_placeholder, run_duckdb_query, score_sql_query,
+    should_use_duckdb, to_scoring_sql,
 };
 use session::{
     SessionMessage, SessionState, apply_sliding_window, check_message_relevance, load_session,
@@ -5726,20 +5727,10 @@ fn execute_sql_query_phase(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("input");
-        let mut scoring_sql = sql_query.replace(INPUT_TABLE_NAME, file_stem);
+        let table_name = quote_table_name(file_stem);
+        let mut scoring_sql = to_scoring_sql(&sql_query, file_stem, use_duckdb);
         let mut best_sql_template = sql_query.clone();
         let mut best_score: u32 = 0;
-
-        // Targeted regex: only replace file_stem when it appears as a table name
-        // (after FROM/JOIN/INTO/UPDATE), optionally quoted, to avoid corrupting column
-        // names or literals that contain the file stem.
-        // NOTE: INPUT_TABLE_NAME must not contain regex replacement-special chars
-        // (e.g. `$`); the current value `{INPUT_TABLE_NAME}` is safe.
-        let table_re = regex::Regex::new(&format!(
-            r#"(?i)\b(FROM|JOIN|INTO|UPDATE)\s+["'`]?{}["'`]?(?:\b|$)"#,
-            regex::escape(file_stem)
-        ))
-        .expect("Invalid table-name regex");
 
         for attempt in 1..=max_retries.saturating_add(1) {
             match score_sql_query(input_path, &scoring_sql, use_duckdb) {
@@ -5751,9 +5742,7 @@ fn execute_sql_query_phase(
 
                     if score > best_score {
                         best_score = score;
-                        best_sql_template = table_re
-                            .replace_all(&scoring_sql, format!("${{1}} {INPUT_TABLE_NAME}"))
-                            .to_string();
+                        best_sql_template = restore_table_placeholder(&scoring_sql, file_stem);
                     }
 
                     if score >= threshold || attempt > max_retries {
@@ -5771,14 +5760,14 @@ fn execute_sql_query_phase(
                         break;
                     }
 
-                    // Ask LLM to improve — use file_stem as the table name so the LLM
+                    // Ask LLM to improve — use the quoted stem as the table name so the LLM
                     // returns SQL we can score directly.
                     let refinement_prompt = build_score_refinement_prompt(
                         &scoring_sql,
                         &report_json,
                         attempt,
                         max_retries,
-                        file_stem,
+                        &table_name,
                     );
                     let refinement_messages = json!([
                         {"role": "system", "content": system_prompt},
@@ -5798,7 +5787,7 @@ fn execute_sql_query_phase(
                                 .captures(&response.response)
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
-                                scoring_sql = new_sql;
+                                scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
                             } else {
                                 print_status(
                                     "  LLM refinement had no SQL block. Using best query.",
@@ -5828,7 +5817,7 @@ fn execute_sql_query_phase(
                     // Feed the error to the LLM as feedback
                     let error_prompt = format!(
                         "The SQL query failed validation:\n```sql\n{scoring_sql}\n```\n\nError: \
-                         {e}\n\nFix the SQL query. Use `{file_stem}` as the table name. Return \
+                         {e}\n\nFix the SQL query. Use `{table_name}` as the table name. Return \
                          ONLY the corrected SQL in a ```sql code block."
                     );
                     let error_messages = json!([
@@ -5848,7 +5837,7 @@ fn execute_sql_query_phase(
                                 .captures(&response.response)
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
-                                scoring_sql = new_sql;
+                                scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
                             } else {
                                 break;
                             }
@@ -7646,6 +7635,16 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         );
     }
 
+    // There's nothing to infer from a file without data rows. Checked here and not in
+    // perform_analysis, as cached analysis results skip that. `--forget` only clears cache entries.
+    if !args.flag_forget
+        && !Config::new(Some(&input_path))
+            .reader()?
+            .read_byte_record(&mut csv::ByteRecord::new())?
+    {
+        return fail_clierror!("Cannot describe the input: it has no data rows.");
+    }
+
     // Calculate BLAKE3 hash of the input file early for cache key generation
     print_status(&format!("Calculating BLAKE3 hash of {input_path}..."), None);
     let start_hash_time = Instant::now();
@@ -8045,6 +8044,93 @@ fn get_cached_analysis(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ODD_STEMS: [&str; 8] = [
+        "boston311",
+        "boston311-100",
+        "2024",
+        "order",
+        "my data",
+        "a.b",
+        "data(1)",
+        "a$1",
+    ];
+
+    #[test]
+    fn scoring_sql_round_trips_the_table_placeholder() {
+        let template = "SELECT COUNT(*) AS n\nFROM {INPUT_TABLE_NAME}\nWHERE x IN (SELECT y FROM \
+                        {INPUT_TABLE_NAME}) AND z = 1";
+        for stem in ODD_STEMS {
+            let scoring = to_scoring_sql(template, stem, false);
+            assert_eq!(
+                scoring,
+                template.replace(INPUT_TABLE_NAME, &format!("\"{stem}\""))
+            );
+            assert_eq!(restore_table_placeholder(&scoring, stem), template);
+        }
+        assert_eq!(quote_table_name(r#"a"b"#), r#""a""b""#);
+        let scoring = to_scoring_sql(template, r#"a"b"#, false);
+        assert_eq!(restore_table_placeholder(&scoring, r#"a"b"#), template);
+    }
+
+    /// The LLM picks how to write the table name in a refined query. A closing quote left behind
+    /// makes the query unparseable.
+    #[test]
+    fn restore_table_placeholder_consumes_both_quotes() {
+        for stem in ODD_STEMS {
+            for quote in ["\"", "'", "`", ""] {
+                for next in ["\nWHERE x", " WHERE x", ";", ")", ""] {
+                    assert_eq!(
+                        restore_table_placeholder(
+                            &format!("SELECT 1 from {quote}{stem}{quote}{next}"),
+                            stem
+                        ),
+                        format!("SELECT 1 from {INPUT_TABLE_NAME}{next}"),
+                    );
+                }
+            }
+        }
+        // only table positions, and only whole names
+        let sql = "SELECT 'boston311', \"boston311\" FROM boston3112";
+        assert_eq!(restore_table_placeholder(sql, "boston311"), sql);
+    }
+
+    #[test]
+    fn to_scoring_sql_accepts_a_placeholder_the_llm_quoted() {
+        for quote in ["\"", "'", "`"] {
+            assert_eq!(
+                to_scoring_sql(
+                    &format!("SELECT 1 FROM {quote}{INPUT_TABLE_NAME}{quote}\nWHERE x"),
+                    "a-b",
+                    false
+                ),
+                "SELECT 1 FROM \"a-b\"\nWHERE x"
+            );
+        }
+        assert_eq!(
+            to_scoring_sql(
+                r#"SELECT "{INPUT_TABLE_NAME}".x FROM "{INPUT_TABLE_NAME}""#,
+                "a-b",
+                false
+            ),
+            r#"SELECT "a-b".x FROM "a-b""#
+        );
+    }
+
+    /// `read_csv_auto(<placeholder>)` is what the `DuckDB` guidance asks for, but `scoresql` can't
+    /// plan it, as the file stem isn't a path.
+    #[test]
+    fn to_scoring_sql_replaces_read_csv_auto_in_duckdb_mode() {
+        for arg in ["{INPUT_TABLE_NAME}", "'{INPUT_TABLE_NAME}'", "\"a-b\""] {
+            let sql = format!("SELECT 1\nFROM read_csv_auto({arg})\nWHERE x");
+            let scoring = to_scoring_sql(&sql, "a-b", true);
+            assert_eq!(scoring, "SELECT 1\nFROM \"a-b\"\nWHERE x");
+            assert_eq!(
+                restore_table_placeholder(&scoring, "a-b"),
+                "SELECT 1\nFROM {INPUT_TABLE_NAME}\nWHERE x"
+            );
+        }
+    }
 
     /// A Data Dictionary is a SHARED artifact, so its provenance command line must not disclose
     /// the author's directory layout through `argv[0]`.

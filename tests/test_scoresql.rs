@@ -1349,3 +1349,26 @@ fn scoresql_symlinked_input_uses_its_regenerated_stats_cache() {
         "stderr: {stderr}"
     );
 }
+
+// describegpt scores queries with the quoted file stem as the table name, as a stem that isn't a
+// plain identifier doesn't parse bare.
+#[test]
+fn scoresql_accepts_quoted_file_stems() {
+    let wrk = Workdir::new("scoresql_accepts_quoted_file_stems");
+    for stem in [
+        "boston311-100",
+        "2024",
+        "order",
+        "my data",
+        "a.b",
+        "data(1)",
+    ] {
+        let file = format!("{stem}.csv");
+        wrk.create(&file, vec![svec!["v"], svec!["1"], svec!["2"]]);
+
+        let mut cmd = wrk.command("scoresql");
+        cmd.arg(&file)
+            .arg(format!("SELECT \"{stem}\".v FROM \"{stem}\"\nWHERE v > 1"));
+        wrk.assert_success(&mut cmd);
+    }
+}

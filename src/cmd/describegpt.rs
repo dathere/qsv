@@ -4832,10 +4832,11 @@ fn format_phase_markdown(
                 READ_CSV_AUTO_REGEX
                     .replace_all(
                         &formatted_output,
-                        format!(
+                        // a path can contain `$`
+                        regex::NoExpand(&format!(
                             "read_csv_auto('{escaped_path}', strict_mode=false{})",
                             crate::config::duckdb_skip_arg(Path::new(input_path))
-                        ),
+                        )),
                     )
                     .into_owned()
             } else {
@@ -5811,7 +5812,14 @@ fn execute_sql_query_phase(
                     // scoresql itself failed — SQL is likely invalid, counts as score=0
                     log::warn!("scoresql failed: {e}");
                     if attempt > max_retries {
-                        print_status("  scoresql failed on all attempts. Using best query.", None);
+                        print_status(
+                            if best_score > 0 {
+                                "  scoresql failed on the last attempt. Using best query."
+                            } else {
+                                "  scoresql failed on all attempts. Proceeding with original query."
+                            },
+                            None,
+                        );
                         break;
                     }
                     // Feed the error to the LLM as feedback
@@ -5857,30 +5865,26 @@ fn execute_sql_query_phase(
         // For DuckDB, replace {INPUT_TABLE_NAME} with a read_csv_auto call
         // Escape single quotes in path to prevent SQL injection
         let escaped_path = escape_sql_string(input_path);
-        if READ_CSV_AUTO_REGEX.is_match(&sql_query) {
-            sql_query = READ_CSV_AUTO_REGEX
-                .replace_all(
-                    &sql_query,
-                    format!(
-                        "read_csv_auto('{escaped_path}', strict_mode=false{})",
-                        crate::config::duckdb_skip_arg(Path::new(input_path))
-                    ),
-                )
-                .into_owned();
-        } else {
-            // Fallback: replace {INPUT_TABLE_NAME} directly
-            sql_query = sql_query.replace(
-                INPUT_TABLE_NAME,
-                &format!(
-                    "read_csv_auto('{escaped_path}', strict_mode=false{})",
-                    crate::config::duckdb_skip_arg(Path::new(input_path))
-                ),
-            );
-        }
-        log::debug!("DuckDB SQL query:\n{sql_query}");
+        let read_csv_call = format!(
+            "read_csv_auto('{escaped_path}', strict_mode=false{})",
+            crate::config::duckdb_skip_arg(Path::new(input_path))
+        );
+        sql_query = READ_CSV_AUTO_REGEX
+            .replace_all(&sql_query, INPUT_TABLE_NAME)
+            .replace(INPUT_TABLE_NAME, &read_csv_call);
+        // The LLM may also use the file stem as the table name, which scoresql has a view for
+        let file_stem = Path::new(input_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("input");
+        let query_with_view = format!(
+            "CREATE VIEW {} AS SELECT * FROM {read_csv_call};\n{sql_query}",
+            quote_table_name(file_stem)
+        );
+        log::debug!("DuckDB SQL query:\n{query_with_view}");
 
         let (_, stderr) =
-            match run_duckdb_query(&sql_query, sql_results, "  DuckDB SQL query issued.") {
+            match run_duckdb_query(&query_with_view, sql_results, "  DuckDB SQL query issued.") {
                 Ok((stdout, stderr)) => {
                     if stderr.to_ascii_lowercase().contains(" error:") {
                         track_sql_error_in_session(

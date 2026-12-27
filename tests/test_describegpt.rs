@@ -3705,7 +3705,7 @@ fn describegpt_score_high_threshold_triggers_retries() {
     // (scoresql failed on all attempts), or come back with no SQL block.
     let has_retry_or_warning = stderr.contains("[attempt 2]")
         || stderr.contains("below threshold")
-        || stderr.contains("scoresql failed on all attempts")
+        || stderr.contains("scoresql failed on")
         || stderr.contains("LLM refinement had no SQL block");
     assert!(
         has_retry_or_warning,
@@ -5549,7 +5549,7 @@ fn describegpt_accepts_one_headerless_record() {
 fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
     use std::sync::atomic::Ordering;
     let wrk = Workdir::new("describegpt_sql_quoted_stem");
-    wrk.create_from_string("boston311-100.csv", "a,b\n1,x\n2,y\n");
+    wrk.create_from_string("boston311-100.csv", "a,b\n1,x\n2,from boston311-100\n");
     let query = |select: &str, table: &str| {
         format!("```sql\n{select} SUM(a) AS n\nFROM {table}\nWHERE a > 0\n```")
     };
@@ -5564,14 +5564,14 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
     let retry_all = ["--score-max-retries", "2", "--score-threshold", "101"];
 
     // the first call is for the dictionary
-    for (answers, score_args, expected_calls) in [
-        (vec![&good], &defaults[..], 2),
-        (vec![&literal], &defaults, 2),
-        (vec![&quoted], &defaults, 2),
-        (vec![&quoted], &["--no-score-sql"], 2),
-        (vec![&bad, &repaired], &defaults, 3),
+    for (answers, score_args, expected_calls, expected_sum) in [
+        (vec![&good], &defaults[..], 2, 3),
+        (vec![&literal], &defaults, 2, 1),
+        (vec![&quoted], &defaults, 2, 3),
+        (vec![&quoted], &["--no-score-sql"], 2, 3),
+        (vec![&bad, &repaired], &defaults, 3, 3),
         // the repair that scored is run, although the refinement after it is invalid
-        (vec![&bad, &repaired, &bad], &retry_all, 4),
+        (vec![&bad, &repaired, &bad], &retry_all, 4, 3),
     ] {
         let (base_url, answer, calls) = start_llm_mock();
         let answers: Vec<&str> = answers.into_iter().map(String::as_str).collect();
@@ -5597,7 +5597,7 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
         assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
         assert_eq!(
             wrk.read_to_string("results.csv").unwrap().trim_end(),
-            "n\n3"
+            format!("n\n{expected_sum}")
         );
         std::fs::remove_file(wrk.path("results.csv")).unwrap();
     }

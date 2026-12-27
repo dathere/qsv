@@ -5606,3 +5606,59 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
         std::fs::remove_file(wrk.path("results.csv")).unwrap();
     }
 }
+
+/// A repair can name a CTE after the input file. Its filter must not be bypassed.
+#[cfg(feature = "feature_capable")]
+#[test]
+fn describegpt_duckdb_repair_with_a_cte_named_after_the_file() {
+    use std::sync::atomic::Ordering;
+    let duckdb_name = format!("duckdb{}", std::env::consts::EXE_SUFFIX);
+    let Some(duckdb) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(&duckdb_name))
+            .find(|path| path.is_file())
+    }) else {
+        eprintln!("Skipping: duckdb not found in PATH");
+        return;
+    };
+
+    let wrk = Workdir::new("describegpt_duckdb_shadowing_cte");
+    wrk.create_from_string("data.csv", "a,b\n1,x\n2,y\n3,z\n");
+    let bad = "```sql\nPICK SUM(a) AS n\nFROM {INPUT_TABLE_NAME}\n```";
+
+    for (cte, table) in [
+        ("data", "\"data\""),
+        ("data", "data"),
+        ("data", "main.\"data\""),
+        ("data", "read_csv_auto({INPUT_TABLE_NAME})"),
+        ("filtered", "\"data\""),
+    ] {
+        let repaired = format!(
+            "```sql\nWITH {cte} AS (SELECT a FROM {table} WHERE a > 1)\nSELECT SUM(a) AS n FROM \
+             {cte}\n```"
+        );
+        let (base_url, answer, calls) = start_llm_mock();
+        *answer.lock().unwrap() =
+            format!("{}\x1e{bad}\x1e{repaired}", mock_dictionary_answer("Same"));
+
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_TIMEOUT", "0")
+            .env("QSV_LLM_APIKEY", "mock")
+            .env("QSV_DUCKDB_PATH", &duckdb)
+            .env_remove("QSV_LLM_BASE_URL")
+            .env_remove("QSV_LLM_MODEL")
+            .arg("data.csv")
+            .args(["--base-url", &base_url, "--model", "mock-model"])
+            .args(["--prompt", "What is the sum of a, where a is over 1?"])
+            .args(["--sql-results", "results.csv", "--no-cache"]);
+        wrk.assert_success(&mut cmd);
+
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "{cte} {table}");
+        assert_eq!(
+            wrk.read_to_string("results.csv").unwrap().trim_end(),
+            "n\n5",
+            "{cte} {table}"
+        );
+        std::fs::remove_file(wrk.path("results.csv")).unwrap();
+    }
+}

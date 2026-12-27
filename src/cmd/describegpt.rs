@@ -447,6 +447,8 @@ describegpt options:
     --no-score-sql         Disable scoresql validation of generated SQL queries before execution.
                            By default, when --prompt generates a SQL query and --sql-results is set,
                            the query is scored and iteratively improved if below threshold.
+                           Builds without the scoresql command (e.g. qsvdp) never score queries,
+                           so the scoring options have no effect there.
     --score-threshold <n>  Minimum scoresql score for a SQL query to be accepted.
                            Typical range is 0-100; values >100 will always trigger retries
                            and the below-threshold warning.
@@ -5732,6 +5734,16 @@ fn execute_sql_query_phase(
             .and_then(|s| s.to_str())
             .unwrap_or("input");
         let table_name = quote_table_name(file_stem);
+        // DuckDB execution has a view named after the stem, so a repair runs as it was scored.
+        // Putting the placeholder back would also replace references to a CTE named after the
+        // stem, silently bypassing its filters.
+        let to_candidate_sql = |scoring_sql: &str| {
+            if use_duckdb {
+                scoring_sql.to_string()
+            } else {
+                restore_table_placeholder(scoring_sql, file_stem)
+            }
+        };
         // The query to run is kept beside the one to score, as converting back is lossy
         let mut candidate_sql = sql_query.clone();
         let mut scoring_sql = to_scoring_sql(&sql_query, file_stem, use_duckdb);
@@ -5792,7 +5804,7 @@ fn execute_sql_query_phase(
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
                                 scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
-                                candidate_sql = restore_table_placeholder(&scoring_sql, file_stem);
+                                candidate_sql = to_candidate_sql(&scoring_sql);
                             } else {
                                 print_status(
                                     "  LLM refinement had no SQL block. Using best query.",
@@ -5845,7 +5857,7 @@ fn execute_sql_query_phase(
                                 .and_then(|caps| caps.get(1).map(|m| m.as_str().trim().to_string()))
                             {
                                 scoring_sql = to_scoring_sql(&new_sql, file_stem, use_duckdb);
-                                candidate_sql = restore_table_placeholder(&scoring_sql, file_stem);
+                                candidate_sql = to_candidate_sql(&scoring_sql);
                             } else {
                                 break;
                             }

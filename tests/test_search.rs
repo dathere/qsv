@@ -119,6 +119,43 @@ fn search_indexed_parallel_json() {
 }
 
 #[test]
+fn search_indexed_no_data_rows() {
+    // regression: with an index, a CSV with only a header row returned early: no --json
+    // array, no header row and exit code 0, unlike the same run without an index
+    let wrk = Workdir::new("search_indexed_no_data_rows");
+    wrk.create("data.csv", vec![svec!["h1", "h2"]]);
+
+    let run = |extra: &[&str]| {
+        let mut cmd = wrk.command("search");
+        cmd.args(["^foo", "data.csv", "--jobs", "4"]).args(extra);
+        let o = wrk.output(&mut cmd);
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    };
+    let check = || {
+        assert_eq!(run(&["--json"]), (Some(1), "[]".to_string(), String::new()));
+        assert_eq!(run(&[]), (Some(1), "h1,h2\n".to_string(), String::new()));
+        assert_eq!(
+            run(&["--flag", "f", "--not-one"]),
+            (Some(0), "h1,h2,f\n".to_string(), String::new())
+        );
+    };
+
+    // sequential (no index yet)
+    check();
+
+    let mut idx_cmd = wrk.command("index");
+    idx_cmd.arg("data.csv");
+    wrk.assert_success(&mut idx_cmd);
+
+    // indexed
+    check();
+}
+
+#[test]
 fn search_json() {
     let wrk = Workdir::new("search_json");
     wrk.create("data.csv", data(true));

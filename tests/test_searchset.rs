@@ -245,6 +245,49 @@ fn searchset_json_total_matches_without_flag() {
 }
 
 #[test]
+fn searchset_indexed_no_data_rows() {
+    // regression: with an index, a CSV with only a header row returned early: no --json
+    // summary, no header row and exit code 0, unlike the same run without an index
+    let wrk = Workdir::new("searchset_indexed_no_data_rows");
+    wrk.create("data.csv", vec![svec!["h1", "h2"]]);
+    wrk.create("regexset.txt", regexset_file());
+
+    let run = |extra: &[&str]| {
+        let mut cmd = wrk.command("searchset");
+        cmd.args(["regexset.txt", "data.csv", "--jobs", "4"])
+            .args(extra);
+        let o = wrk.output(&mut cmd);
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    };
+    let check = || {
+        let summary = r#"{"rows_with_matches":0,"total_matches":0,"record_count":0}"#;
+        assert_eq!(
+            run(&["--json"]),
+            (Some(0), "h1,h2\n".to_string(), format!("{summary}\n"))
+        );
+        assert_eq!(run(&[]), (Some(1), "h1,h2\n".to_string(), String::new()));
+        assert_eq!(
+            run(&["--flag", "f", "--not-one"]),
+            (Some(0), "h1,h2,f\n".to_string(), String::new())
+        );
+    };
+
+    // sequential (no index yet)
+    check();
+
+    let mut idx_cmd = wrk.command("index");
+    idx_cmd.arg("data.csv");
+    wrk.assert_success(&mut idx_cmd);
+
+    // indexed
+    check();
+}
+
+#[test]
 fn searchset_json_total_matches_flag_invert_match() {
     // regression: with an index, --flag --invert-match reported 0 total_matches,
     // unlike the same run without an index

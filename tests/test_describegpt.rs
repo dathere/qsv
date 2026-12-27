@@ -5555,7 +5555,7 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
     };
     let good = query("SELECT", "{INPUT_TABLE_NAME}");
     let quoted = query("SELECT", "\"{INPUT_TABLE_NAME}\"");
-    let bad = query("SELEC", "{INPUT_TABLE_NAME}");
+    let bad = query("PICK", "{INPUT_TABLE_NAME}");
     let repaired = query("SELECT", "\"boston311-100\"");
 
     // `from boston311-100` in a literal isn't the table

@@ -170,11 +170,13 @@ struct SearchSetResult {
 // ChunkOutput is what each parallel worker sends back over the channel.
 // In --quick mode, `results` is empty and only `first_match_row` is populated.
 // In normal mode, `first_match_row` is None; `results` holds the rows the worker
-// retained for writing, and `match_row_count` is the worker's tally of matched rows.
+// retained for writing, `match_row_count` is the worker's tally of matched rows, and
+// `total_matches` is its tally of regex matches (only counted for --flag and --json).
 struct ChunkOutput {
     chunk_index:     usize,
     results:         Vec<SearchSetResult>,
     match_row_count: u64,
+    total_matches:   u64,
     first_match_row: Option<u64>,
 }
 
@@ -285,6 +287,9 @@ impl Args {
             true
         });
 
+        // --json reports total_matches, even without --flag
+        let count_matches = do_match_list || self.flag_json;
+
         if !rconfig.no_headers && !flag_quick {
             wtr.write_record(&headers)?;
         }
@@ -337,7 +342,7 @@ impl Args {
             }
             m = sel.select(&record).any(|f| {
                 matched = pattern.is_match(f);
-                if matched && do_match_list {
+                if matched && count_matches {
                     matches = pattern.matches(f).into_iter().collect();
                     total_matches += matches.len() as u64;
                     for j in &mut matches {
@@ -467,6 +472,9 @@ impl Args {
             true
         });
 
+        // --json reports total_matches, even without --flag
+        let count_matches = do_match_list || self.flag_json;
+
         // Decide whether non-matched rows must be retained by workers:
         //   - flag mode without --flag-matches-only: every row is written to the main output (with
         //     the flag column), so non-matched are needed.
@@ -557,6 +565,7 @@ impl Args {
                                     chunk_index,
                                     results: Vec::new(),
                                     match_row_count: 1,
+                                    total_matches: 0,
                                     first_match_row: Some(row_number),
                                 });
                             }
@@ -565,6 +574,7 @@ impl Args {
                             chunk_index,
                             results: Vec::new(),
                             match_row_count: 0,
+                            total_matches: 0,
                             first_match_row: None,
                         });
                     }
@@ -572,18 +582,20 @@ impl Args {
                     // Normal mode: only retain records that need to be written.
                     let mut results: Vec<SearchSetResult> = Vec::new();
                     let mut match_row_count: u64 = 0;
+                    let mut total_matches: u64 = 0;
                     for (row_number, record_result) in (start_row..).zip(it) {
                         let record = record_result?;
                         let mut match_list = Vec::with_capacity(pattern.len());
                         let row_matched = sel.select(&record).any(|f| {
                             let is_match = pattern.is_match(f);
-                            if is_match && do_match_list {
+                            if is_match && count_matches {
                                 for m in pattern.matches(f) {
                                     match_list.push(m + 1); // 1-based for human readability
                                 }
                             }
                             is_match
                         });
+                        total_matches += match_list.len() as u64;
                         let final_matched = if invert_match {
                             !row_matched
                         } else {
@@ -605,6 +617,7 @@ impl Args {
                         chunk_index,
                         results,
                         match_row_count,
+                        total_matches,
                         first_match_row: None,
                     })
                 })();
@@ -675,6 +688,7 @@ impl Args {
 
             while let Some(chunk) = pending.remove(&next_chunk) {
                 match_row_ctr += chunk.match_row_count;
+                total_matches += chunk.total_matches;
                 for result in chunk.results {
                     let mut record = result.record;
                     let matched = result.matched;
@@ -688,7 +702,6 @@ impl Args {
                             if self.flag_invert_match {
                                 matched_rows.as_bytes().to_vec()
                             } else {
-                                total_matches += match_list.len() as u64;
                                 // builds format!("{matched_rows};{match_list}")
                                 // without intermediate Vec allocation
                                 match_list_with_row.clear();

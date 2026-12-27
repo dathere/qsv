@@ -1216,72 +1216,16 @@ fn get_polars_plan(
 fn get_duckdb_plan(args: &Args, table_names: &[String]) -> CliResult<String> {
     let duckdb_path = get_duckdb_path()?;
 
-    // Register each input as views named after its table name and its _t_N alias, then
-    // EXPLAIN the query unchanged. Rewriting names in the SQL text instead turned qualified
-    // column references (`data.id`) into `read_csv_auto('...').id`, which DuckDB rejects.
-    let mut setup = String::new();
-    let mut registered: foldhash::HashSet<String> = foldhash::HashSet::default();
-    for (idx, input) in args.arg_input.iter().enumerate() {
-        let escaped = input.to_string_lossy().replace('\'', "''");
-        let skip = crate::config::duckdb_skip_arg(input);
-        for name in [table_names[idx].clone(), format!("_t_{}", idx + 1)] {
-            if registered.insert(name.to_ascii_lowercase()) {
-                let _ = write!(
-                    setup,
-                    r#"CREATE VIEW "{}" AS SELECT * FROM read_csv_auto('{escaped}'{skip}); "#,
-                    name.replace('"', "\"\"")
-                );
-            }
-        }
-    }
-
-    // A table name that isn't a plain identifier (`nyc-311`) only parses quoted. Callers such as
-    // describegpt substitute the bare file stem, so quote it, leaving literals and quoted names.
-    let mut odd_names: Vec<&String> = table_names
+    let inputs: Vec<(&str, &Path)> = table_names
         .iter()
-        .filter(|n| {
-            !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
+        .map(String::as_str)
+        .zip(args.arg_input.iter().map(PathBuf::as_path))
         .collect();
-    let query = if odd_names.is_empty() {
-        Cow::Borrowed(args.arg_sql.as_str())
-    } else {
-        odd_names.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        let alternatives = odd_names
-            .iter()
-            .map(|n| {
-                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-                let start = if word(n.chars().next()) { r"\b" } else { "" };
-                let end = if word(n.chars().last()) { r"\b" } else { "" };
-                format!("{start}{}{end}", regex::escape(n))
-            })
-            .collect::<Vec<_>>()
-            .join("|");
-        let re = regex::Regex::new(&format!(r#"'(?:[^']|'')*'|"(?:[^"]|"")*"|{alternatives}"#))
-            .map_err(|e| format!("Failed to compile DuckDB table-name regex: {e}"))?;
-        // only in table positions — after FROM/JOIN, or as a qualifier (`nyc-311.id`) — so a
-        // numeric stem (`2024.csv`) doesn't quote the literal in `WHERE year > 2024`
-        let sql = args.arg_sql.as_str();
-        re.replace_all(sql, |caps: &regex::Captures| {
-            let m = caps.get(0).unwrap();
-            let before = sql[..m.start()].trim_end().to_ascii_uppercase();
-            let is_table = ["FROM", "JOIN"].iter().any(|kw| {
-                before.strip_suffix(kw).is_some_and(|rest| {
-                    !rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-                })
-            }) || sql[m.end()..].strip_prefix('.').is_some_and(|rest| {
-                rest.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '"' | '*'))
-            });
-            if m.as_str().starts_with(['\'', '"']) || !is_table {
-                m.as_str().to_string()
-            } else {
-                format!(r#""{}""#, m.as_str().replace('"', "\"\""))
-            }
-        })
-    };
-
-    let explain_query = format!("{setup}EXPLAIN {query}");
+    let explain_query = format!(
+        "{}EXPLAIN {}",
+        crate::config::duckdb_views(&inputs),
+        crate::config::duckdb_quote_table_names(&args.arg_sql, table_names)
+    );
     let output = Command::new(duckdb_path)
         .arg("-csv")
         .arg("-c")

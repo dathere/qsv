@@ -15,23 +15,6 @@ use crate::{
     util::{self, print_status},
 };
 
-/// Escape a string for safe usage as a SQL **string literal** (i.e. inside
-/// `'…'`). Do not use for identifiers — those need a separate escape that
-/// doubles `"` inside `"…"`.
-///
-/// - Single quotes are escaped by doubling (`'` → `''`), per the SQL standard.
-/// - Backslashes are doubled (`\` → `\\`) — non-standard but matches `DuckDB` and prevents C-style
-///   escape injection. Must be applied first.
-/// - Newline, CR, and null byte are replaced with their `\n` / `\r` / `\0` escape-sequence
-///   spellings.
-pub(super) fn escape_sql_string(s: &str) -> String {
-    s.replace('\\', "\\\\") // Backslash must be first!
-        .replace('\'', "''")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\0', "\\0")
-}
-
 /// Extract the header row plus the first 10 data rows from a CSV file.
 /// Used to show the LLM a tiny sample of its own SQL query's result.
 pub(super) fn extract_sql_sample(csv_path: &Path) -> CliResult<String> {
@@ -176,17 +159,30 @@ fn table_ref_regex(name: &str) -> regex::Regex {
     .expect("Invalid table-name regex")
 }
 
-/// Rewrite LLM-generated SQL so that `scoresql` can plan it, naming the input by its quoted file
-/// stem. In `DuckDB` mode, that includes the `read_csv_auto` calls the guidance asks for, as their
-/// argument is a placeholder and not a path. `scoresql` registers the stem as a view.
-pub(super) fn to_scoring_sql(sql: &str, file_stem: &str, use_duckdb: bool) -> String {
-    let table_name = quote_table_name(file_stem);
-    let sql = if use_duckdb {
-        READ_CSV_AUTO_REGEX.replace_all(sql, INPUT_TABLE_NAME)
+/// The input as it's named in the SQL that `scoresql` plans: its quoted file stem. In `DuckDB`
+/// mode it's schema-qualified, so that a CTE named after the file can't shadow it.
+pub(super) fn input_table_ref(file_stem: &str, use_duckdb: bool) -> String {
+    let quoted = quote_table_name(file_stem);
+    if use_duckdb {
+        format!("main.{quoted}")
     } else {
-        std::borrow::Cow::Borrowed(sql)
-    };
-    unquote_table_placeholder(&sql).replace(INPUT_TABLE_NAME, &table_name)
+        quoted
+    }
+}
+
+/// Rewrite LLM-generated SQL so that `scoresql` can plan it, naming the input as
+/// `input_table_ref` does. In `DuckDB` mode, that includes the `read_csv_auto` calls the guidance
+/// asks for, as their argument is a placeholder and not a path, and the result is also the SQL to
+/// run.
+pub(super) fn to_scoring_sql(sql: &str, file_stem: &str, use_duckdb: bool) -> String {
+    let table_ref = input_table_ref(file_stem, use_duckdb);
+    if use_duckdb {
+        let sql = READ_CSV_AUTO_REGEX.replace_all(sql, INPUT_TABLE_NAME);
+        let sql = unquote_table_placeholder(&sql).replace(INPUT_TABLE_NAME, &table_ref);
+        crate::config::duckdb_quote_table_names(&sql, &[file_stem.to_string()]).into_owned()
+    } else {
+        unquote_table_placeholder(sql).replace(INPUT_TABLE_NAME, &table_ref)
+    }
 }
 
 /// Drop quotes that the LLM put around `{INPUT_TABLE_NAME}`, as what replaces it brings its own.

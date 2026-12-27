@@ -86,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A retried query that quoted the table name (`FROM "data"`) kept the closing quote and failed with a syntax error, in both Polars and DuckDB mode.
   - Queries on files whose names need quoting, such as `boston311-100.csv`, failed validation in Polars mode, so a good query was sent back to the LLM for repair.
   - With DuckDB, the `read_csv_auto` queries that the LLM is told to write always failed validation, which cost an LLM call per query.
+  - With DuckDB, a query is now run with the same tables and quoting that it was scored with. A query that passed scoring could still fail if it used `_t_1`, or the file name as a column qualifier.
+  - With DuckDB, a file whose path contains a backslash can be queried.
   - With DuckDB, a retried query that named a CTE after the input file (`WITH data AS (... FROM data WHERE ...)` on `data.csv`) read the whole file instead of the CTE, and returned wrong results without an error.
   - `qsvdp` no longer tries to score queries, as it has no `scoresql` command. Every query cost three LLM calls for repairs that could never pass.
 - `apply operations currencytonum` no longer drops the sign of a negative amount when the `-` or `(` starts the cell, or is separated from the number by at most a currency symbol and spaces. In the default mode, `-$5.00`, `(£5)`, `$(5.00)` and `USD -$5.00` came out as `5.00` instead of `-5.00`; `--formatstr strict` was not affected. A bare `(5.00)` now becomes `-5.00` too. Other hyphens and parentheses, as in `pre-tax $5` and `(Refund) $5`, are still not treated as a sign ([#5254](https://github.com/dathere/qsv/pull/5254)).

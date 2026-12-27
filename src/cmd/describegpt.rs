@@ -694,9 +694,9 @@ use dictionary::{
     parse_llm_dictionary_response_quiet, parse_stats_csv,
 };
 use duckdb_sql::{
-    build_score_refinement_prompt, escape_sql_string, extract_sql_sample, handle_sql_error,
-    quote_table_name, restore_table_placeholder, run_duckdb_query, score_sql_query,
-    should_use_duckdb, to_scoring_sql, unquote_table_placeholder,
+    build_score_refinement_prompt, extract_sql_sample, handle_sql_error, input_table_ref,
+    restore_table_placeholder, run_duckdb_query, score_sql_query, should_use_duckdb,
+    to_scoring_sql, unquote_table_placeholder,
 };
 use session::{
     SessionMessage, SessionState, apply_sliding_window, check_message_relevance, load_session,
@@ -4830,15 +4830,13 @@ fn format_phase_markdown(
         formatted_output = {
             let input_path = args.arg_input.as_deref().unwrap_or("input.csv");
             if READ_CSV_AUTO_REGEX.is_match(&formatted_output) {
-                let escaped_path = escape_sql_string(input_path);
                 READ_CSV_AUTO_REGEX
                     .replace_all(
                         &formatted_output,
                         // a path can contain `$`
-                        regex::NoExpand(&format!(
-                            "read_csv_auto('{escaped_path}', strict_mode=false{})",
-                            crate::config::duckdb_skip_arg(Path::new(input_path))
-                        )),
+                        regex::NoExpand(&crate::config::duckdb_read_csv_call(Path::new(
+                            input_path,
+                        ))),
                     )
                     .into_owned()
             } else {
@@ -5733,10 +5731,9 @@ fn execute_sql_query_phase(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("input");
-        let table_name = quote_table_name(file_stem);
-        // DuckDB execution has a view named after the stem, so a repair runs as it was scored.
-        // Putting the placeholder back would also replace references to a CTE named after the
-        // stem, silently bypassing its filters.
+        let table_name = input_table_ref(file_stem, use_duckdb);
+        // DuckDB runs a repair as it was scored. Putting the placeholder back would also replace
+        // references to a CTE named after the stem, silently bypassing its filters.
         let to_candidate_sql = |scoring_sql: &str| {
             if use_duckdb {
                 scoring_sql.to_string()
@@ -5873,24 +5870,14 @@ fn execute_sql_query_phase(
     }
 
     if should_use_duckdb() {
-        // For DuckDB, replace {INPUT_TABLE_NAME} with a read_csv_auto call
-        // Escape single quotes in path to prevent SQL injection
-        let escaped_path = escape_sql_string(input_path);
-        let read_csv_call = format!(
-            "read_csv_auto('{escaped_path}', strict_mode=false{})",
-            crate::config::duckdb_skip_arg(Path::new(input_path))
-        );
-        sql_query = READ_CSV_AUTO_REGEX
-            .replace_all(&sql_query, INPUT_TABLE_NAME)
-            .replace(INPUT_TABLE_NAME, &read_csv_call);
-        // The LLM may also use the file stem as the table name, which scoresql has a view for
         let file_stem = Path::new(input_path)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("input");
+        sql_query = to_scoring_sql(&sql_query, file_stem, true);
         let query_with_view = format!(
-            "CREATE VIEW {} AS SELECT * FROM {read_csv_call};\n{sql_query}",
-            quote_table_name(file_stem)
+            "{}\n{sql_query}",
+            crate::config::duckdb_views(&[(file_stem, Path::new(input_path))])
         );
         log::debug!("DuckDB SQL query:\n{query_with_view}");
 
@@ -8089,7 +8076,7 @@ mod tests {
             );
             assert_eq!(restore_table_placeholder(&scoring, stem), template);
         }
-        assert_eq!(quote_table_name(r#"a"b"#), r#""a""b""#);
+        assert_eq!(input_table_ref(r#"a"b"#, false), r#""a""b""#);
         let scoring = to_scoring_sql(template, r#"a"b"#, false);
         assert_eq!(restore_table_placeholder(&scoring, r#"a"b"#), template);
     }
@@ -8150,12 +8137,19 @@ mod tests {
         ] {
             let sql = format!("SELECT 1\nFROM {call}\nWHERE x");
             let scoring = to_scoring_sql(&sql, "a-b", true);
-            assert_eq!(scoring, "SELECT 1\nFROM \"a-b\"\nWHERE x");
-            assert_eq!(
-                restore_table_placeholder(&scoring, "a-b"),
-                "SELECT 1\nFROM {INPUT_TABLE_NAME}\nWHERE x"
-            );
+            assert_eq!(scoring, "SELECT 1\nFROM main.\"a-b\"\nWHERE x");
+            // it's applied again to the query to run
+            assert_eq!(to_scoring_sql(&scoring, "a-b", true), scoring);
         }
+        // a bare name that needs quoting is quoted, but may be a CTE's if it doesn't
+        assert_eq!(
+            to_scoring_sql("SELECT a-b.x FROM a-b WHERE y <> 'from a-b'", "a-b", true),
+            r#"SELECT "a-b".x FROM "a-b" WHERE y <> 'from a-b'"#
+        );
+        assert_eq!(
+            to_scoring_sql("SELECT x FROM data", "data", true),
+            "SELECT x FROM data"
+        );
     }
 
     /// A Data Dictionary is a SHARED artifact, so its provenance command line must not disclose

@@ -220,8 +220,9 @@ frequency options:
     --vis-whitespace        Visualize whitespace characters in the output. See
                             https://github.com/dathere/qsv/wiki/Aggregation-and-Statistics#whitespace-markers
                             for the list of whitespace markers.
-    -j, --jobs <arg>        The number of jobs to run in parallel when the given CSV data has
-                            an index. Note that a file handle is opened for each job.
+    -j, --jobs <arg>        The number of jobs to run in parallel. Counting rows in parallel
+                            also needs an index, and opens a file handle for each job.
+                            Without an index, only ranking the counted columns is parallel.
                             When not set, defaults to the number of CPUs detected.
 
                             FREQUENCY CACHE OPTIONS:

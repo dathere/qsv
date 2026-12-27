@@ -123,7 +123,7 @@ qsv frequency --help
 | &nbsp;`‑‑stats‑filter`&nbsp; | string | Filter columns based on their statistics using a Luau expression. Columns where the expression evaluates to `true` are EXCLUDED. Available fields: field, type, is_ascii, cardinality, nullcount, sum, min, max, range, sort_order, min_length, max_length, mean, stddev, variance, cv, sparsity, q1, q2_median, q3, iqr, mad, skewness, mode, antimode, n_negative, n_zero, n_positive, etc. e.g. "nullcount > 1000" - exclude columns with many nulls "type == 'Float'" - exclude Float columns "cardinality > 500 and nullcount > 0" - compound expression Requires stats cache and the "luau" feature. |  |
 | &nbsp;`‑‑all‑unique‑text`&nbsp; | string | The text to use for the "&lt;ALL_UNIQUE&gt;" category. | `<ALL_UNIQUE>` |
 | &nbsp;`‑‑vis‑whitespace`&nbsp; | flag | Visualize whitespace characters in the output. See <https://github.com/dathere/qsv/wiki/Aggregation-and-Statistics#whitespace-markers> for the list of whitespace markers. |  |
-| &nbsp;`‑j,`<br>`‑‑jobs`&nbsp; | integer | The number of jobs to run in parallel when the given CSV data has an index. Note that a file handle is opened for each job. When not set, defaults to the number of CPUs detected. |  |
+| &nbsp;`‑j,`<br>`‑‑jobs`&nbsp; | integer | The number of jobs to run in parallel. Counting rows in parallel also needs an index, and opens a file handle for each job. Without an index, only ranking the counted columns is parallel. When not set, defaults to the number of CPUs detected. |  |
 
 <a name="frequency-cache-options"></a>
 

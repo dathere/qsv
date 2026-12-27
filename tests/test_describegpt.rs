@@ -5564,15 +5564,19 @@ fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
     let retry_all = ["--score-max-retries", "2", "--score-threshold", "101"];
 
     // the first call is for the dictionary
-    for (answers, score_args, expected_calls, expected_sum) in [
+    let mut cases = vec![
         (vec![&good], &defaults[..], 2, 3),
         (vec![&literal], &defaults, 2, 1),
         (vec![&quoted], &defaults, 2, 3),
         (vec![&quoted], &["--no-score-sql"], 2, 3),
-        (vec![&bad, &repaired], &defaults, 3, 3),
+    ];
+    // qsvdp has no scoresql, so it doesn't ask for repairs
+    if cfg!(feature = "feature_capable") {
+        cases.push((vec![&bad, &repaired], &defaults, 3, 3));
         // the repair that scored is run, although the refinement after it is invalid
-        (vec![&bad, &repaired, &bad], &retry_all, 4, 3),
-    ] {
+        cases.push((vec![&bad, &repaired, &bad], &retry_all, 4, 3));
+    }
+    for (answers, score_args, expected_calls, expected_sum) in cases {
         let (base_url, answer, calls) = start_llm_mock();
         let answers: Vec<&str> = answers.into_iter().map(String::as_str).collect();
         *answer.lock().unwrap() = format!(

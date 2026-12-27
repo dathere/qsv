@@ -5708,11 +5708,10 @@ fn execute_sql_query_phase(
     sql_query = unquote_table_placeholder(&sql_query);
 
     // Score SQL before execution (enabled by default, disable with --no-score-sql)
-    // When polars feature is disabled, scoresql only works with --duckdb
-    #[cfg(feature = "polars")]
-    let can_score = !args.flag_no_score_sql;
-    #[cfg(not(feature = "polars"))]
-    let can_score = !args.flag_no_score_sql && should_use_duckdb();
+    // Only in builds that have the scoresql command, which qsvdp doesn't. Without it, every attempt
+    // fails and costs an LLM call.
+    let can_score =
+        cfg!(all(feature = "polars", feature = "feature_capable")) && !args.flag_no_score_sql;
 
     if can_score {
         let use_duckdb = should_use_duckdb();

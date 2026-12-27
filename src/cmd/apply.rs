@@ -1647,11 +1647,25 @@ fn apply_operations(
                         if let Some(numparts) = numparts_re.find(cell) {
                             // use the same workaround as above to handle 3 decimal places
                             let numparts_str = numparts.as_str();
-                            let numparts_val = if fract_3digits.is_match(numparts_str) {
+                            let mut numparts_val = if fract_3digits.is_match(numparts_str) {
                                 format!("{numparts_str}0")
                             } else {
                                 numparts_str.to_string()
                             };
+
+                            // the regex only sees a '-' right before the digits, so for cells
+                            // like "-$5", "(£5)", "$(5)" & "USD -$5", reuse the sign parsed above
+                            // ƒ is listed separately as Unicode classifies it as a letter, not
+                            // \p{Sc}
+                            let sign_before_num_re: &'static Regex =
+                                regex_oncelock!(r"[-(]\s*[\p{Sc}ƒ]?\s*$");
+                            if (cell.trim_start().starts_with(['-', '('])
+                                || sign_before_num_re.is_match(&cell[..numparts.start()]))
+                                && *currency_val.value() < 0.into()
+                                && !numparts_val.starts_with('-')
+                            {
+                                numparts_val.insert(0, '-');
+                            }
 
                             if let Ok(extracted_currency) = Currency::from_str(&numparts_val) {
                                 *cell = coins_to_decimal(extracted_currency.value());

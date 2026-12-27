@@ -2153,6 +2153,29 @@ fn apply_ops_currencytonum() {
             // negative sub-dollar amounts - https://github.com/dathere/qsv/issues/4483
             svec!["-0.23"],
             svec!["-0.05"],
+            // negative sign or accounting parentheses before the currency symbol
+            svec!["-$5.00"],
+            svec!["-$1,234.56"],
+            svec!["-$1.234"],
+            svec!["- £5"],
+            svec!["(£5)"],
+            svec!["($1,234.56)"],
+            svec!["(5.00)"],
+            svec!["$(5.00)"],
+            svec!["USD (5.00)"],
+            svec!["  -$5"],
+            svec!["USD -$5.00"],
+            svec!["CAD ($5.00)"],
+            svec!["US ($1,234.56)"],
+            svec!["$ - 5"],
+            svec!["AWG -ƒ5"],
+            svec!["AWG (ƒ5)"],
+            // only one sign is applied, and other hyphens & parentheses are not a sign
+            svec!["$-5"],
+            svec!["-$-5"],
+            svec!["-$0.00"],
+            svec!["pre-tax $5"],
+            svec!["(Refund) $5"],
         ],
     );
     let mut cmd = wrk.command("apply");
@@ -2208,6 +2231,27 @@ fn apply_ops_currencytonum() {
         svec!["-1.00"],
         svec!["-0.23"],
         svec!["-0.05"],
+        svec!["-5.00"],
+        svec!["-1234.56"],
+        svec!["-1.23"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-1234.56"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-1234.56"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["-5.00"],
+        svec!["0.00"],
+        svec!["5.00"],
+        svec!["5.00"],
     ];
     assert_eq!(got, expected);
 }
@@ -2269,6 +2313,9 @@ fn apply_ops_currencytonum_strict() {
             // negative sub-dollar amounts - https://github.com/dathere/qsv/issues/4483
             svec!["$-0.23"],
             svec!["$-0.05"],
+            // negative sign or accounting parentheses before the currency symbol
+            svec!["-$5.00"],
+            svec!["(£5)"],
         ],
     );
     let mut cmd = wrk.command("apply");
@@ -2326,6 +2373,8 @@ fn apply_ops_currencytonum_strict() {
         svec!["-1.00"],
         svec!["-0.23"],
         svec!["-0.05"],
+        svec!["-5.00"],
+        svec!["-5.00"],
     ];
     assert_eq!(got, expected);
 }

@@ -1654,9 +1654,11 @@ fn apply_operations(
                             };
 
                             // the regex only sees a '-' right before the digits, so for cells
-                            // like "-$5", "(£5)" & "$(5)", reuse the sign parsed above
+                            // like "-$5", "(£5)", "$(5)" & "USD -$5", reuse the sign parsed above
+                            let sign_before_num_re: &'static Regex =
+                                regex_oncelock!(r"[-(]\s*\p{Sc}?\s*$");
                             if (cell.trim_start().starts_with(['-', '('])
-                                || cell[..numparts.start()].trim_end().ends_with('('))
+                                || sign_before_num_re.is_match(&cell[..numparts.start()]))
                                 && *currency_val.value() < 0.into()
                                 && !numparts_val.starts_with('-')
                             {

@@ -1647,8 +1647,9 @@ fn apply_operations(
                         if let Some(numparts) = numparts_re.find(cell) {
                             // the regex starts at a digit, so for cells like "$.50", include the
                             // decimal point. The '.' in "Rs.500" & "S/.50" is part of the symbol
-                            let leading_decimal_re: &'static Regex =
-                                regex_oncelock!(r"(?:^|[^\p{L}\d/.,]|ƒ|\b[A-Z]{3})[.,]$");
+                            let leading_decimal_re: &'static Regex = regex_oncelock!(
+                                r"(?:^|[^\p{L}\d/.,]|ƒ|\b[A-Z]{3})\.$|(?:^|[^\d.,]),$"
+                            );
                             let num_start =
                                 if leading_decimal_re.is_match(&cell[..numparts.start()]) {
                                     numparts.start() - 1

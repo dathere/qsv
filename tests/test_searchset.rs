@@ -211,6 +211,65 @@ fn searchset_indexed_parallel_quick_json() {
     );
 }
 
+fn searchset_json_summary(wrk: &Workdir, extra: &[&str]) -> String {
+    let mut cmd = wrk.command("searchset");
+    cmd.args(["regexset.txt", "data.csv", "--json"]).args(extra);
+    wrk.stderr_on_success(&mut cmd).trim().to_string()
+}
+
+#[test]
+fn searchset_json_total_matches_without_flag() {
+    // regression: total_matches was always 0 unless --flag was also given
+    let wrk = Workdir::new("searchset_json_total_matches_without_flag");
+    wrk.create("data.csv", data(true));
+    wrk.create("regexset.txt", regexset_file());
+
+    // "foobar" matches both ^foo and bar$, so there are more matches than matching rows
+    let expected = r#"{"rows_with_matches":3,"total_matches":5,"record_count":6}"#;
+
+    // sequential (no index yet)
+    assert_eq!(searchset_json_summary(&wrk, &[]), expected);
+    assert_eq!(searchset_json_summary(&wrk, &["--flag", "f"]), expected);
+
+    let mut idx_cmd = wrk.command("index");
+    idx_cmd.arg("data.csv");
+    wrk.assert_success(&mut idx_cmd);
+
+    // parallel
+    let jobs = ["--jobs", "4"];
+    assert_eq!(searchset_json_summary(&wrk, &jobs), expected);
+    assert_eq!(
+        searchset_json_summary(&wrk, &[&jobs[..], &["--flag", "f"]].concat()),
+        expected
+    );
+}
+
+#[test]
+fn searchset_json_total_matches_flag_invert_match() {
+    // regression: with an index, --flag --invert-match reported 0 total_matches,
+    // unlike the same run without an index
+    let wrk = Workdir::new("searchset_json_total_matches_flag_invert_match");
+    wrk.create("data.csv", data(true));
+    wrk.create(
+        "regexset.txt",
+        vec![svec!["^foo"], svec!["bar$"], svec!["oob"]],
+    );
+
+    // 2 rows match all 3 regexes, and the 4 other rows are written
+    let expected = r#"{"rows_with_matches":4,"total_matches":6,"record_count":6}"#;
+    let args = ["--flag", "f", "--invert-match", "--jobs", "4"];
+
+    // sequential (no index yet)
+    assert_eq!(searchset_json_summary(&wrk, &args), expected);
+
+    let mut idx_cmd = wrk.command("index");
+    idx_cmd.arg("data.csv");
+    wrk.assert_success(&mut idx_cmd);
+
+    // parallel
+    assert_eq!(searchset_json_summary(&wrk, &args), expected);
+}
+
 #[test]
 fn searchset_indexed_parallel_invert_match() {
     // covers: the parallel filter-mode optimization that drops non-matched

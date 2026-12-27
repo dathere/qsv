@@ -73,9 +73,11 @@ searchset options:
                                Suppressed by --quiet. Ignored if --json is enabled.
     -j, --json                 Return number of matches, number of rows with matches,
                                and number of rows to stderr in JSON format.
+                               total_matches is the number of regexes that matched,
+                               counting only the first matching field of each row.
                                With --invert-match, rows_with_matches counts the rows
-                               that did not match, while total_matches still counts the
-                               regex matches in the rows that did.
+                               that did not match, while total_matches still counts
+                               the regexes that matched in the other rows.
     --size-limit <mb>          Set the approximate size limit (MB) of the compiled
                                regular expression. If the compiled expression exceeds this 
                                number, then a compilation error is returned.

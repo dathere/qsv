@@ -64,7 +64,7 @@
       {
         "flag": "--json",
         "type": "flag",
-        "description": "Return number of matches, number of rows with matches, and number of rows to stderr in JSON format. With --invert-match, rows_with_matches counts the rows that did not match, while total_matches still counts the regex matches in the rows that did."
+        "description": "Return number of matches, number of rows with matches, and number of rows to stderr in JSON format. total_matches is the number of regexes that matched, counting only the first matching field of each row. With --invert-match, rows_with_matches counts the rows that did not match, while total_matches still counts the regexes that matched in the other rows."
       },
       {
         "flag": "--literal",

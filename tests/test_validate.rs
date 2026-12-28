@@ -5833,6 +5833,62 @@ Valid JSON Schema.
 }
 
 #[test]
+fn validate_schema_subcommand_warns_about_nullable_columns() {
+    // `qsv schema` marks columns with empty cells as nullable and every column as required. Rows
+    // with an empty cell can pass, so "No row can pass" would be wrong here.
+    let wrk = Workdir::new("validate_schema_subcommand_warns_about_nullable_columns");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["age", "zip", "empty", "ok"],
+            "properties": {
+                "age": { "type": ["integer", "null"], "minimum": 100, "maximum": 10 },
+                "zip": { "type": ["string", "null"], "maxLength": 4, "enum": [null, "10001"] },
+                "empty": { "type": ["null"] },
+                "ok": { "type": ["integer", "null"], "minimum": 1, "enum": [null, 1, 2] }
+            }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json");
+    assert_eq!(
+        wrk.stderr_on_success(&mut cmd),
+        r#"Only empty cells can satisfy "/properties/age". Check "minimum", "maximum".
+Only empty cells can satisfy "/properties/zip". Check "type", "enum", "maxLength".
+Valid JSON Schema.
+"#
+    );
+}
+
+#[test]
+fn validate_schema_subcommand_warns_without_root_type() {
+    // rows are always objects, so this rejects every one of them even though it accepts `1`
+    let wrk = Workdir::new("validate_schema_subcommand_warns_without_root_type");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "required": ["age"],
+            "properties": {
+                "age": { "type": "integer", "minimum": 100, "maximum": 10 },
+                "score": { "type": "number", "anyOf": [{ "minimum": 0 }, { "maximum": 100 }] }
+            }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json");
+    assert_eq!(
+        wrk.stderr_on_success(&mut cmd),
+        r#"No row can pass this JSON Schema. Check "properties", "required".
+No value can satisfy "/properties/age". Check "minimum", "maximum".
+These rules accept every value, so they check nothing: "/properties/score/anyOf".
+Valid JSON Schema.
+"#
+    );
+}
+
+#[test]
 fn validate_schema_subcommand_no_warnings_for_deliberate_rules() {
     // `false` forbids on purpose, `true`/`[]` spell out defaults, and qsv's own keywords and
     // formats do check values
@@ -5899,4 +5955,28 @@ fn validate_pattern_word_boundary_is_ascii() {
     wrk.output(&mut cmd);
     let valid: Vec<Vec<String>> = wrk.read_csv("data.csv.valid");
     assert_eq!(valid, vec![svec!["café"]]);
+}
+
+#[test]
+fn validate_pattern_properties_non_word_boundary_is_ascii() {
+    // `\B` in a patternProperties name matches the column `cafe`, but no longer `café`
+    let wrk = Workdir::new("validate_pattern_properties_non_word_boundary_is_ascii").flexible(true);
+    wrk.create(
+        "data.csv",
+        vec![svec!["café", "cafe"], svec!["y", "x"], svec!["x", "y"]],
+    );
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "patternProperties": { "^caf\\B": { "const": "x" } }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv").arg("schema.json");
+    wrk.output(&mut cmd);
+    let valid: Vec<Vec<String>> = wrk.read_csv("data.csv.valid");
+    assert_eq!(valid, vec![svec!["y", "x"]]);
 }

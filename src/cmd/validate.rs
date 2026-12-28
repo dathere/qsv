@@ -167,6 +167,7 @@ The schema is compiled with the same options as JSON Schema validation mode, so 
 It also warns about rules that are valid but probably mistakes. The exit code stays 0:
   * rules that no value can satisfy, such as a minimum above the maximum, or an enum whose
     values are all longer than maxLength. If the column is required, no row can pass.
+    If the column allows empty cells, only those can pass.
   * rules that accept every value, such as "minLength": 0 or "pattern": ".*".
 Use --quiet to turn these warnings off.
 
@@ -387,7 +388,7 @@ Common options:
 "#;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     fmt::Write as _,
     fs::File,
@@ -1874,20 +1875,16 @@ fn regex_options(args: &Args) -> PatternOptions<Regex> {
 /// Warnings for the parts of a valid JSON Schema that no value can satisfy, and for the rules
 /// that accept every value. Advisory: a schema that can't be analyzed gives no warnings.
 fn lint_schema(args: &Args, schema: &Value) -> Vec<String> {
-    let mut options = canonical::options()
-        .should_validate_formats(!args.flag_no_format_validation)
-        .should_ignore_unknown_formats(true)
-        .with_custom_format("currency");
-    if args.flag_offline {
-        options = options.offline();
+    // a CSV row is always an object, so a schema that leaves that out can still reject every row
+    let mut schema = schema.clone();
+    let adds_type = schema.get("type").is_none();
+    if let Some(root) = schema.as_object_mut()
+        && adds_type
+    {
+        root.insert("type".to_string(), json!("object"));
     }
-    options = if args.flag_fancy_regex {
-        options.with_pattern_options(fancy_regex_options(args))
-    } else {
-        options.with_pattern_options(regex_options(args))
-    };
 
-    let prepared = match options.prepare(schema) {
+    let prepared = match lint_options(args).prepare(&schema) {
         Ok(prepared) => prepared,
         Err(e) => {
             debug!("cannot lint JSON Schema: {e}");
@@ -1896,42 +1893,49 @@ fn lint_schema(args: &Args, schema: &Value) -> Vec<String> {
     };
 
     let mut warnings = Vec::new();
-    match prepared.unsatisfiable() {
-        Ok(unsatisfiable) => {
-            for (pointer, reason) in &unsatisfiable {
-                let causes = match reason {
-                    // `false` is how a schema forbids something on purpose
-                    UnsatisfiableReason::Literal => continue,
-                    UnsatisfiableReason::Empty(cause) => std::slice::from_ref(cause),
-                    UnsatisfiableReason::Conflict(causes) => causes.as_slice(),
-                };
-                let causes = causes
-                    .iter()
-                    .map(|cause| describe_cause(cause, pointer))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                warnings.push(if pointer.is_empty() {
-                    format!("No row can pass this JSON Schema. Check {causes}.")
-                } else {
-                    format!("No value can satisfy \"{pointer}\". Check {causes}.")
-                });
-            }
-        },
-        Err(e) => debug!("cannot lint JSON Schema: {e}"),
+    let dead = dead_rules(&prepared);
+    for (pointer, causes) in &dead {
+        warnings.push(if pointer.is_empty() {
+            let causes = if adds_type {
+                causes.replacen("\"type\", ", "", 1)
+            } else {
+                causes.clone()
+            };
+            format!("No row can pass this JSON Schema. Check {causes}.")
+        } else {
+            format!("No value can satisfy \"{pointer}\". Check {causes}.")
+        });
     }
 
-    // Only keywords holding a number or a string: `additionalProperties: true`, `required: []`
-    // and `uniqueItems: false` spell out a default on purpose. An unknown `format` is an error
-    // already, and --no-format-validation turns the known ones off.
+    // An empty cell is null, which numeric and string rules accept, so a nullable column hides
+    // rules that reject every other value. The rest of this schema's verdicts mean nothing, as
+    // rows with empty cells can pass.
+    if let Some(non_null_schema) = without_nullable_columns(&schema)
+        && let Ok(prepared) = lint_options(args).prepare(&non_null_schema)
+    {
+        for (pointer, causes) in dead_rules(&prepared) {
+            if pointer.starts_with("/properties/") && !dead.contains_key(&pointer) {
+                warnings.push(format!(
+                    "Only empty cells can satisfy \"{pointer}\". Check {causes}."
+                ));
+            }
+        }
+    }
+
+    // Only `anyOf` and keywords holding a number or a string: `additionalProperties: true`,
+    // `required: []` and `uniqueItems: false` spell out a default on purpose. An unknown `format`
+    // is an error already, and --no-format-validation turns the known ones off.
     let no_ops = prepared
         .always_valid()
         .keywords
         .into_iter()
         .filter(|pointer| {
             !pointer.ends_with("/format")
-                && schema
-                    .pointer(pointer)
-                    .is_some_and(|value| value.is_number() || value.is_string())
+                && schema.pointer(pointer).is_some_and(|value| {
+                    value.is_number()
+                        || value.is_string()
+                        || (value.is_array() && pointer.ends_with("/anyOf"))
+                })
         })
         .map(|pointer| format!("\"{pointer}\""))
         .collect::<Vec<_>>();
@@ -1942,6 +1946,67 @@ fn lint_schema(args: &Args, schema: &Value) -> Vec<String> {
         ));
     }
     warnings
+}
+
+/// The canonicalization counterpart of `validator_options`.
+fn lint_options(args: &Args) -> canonical::CanonicalizeOptions<'static> {
+    let mut options = canonical::options()
+        .should_validate_formats(!args.flag_no_format_validation)
+        .should_ignore_unknown_formats(true)
+        .with_custom_format("currency");
+    if args.flag_offline {
+        options = options.offline();
+    }
+    if args.flag_fancy_regex {
+        options.with_pattern_options(fancy_regex_options(args))
+    } else {
+        options.with_pattern_options(regex_options(args))
+    }
+}
+
+/// `schema` with "null" taken out of the types of its columns, or None if no column has it
+/// beside another type.
+fn without_nullable_columns(schema: &Value) -> Option<Value> {
+    let mut schema = schema.clone();
+    let mut changed = false;
+    for column in schema.get_mut("properties")?.as_object_mut()?.values_mut() {
+        if let Some(types) = column.get_mut("type").and_then(Value::as_array_mut)
+            && types.len() > 1
+        {
+            let before = types.len();
+            types.retain(|name| name != "null");
+            changed |= types.len() < before;
+        }
+    }
+    changed.then_some(schema)
+}
+
+/// The subschemas no value can satisfy, by JSON Pointer, each with the keywords to check.
+fn dead_rules(prepared: &canonical::PreparedDocument) -> BTreeMap<String, String> {
+    let unsatisfiable = match prepared.unsatisfiable() {
+        Ok(unsatisfiable) => unsatisfiable,
+        Err(e) => {
+            debug!("cannot lint JSON Schema: {e}");
+            return BTreeMap::new();
+        },
+    };
+    unsatisfiable
+        .into_iter()
+        .filter_map(|(pointer, reason)| {
+            let causes = match &reason {
+                // `false` is how a schema forbids something on purpose
+                UnsatisfiableReason::Literal => return None,
+                UnsatisfiableReason::Empty(cause) => std::slice::from_ref(cause),
+                UnsatisfiableReason::Conflict(causes) => causes.as_slice(),
+            };
+            let causes = causes
+                .iter()
+                .map(|cause| describe_cause(cause, &pointer))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some((pointer, causes))
+        })
+        .collect()
 }
 
 /// The keywords of `cause`, with where they are if that isn't `pointer`.

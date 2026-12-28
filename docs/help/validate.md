@@ -180,8 +180,8 @@ The schema is compiled with the same options as JSON Schema validation mode, so 
 
 It also warns about rules that are valid but probably mistakes. The exit code stays 0:  
 * rules that no value can satisfy, such as a minimum above the maximum, or an enum whose
-values are all longer than maxLength. If the column is required, no row can pass.
-If the column allows empty cells, only those can pass.
+values are all longer than maxLength. If the column allows empty cells, only those
+can pass. If it doesn't and the column is required, no row can pass.
 * rules that accept every value, such as "minLength": 0 or "pattern": ".*".
 Use --quiet to turn these warnings off.
 

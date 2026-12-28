@@ -1089,10 +1089,36 @@ fn sample_systematic_with_headers_random_with_seed() {
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![
         svec!["Header1", "Header2"],
-        svec!["5", "e"],
-        svec!["9", "i"],
+        svec!["4", "d"],
+        svec!["8", "h"],
     ];
     assert_eq!(got, expected);
+}
+
+#[test]
+fn sample_systematic_random_starts_at_any_record_in_the_interval() {
+    let wrk = Workdir::new("sample_systematic_random_starts_at_any_record_in_the_interval");
+    let mut rows = vec![svec!["id"]];
+    rows.extend((1..=100).map(|i| vec![i.to_string()]));
+    wrk.create("in.csv", rows);
+
+    let mut starts = std::collections::BTreeSet::new();
+    for seed in 1..=40 {
+        let mut cmd = wrk.command("sample");
+        cmd.args(["--systematic", "random", "--seed", &seed.to_string()])
+            .args(["10", "in.csv"]);
+
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let ids: Vec<usize> = got[1..].iter().map(|r| r[0].parse().unwrap()).collect();
+
+        let start = ids[0];
+        assert!((1..=10).contains(&start), "seed {seed}: starts at {start}");
+        let expected: Vec<usize> = (start..=100).step_by(10).collect();
+        assert_eq!(ids, expected, "seed {seed}");
+        starts.insert(start);
+    }
+
+    assert!(starts.len() > 5, "too few distinct starts: {starts:?}");
 }
 
 #[test]

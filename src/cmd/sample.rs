@@ -1556,9 +1556,8 @@ fn sample_indices<F>(
 where
     F: FnMut(usize) -> CliResult<()>,
 {
-    if sample_count > total_count {
-        return fail!("Sample size cannot be larger than population size");
-    }
+    // Like reservoir sampling, return all the records if there are fewer than requested.
+    let sample_count = sample_count.min(total_count);
 
     // Fill first k positions, then reservoir-sample (Algorithm R) the rest.
     let mut selected: Vec<usize> = (0..sample_count).collect();

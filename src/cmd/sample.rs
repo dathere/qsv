@@ -25,10 +25,10 @@ It supports ten sampling methods:
 
 * SYSTEMATIC: the sampling method when the --systematic option is specified.
   Selects every nth record from the input, where n is the integer part of <sample-size>
-  and the fraction part is the percentage of the population to sample.
-  For example, if <sample-size> is 10.5, it will select every 10th record and 50% of the
-  population. If <sample-size> is a whole number (no fractional part), it will select
-  every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
+  and the fraction part caps the sample at that percentage of the population.
+  For example, if <sample-size> is 10.05, it will select every 10th record, stopping once
+  5% of the population is selected. If <sample-size> is a whole number (no fractional part),
+  it will select every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
   point can be specified as "random" or "first". Useful for time series data or when you
   want evenly spaced samples.
   https://en.wikipedia.org/wiki/Systematic_sampling
@@ -131,8 +131,8 @@ Examples:
   qsv sample --bernoulli 0.05 data.csv
 
   # Take a sample using SYSTEMATIC sampling where every 10th record is selected
-  # and approximately 50% of the population is sampled, starting from a random point.
-  qsv sample --systematic random 10.5 data.csv
+  # until 5% of the population is sampled, starting from the first record.
+  qsv sample --systematic first 10.05 data.csv
 
   # Take a sample using STRATIFIED sampling where 20 records are sampled from each
   # stratum defined by the 'State' column.
@@ -178,9 +178,9 @@ sample arguments:
                            When using BERNOULLI sampling, the probability of selecting each record
                              (between 0 and 1).
                            When using SYSTEMATIC sampling, the integer part is the interval between
-                             records to sample & the fractional part is the percentage of the
-                             population to sample. When there is no fractional part, it will
-                             select every nth record for the entire population.
+                             records to sample & the fractional part caps the sample at that
+                             percentage of the population. When there is no fractional part, it
+                             will select every nth record for the entire population.
                            When using STRATIFIED sampling, the stratum sample size.
                            When using CLUSTER sampling, the number of clusters.
                            When using TIMESERIES sampling, the interval number (treated as hours

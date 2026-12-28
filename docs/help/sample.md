@@ -37,10 +37,10 @@ entirely, making it especially efficient for sampling large remote files.
 
 * SYSTEMATIC: the sampling method when the --systematic option is specified.
 Selects every nth record from the input, where n is the integer part of &lt;sample-size&gt;
-and the fraction part is the percentage of the population to sample.
-For example, if &lt;sample-size&gt; is 10.5, it will select every 10th record and 50% of the
-population. If &lt;sample-size&gt; is a whole number (no fractional part), it will select
-every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
+and the fraction part caps the sample at that percentage of the population.
+For example, if &lt;sample-size&gt; is 10.05, it will select every 10th record, stopping once
+5% of the population is selected. If &lt;sample-size&gt; is a whole number (no fractional part),
+it will select every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
 point can be specified as "random" or "first". Useful for time series data or when you
 want evenly spaced samples.
 <https://en.wikipedia.org/wiki/Systematic_sampling>
@@ -155,10 +155,10 @@ qsv sample --bernoulli 0.05 data.csv
 ```
 
 > Take a sample using SYSTEMATIC sampling where every 10th record is selected
-> and approximately 50% of the population is sampled, starting from a random point.
+> until 5% of the population is sampled, starting from the first record.
 
 ```console
-qsv sample --systematic random 10.5 data.csv
+qsv sample --systematic first 10.05 data.csv
 ```
 
 > Take a sample using STRATIFIED sampling where 20 records are sampled from each
@@ -226,7 +226,7 @@ qsv sample --help
 | &nbsp;&nbsp;&nbsp;Argument&nbsp;&nbsp;&nbsp;&nbsp; | Description |
 |----------|-------------|
 | &nbsp;`<input>`&nbsp; | The CSV file to sample. This can be a local file, stdin, or a URL (http and https schemes supported). |
-| &nbsp;`<sample-size>`&nbsp; | When using INDEXED, RESERVOIR or WEIGHTED sampling, the sample size. Can either be a whole number or a value between 0 and 1. If a fraction, specifies the sample size as a percentage of the population, rounded to the nearest record. (e.g. 0.15 - 15 percent of the CSV) With INDEXED and RESERVOIR sampling, all the records are returned if the sample size is larger than the population. When using BERNOULLI sampling, the probability of selecting each record (between 0 and 1). When using SYSTEMATIC sampling, the integer part is the interval between records to sample & the fractional part is the percentage of the population to sample. When there is no fractional part, it will select every nth record for the entire population. When using STRATIFIED sampling, the stratum sample size. When using CLUSTER sampling, the number of clusters. When using TIMESERIES sampling, the interval number (treated as hours by default, e.g., 1 = 1 hour). Use --ts-interval for custom intervals like "1d" (daily), "1w" (weekly), "1m" (monthly), "1y" (yearly), etc. |
+| &nbsp;`<sample-size>`&nbsp; | When using INDEXED, RESERVOIR or WEIGHTED sampling, the sample size. Can either be a whole number or a value between 0 and 1. If a fraction, specifies the sample size as a percentage of the population, rounded to the nearest record. (e.g. 0.15 - 15 percent of the CSV) With INDEXED and RESERVOIR sampling, all the records are returned if the sample size is larger than the population. When using BERNOULLI sampling, the probability of selecting each record (between 0 and 1). When using SYSTEMATIC sampling, the integer part is the interval between records to sample & the fractional part caps the sample at that percentage of the population. When there is no fractional part, it will select every nth record for the entire population. When using STRATIFIED sampling, the stratum sample size. When using CLUSTER sampling, the number of clusters. When using TIMESERIES sampling, the interval number (treated as hours by default, e.g., 1 = 1 hour). Use --ts-interval for custom intervals like "1d" (daily), "1w" (weekly), "1m" (monthly), "1y" (yearly), etc. |
 
 <a name="sample-options"></a>
 

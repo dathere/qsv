@@ -10,6 +10,8 @@ It supports ten sampling methods:
 * INDEXED: the default sampling method when an INDEX is present and no sampling method
   is specified. Uses random I/O to sample efficiently, as it only visits records selected
   by random indexing, using MEMORY PROPORTIONAL to the sample size (k) - O(k).
+  With the same seed, RNG and sample size, it selects the same records as RESERVOIR,
+  but always outputs them in file order.
   https://en.wikipedia.org/wiki/Random_access
 
 * BERNOULLI: the sampling method when the --bernoulli option is specified.
@@ -121,7 +123,7 @@ Examples:
   # depending on whether an INDEX is present. 
   qsv sample 1000 data.csv
 
-  # Take a sample of approximately 10% of the records from data.csv using RESERVOIR
+  # Take a sample of 10% of the records from data.csv using RESERVOIR
   # or INDEXED sampling depending on whether an INDEX is present.
   qsv sample 0.1 data.csv
 
@@ -168,9 +170,11 @@ sample arguments:
                            stdin, or a URL (http and https schemes supported).
 
     <sample-size>          When using INDEXED, RESERVOIR or WEIGHTED sampling, the sample size.
-                             Can either be a whole number or a value between value between 0 and 1.
-                             If a fraction, specifies the sample size as a percentage of the population. 
-                             (e.g. 0.15 - 15 percent of the CSV)
+                             Can either be a whole number or a value between 0 and 1.
+                             If a fraction, specifies the sample size as a percentage of the population,
+                             rounded to the nearest record. (e.g. 0.15 - 15 percent of the CSV)
+                             With INDEXED and RESERVOIR sampling, all the records are returned if the
+                             sample size is larger than the population.
                            When using BERNOULLI sampling, the probability of selecting each record
                              (between 0 and 1).
                            When using SYSTEMATIC sampling, the integer part is the interval between
@@ -203,7 +207,7 @@ sample options:
     --systematic <arg>     Use systematic sampling (every nth record as specified by <sample-size>).
                            If <arg> is "random", the starting point is randomly chosen between 0 & n.
                            If <arg> is "first", the starting point is the first record.
-                           The sample size must be a whole number. Uses CONSTANT memory - O(1).
+                           Uses CONSTANT memory - O(1).
     --stratified <col>     Use stratified sampling. The strata column is specified by <col>.
                            Can be either a column name or 0-based column index.
                            The sample size must be a whole number. Uses MEMORY PROPORTIONAL to the

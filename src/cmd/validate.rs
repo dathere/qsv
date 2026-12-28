@@ -164,6 +164,13 @@ JSON SCHEMA SCHEMA VALIDATION SUBMODE:
 The schema is compiled with the same options as JSON Schema validation mode, so qsv's custom
 "currency" format is recognized and the regex options apply.
 
+It also warns about rules that are valid but probably mistakes. The exit code stays 0:
+  * rules that no value can satisfy, such as a minimum above the maximum, or an enum whose
+    values are all longer than maxLength. If the column allows empty cells, only those
+    can pass. If it doesn't and the column is required, no row can pass.
+  * rules that accept every value, such as "minLength": 0 or "pattern": ".*".
+Use --quiet to turn these warnings off.
+
 RFC 4180 VALIDATION MODE:
 ========================
 
@@ -376,11 +383,12 @@ Common options:
                                are escaped by doubling them.
     --no-quoting               Read quote characters as ordinary data.
     -p, --progressbar          Show progress bars. Not valid for stdin.
-    -q, --quiet                Do not display validation summary message.
+    -q, --quiet                Do not display validation summary message, nor the warnings of the
+                               schema subcommand.
 "#;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     fmt::Write as _,
     fs::File,
@@ -400,7 +408,9 @@ use indicatif::HumanCount;
 #[cfg(any(feature = "feature_capable", feature = "lite"))]
 use indicatif::{ProgressBar, ProgressDrawTarget};
 use jsonschema::{
-    EmailOptions, Keyword, PatternOptions, Retrieve, ValidationError, ValidationOptions, Validator,
+    EmailOptions, FancyRegex, Keyword, PatternOptions, Regex, Retrieve, ValidationError,
+    ValidationOptions, Validator,
+    canonical::{self, UnsatisfiableReason},
     json::{Json, JsonNumber, Node, Object, SerdeJson},
     paths::Location,
 };
@@ -1843,18 +1853,176 @@ fn validator_options<'i, F: Json>(
     }
 
     if args.flag_fancy_regex {
-        options.with_pattern_options(
-            PatternOptions::fancy_regex()
-                .backtrack_limit(args.flag_backtrack_limit)
-                .size_limit(args.flag_size_limit * (1 << 20))
-                .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20)),
-        )
+        options.with_pattern_options(fancy_regex_options(args))
     } else {
-        options.with_pattern_options(
-            PatternOptions::regex()
-                .size_limit(args.flag_size_limit * (1 << 20))
-                .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20)),
-        )
+        options.with_pattern_options(regex_options(args))
+    }
+}
+
+fn fancy_regex_options(args: &Args) -> PatternOptions<FancyRegex> {
+    PatternOptions::fancy_regex()
+        .backtrack_limit(args.flag_backtrack_limit)
+        .size_limit(args.flag_size_limit * (1 << 20))
+        .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20))
+}
+
+fn regex_options(args: &Args) -> PatternOptions<Regex> {
+    PatternOptions::regex()
+        .size_limit(args.flag_size_limit * (1 << 20))
+        .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20))
+}
+
+/// Warnings for the parts of a valid JSON Schema that no value can satisfy, and for the rules
+/// that accept every value. Advisory: a schema that can't be analyzed gives no warnings.
+fn lint_schema(args: &Args, schema: &Value) -> Vec<String> {
+    // a CSV row is always an object, so a schema that leaves that out can still reject every row
+    let mut schema = schema.clone();
+    let adds_type = schema.get("type").is_none();
+    if let Some(root) = schema.as_object_mut()
+        && adds_type
+    {
+        root.insert("type".to_string(), json!("object"));
+    }
+
+    let prepared = match lint_options(args).prepare(&schema) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            debug!("cannot lint JSON Schema: {e}");
+            return Vec::new();
+        },
+    };
+
+    let mut warnings = Vec::new();
+    let dead = dead_rules(&prepared);
+    for (pointer, causes) in &dead {
+        warnings.push(if pointer.is_empty() {
+            let causes = if adds_type {
+                causes.replacen("\"type\", ", "", 1)
+            } else {
+                causes.clone()
+            };
+            format!("No row can pass this JSON Schema. Check {causes}.")
+        } else {
+            format!("No value can satisfy \"{pointer}\". Check {causes}.")
+        });
+    }
+
+    // An empty cell is null, which numeric and string rules accept, so a nullable column hides
+    // rules that reject every other value. The rest of this schema's verdicts mean nothing, as
+    // rows with empty cells can pass.
+    if let Some(non_null_schema) = without_nullable_columns(&schema)
+        && let Ok(prepared) = lint_options(args).prepare(&non_null_schema)
+    {
+        for (pointer, causes) in dead_rules(&prepared) {
+            if pointer.starts_with("/properties/") && !dead.contains_key(&pointer) {
+                warnings.push(format!(
+                    "Only empty cells can satisfy \"{pointer}\". Check {causes}."
+                ));
+            }
+        }
+    }
+
+    // Only `anyOf` and keywords holding a number or a string: `additionalProperties: true`,
+    // `required: []` and `uniqueItems: false` spell out a default on purpose. An unknown `format`
+    // is an error already, and --no-format-validation turns the known ones off.
+    let no_ops = prepared
+        .always_valid()
+        .keywords
+        .into_iter()
+        .filter(|pointer| {
+            !pointer.ends_with("/format")
+                && schema.pointer(pointer).is_some_and(|value| {
+                    value.is_number()
+                        || value.is_string()
+                        || (value.is_array() && pointer.ends_with("/anyOf"))
+                })
+        })
+        .map(|pointer| format!("\"{pointer}\""))
+        .collect::<Vec<_>>();
+    if !no_ops.is_empty() {
+        warnings.push(format!(
+            "These rules accept every value, so they check nothing: {}.",
+            no_ops.join(", ")
+        ));
+    }
+    warnings
+}
+
+/// The canonicalization counterpart of `validator_options`.
+fn lint_options(args: &Args) -> canonical::CanonicalizeOptions<'static> {
+    let mut options = canonical::options()
+        .should_validate_formats(!args.flag_no_format_validation)
+        .should_ignore_unknown_formats(true)
+        .with_custom_format("currency");
+    if args.flag_offline {
+        options = options.offline();
+    }
+    if args.flag_fancy_regex {
+        options.with_pattern_options(fancy_regex_options(args))
+    } else {
+        options.with_pattern_options(regex_options(args))
+    }
+}
+
+/// `schema` with "null" taken out of the types of its columns, or None if no column has it
+/// beside another type.
+fn without_nullable_columns(schema: &Value) -> Option<Value> {
+    let mut schema = schema.clone();
+    let mut changed = false;
+    for column in schema.get_mut("properties")?.as_object_mut()?.values_mut() {
+        if let Some(types) = column.get_mut("type").and_then(Value::as_array_mut)
+            && types.len() > 1
+        {
+            let before = types.len();
+            types.retain(|name| name != "null");
+            changed |= types.len() < before;
+        }
+    }
+    changed.then_some(schema)
+}
+
+/// The subschemas no value can satisfy, by JSON Pointer, each with the keywords to check.
+fn dead_rules(prepared: &canonical::PreparedDocument) -> BTreeMap<String, String> {
+    let unsatisfiable = match prepared.unsatisfiable() {
+        Ok(unsatisfiable) => unsatisfiable,
+        Err(e) => {
+            debug!("cannot lint JSON Schema: {e}");
+            return BTreeMap::new();
+        },
+    };
+    unsatisfiable
+        .into_iter()
+        .filter_map(|(pointer, reason)| {
+            let causes = match &reason {
+                // `false` is how a schema forbids something on purpose
+                UnsatisfiableReason::Literal => return None,
+                UnsatisfiableReason::Empty(cause) => std::slice::from_ref(cause),
+                UnsatisfiableReason::Conflict(causes) => causes.as_slice(),
+            };
+            let causes = causes
+                .iter()
+                .map(|cause| describe_cause(cause, &pointer))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some((pointer, causes))
+        })
+        .collect()
+}
+
+/// The keywords of `cause`, with where they are if that isn't `pointer`.
+fn describe_cause(cause: &canonical::Cause, pointer: &str) -> String {
+    let keywords = cause
+        .keywords
+        .iter()
+        .map(|keyword| format!("\"{keyword}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if keywords.is_empty() {
+        format!("\"{}\"", cause.pointer)
+    } else if cause.pointer == pointer {
+        keywords
+    } else {
+        format!("{keywords} at \"{}\"", cause.pointer)
     }
 }
 
@@ -2078,6 +2246,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 );
             }
             if !args.flag_quiet {
+                for warning in lint_schema(&args, &schema_json) {
+                    wwarn!("{warning}");
+                }
                 winfo!("Valid JSON Schema.");
             }
             return Ok(());

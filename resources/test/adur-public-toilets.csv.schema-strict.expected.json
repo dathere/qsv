@@ -23,7 +23,6 @@
     },
     "OrganisationLabel": {
       "description": "OrganisationLabel column from adur-public-toilets.csv",
-      "minLength": 0,
       "maxLength": 4,
       "type": [
         "string",
@@ -225,7 +224,6 @@
     },
     "OpeningHours": {
       "description": "OpeningHours column from adur-public-toilets.csv",
-      "minLength": 0,
       "maxLength": 36,
       "type": [
         "string",
@@ -241,7 +239,6 @@
     },
     "ManagedBy": {
       "description": "ManagedBy column from adur-public-toilets.csv",
-      "minLength": 0,
       "maxLength": 3,
       "type": [
         "string",
@@ -272,7 +269,6 @@
     },
     "Notes": {
       "description": "Notes column from adur-public-toilets.csv",
-      "minLength": 0,
       "maxLength": 29,
       "type": [
         "string",
@@ -299,7 +295,6 @@
     },
     "StreetAddress": {
       "description": "StreetAddress column from adur-public-toilets.csv",
-      "minLength": 0,
       "maxLength": 86,
       "type": [
         "string",

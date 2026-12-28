@@ -436,8 +436,10 @@ pub fn infer_schema_from_stats(
                     None => (stats_record.min_length, stats_record.max_length),
                 };
 
-                // minLength constraint
-                if let Some(min_length) = min_length {
+                // minLength constraint. 0 accepts every string, so leave it out
+                if let Some(min_length) = min_length
+                    && min_length > 0
+                {
                     field_map.insert(
                         "minLength".to_string(),
                         Value::Number(Number::from(min_length)),

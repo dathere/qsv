@@ -3617,7 +3617,9 @@ fn validate_schema_subcommand_with_url_schema() {
         .arg("https://raw.githubusercontent.com/dathere/qsv/master/resources/test/public-toilets-schema.json");
 
     let got: String = wrk.stderr_on_success(&mut cmd);
-    let expected = "Valid JSON Schema.\n";
+    // the pattern of ExtractDate has an empty alternative
+    let expected = "These rules accept every value, so they check nothing: \
+                    \"/properties/ExtractDate/pattern\".\nValid JSON Schema.\n";
     assert_eq!(got, expected);
 }
 
@@ -5792,4 +5794,189 @@ fn validate_pattern_ecma_empty_char_class() {
         &["x", "y", "[]"],
     );
     assert_eq!(valid, ["x"]);
+}
+
+#[test]
+fn validate_schema_subcommand_warns_about_dead_and_no_op_rules() {
+    let wrk = Workdir::new("validate_schema_subcommand_warns_about_dead_and_no_op_rules");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["zip"],
+            "properties": {
+                "age": { "type": "integer", "minimum": 100, "maximum": 10 },
+                "zip": { "type": "string", "maxLength": 4, "enum": ["10001", "10002"] },
+                "note": { "type": "string", "minLength": 0, "pattern": ".*" }
+            }
+        }"#,
+    );
+
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json");
+    // warnings only: the schema is valid, so the exit code stays 0
+    let got = wrk.stderr_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        r#"No row can pass this JSON Schema. Check "type", "properties", "required".
+No value can satisfy "/properties/age". Check "minimum", "maximum".
+No value can satisfy "/properties/zip". Check "type", "enum", "maxLength".
+These rules accept every value, so they check nothing: "/properties/note/minLength", "/properties/note/pattern".
+Valid JSON Schema.
+"#
+    );
+
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("--quiet").arg("schema.json");
+    assert_eq!(wrk.stderr_on_success(&mut cmd), "");
+}
+
+#[test]
+fn validate_schema_subcommand_warns_about_nullable_columns() {
+    // `qsv schema` marks columns with empty cells as nullable and every column as required. Rows
+    // with an empty cell can pass, so "No row can pass" would be wrong here.
+    let wrk = Workdir::new("validate_schema_subcommand_warns_about_nullable_columns");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["age", "zip", "empty", "ok"],
+            "properties": {
+                "age": { "type": ["integer", "null"], "minimum": 100, "maximum": 10 },
+                "zip": { "type": ["string", "null"], "maxLength": 4, "enum": [null, "10001"] },
+                "empty": { "type": ["null"] },
+                "ok": { "type": ["integer", "null"], "minimum": 1, "enum": [null, 1, 2] }
+            }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json");
+    assert_eq!(
+        wrk.stderr_on_success(&mut cmd),
+        r#"Only empty cells can satisfy "/properties/age". Check "minimum", "maximum".
+Only empty cells can satisfy "/properties/zip". Check "type", "enum", "maxLength".
+Valid JSON Schema.
+"#
+    );
+}
+
+#[test]
+fn validate_schema_subcommand_warns_without_root_type() {
+    // rows are always objects, so this rejects every one of them even though it accepts `1`
+    let wrk = Workdir::new("validate_schema_subcommand_warns_without_root_type");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "required": ["age"],
+            "properties": {
+                "age": { "type": "integer", "minimum": 100, "maximum": 10 },
+                "score": { "type": "number", "anyOf": [{ "minimum": 0 }, { "maximum": 100 }] }
+            }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("schema.json");
+    assert_eq!(
+        wrk.stderr_on_success(&mut cmd),
+        r#"No row can pass this JSON Schema. Check "properties", "required".
+No value can satisfy "/properties/age". Check "minimum", "maximum".
+These rules accept every value, so they check nothing: "/properties/score/anyOf".
+Valid JSON Schema.
+"#
+    );
+}
+
+#[test]
+fn validate_schema_subcommand_no_warnings_for_deliberate_rules() {
+    // `false` forbids on purpose, `true`/`[]` spell out defaults, and qsv's own keywords and
+    // formats do check values
+    let wrk = Workdir::new("validate_schema_subcommand_no_warnings_for_deliberate_rules");
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": [],
+            "additionalProperties": false,
+            "uniqueCombinedWith": ["state", "fee"],
+            "properties": {
+                "state": { "dynamicEnum": "states.csv" },
+                "fee": { "type": "string", "format": "currency" },
+                "legacy": false,
+                "any": { "description": "anything goes" },
+                "list": { "type": "array", "uniqueItems": false, "items": true }
+            }
+        }"#,
+    );
+    for extra_args in [&[][..], &["--no-format-validation"], &["--fancy-regex"]] {
+        let mut cmd = wrk.command("validate");
+        cmd.arg("schema").args(extra_args).arg("schema.json");
+        assert_eq!(
+            wrk.stderr_on_success(&mut cmd),
+            "Valid JSON Schema.\n",
+            "{extra_args:?}"
+        );
+    }
+}
+
+// qsvdp has no `schema` command
+#[cfg(not(feature = "datapusher_plus"))]
+#[test]
+fn validate_schema_subcommand_no_warnings_for_generated_schema() {
+    let wrk = Workdir::new("validate_schema_subcommand_no_warnings_for_generated_schema");
+    wrk.create_from_string("data.csv", "id,note\n1,abc\n2,\n3,de\n");
+    let mut cmd = wrk.command("schema");
+    cmd.arg("data.csv").args(["--enum-threshold", "0"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("validate");
+    cmd.arg("schema").arg("data.csv.schema.json");
+    assert_eq!(wrk.stderr_on_success(&mut cmd), "Valid JSON Schema.\n");
+}
+
+#[test]
+fn validate_pattern_word_boundary_is_ascii() {
+    // ECMA 262 word characters are ASCII only. jsonschema < 0.68 counted `é` as one with the
+    // default regex engine, so `\b` did not match between `f` and `é`.
+    let wrk = Workdir::new("validate_pattern_word_boundary_is_ascii").flexible(true);
+    wrk.create("data.csv", vec![svec!["n"], svec!["café"], svec!["cafe"]]);
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": { "n": { "type": "string", "pattern": "^caf\\b" } }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv").arg("schema.json");
+    wrk.output(&mut cmd);
+    let valid: Vec<Vec<String>> = wrk.read_csv("data.csv.valid");
+    assert_eq!(valid, vec![svec!["café"]]);
+}
+
+#[test]
+fn validate_pattern_properties_non_word_boundary_is_ascii() {
+    // `\B` in a patternProperties name matches the column `cafe`, but no longer `café`
+    let wrk = Workdir::new("validate_pattern_properties_non_word_boundary_is_ascii").flexible(true);
+    wrk.create(
+        "data.csv",
+        vec![svec!["café", "cafe"], svec!["y", "x"], svec!["x", "y"]],
+    );
+    wrk.create_from_string(
+        "schema.json",
+        r#"{
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {},
+            "patternProperties": { "^caf\\B": { "const": "x" } }
+        }"#,
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.arg("data.csv").arg("schema.json");
+    wrk.output(&mut cmd);
+    let valid: Vec<Vec<String>> = wrk.read_csv("data.csv.valid");
+    assert_eq!(valid, vec![svec!["y", "x"]]);
 }

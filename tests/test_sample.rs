@@ -233,9 +233,10 @@ fn sample_percentage_seed_indexed() {
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![
         svec!["R", "S"],
-        svec!["4", "c"],
+        svec!["3", "d"],
         svec!["5", "f"],
         svec!["6", "e"],
+        svec!["7", "i"],
     ];
     assert_eq!(got, expected);
 }
@@ -268,7 +269,8 @@ fn sample_percentage_seed_indexed_faster() {
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![
         svec!["R", "S"],
-        svec!["5", "f"],
+        svec!["4", "c"],
+        svec!["6", "e"],
         svec!["8", "h"],
         svec!["8", "h"],
     ];
@@ -305,6 +307,7 @@ fn sample_percentage_seed_indexed_secure() {
         svec!["R", "S"],
         svec!["1", "b"],
         svec!["3", "d"],
+        svec!["7", "i"],
         svec!["8", "h"],
     ];
     assert_eq!(got, expected);
@@ -487,6 +490,37 @@ fn sample_size_larger_than_population() {
 
             let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
             assert_eq!(got, rows, "sample {sample_size} {input}");
+        }
+    }
+}
+
+#[test]
+fn sample_fraction_same_row_count_with_and_without_index() {
+    let wrk = Workdir::new("sample_fraction_same_row_count_with_and_without_index");
+
+    // 0.29 * 100 is 28.999999999999996 in floating point
+    for (row_count, fraction, expected) in [
+        (5, "0.5", 3),
+        (5, "0.3", 2),
+        (5, "0.2", 1),
+        (5, "0.05", 0),
+        (100, "0.29", 29),
+    ] {
+        let mut rows = vec![svec!["id"]];
+        rows.extend((1..=row_count).map(|i| vec![i.to_string()]));
+        wrk.create("in.csv", rows.clone());
+        wrk.create_indexed("in_indexed.csv", rows);
+
+        for input in ["in.csv", "in_indexed.csv"] {
+            let mut cmd = wrk.command("sample");
+            cmd.args(["--seed", "42"]).arg(fraction).arg(input);
+
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(
+                got.len() - 1,
+                expected,
+                "sample {fraction} {input} ({row_count} rows)"
+            );
         }
     }
 }

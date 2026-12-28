@@ -1152,7 +1152,7 @@ fn schema_unicode_character_bounds_validate_original_csv() {
         assert_eq!(schema["properties"]["name"]["maxLength"], 2);
         assert_eq!(schema["properties"]["ascii"]["minLength"], 3);
         assert_eq!(schema["properties"]["ascii"]["maxLength"], 4);
-        assert_eq!(schema["properties"]["optional"]["minLength"], 0);
+        assert!(schema["properties"]["optional"].get("minLength").is_none());
         assert_eq!(schema["properties"]["optional"]["maxLength"], 2);
         assert_eq!(
             schema["properties"]["flag"]["enum"],

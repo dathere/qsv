@@ -164,6 +164,12 @@ JSON SCHEMA SCHEMA VALIDATION SUBMODE:
 The schema is compiled with the same options as JSON Schema validation mode, so qsv's custom
 "currency" format is recognized and the regex options apply.
 
+It also warns about rules that are valid but probably mistakes. The exit code stays 0:
+  * rules that no value can satisfy, such as a minimum above the maximum, or an enum whose
+    values are all longer than maxLength. If the column is required, no row can pass.
+  * rules that accept every value, such as "minLength": 0 or "pattern": ".*".
+Use --quiet to turn these warnings off.
+
 RFC 4180 VALIDATION MODE:
 ========================
 
@@ -376,7 +382,8 @@ Common options:
                                are escaped by doubling them.
     --no-quoting               Read quote characters as ordinary data.
     -p, --progressbar          Show progress bars. Not valid for stdin.
-    -q, --quiet                Do not display validation summary message.
+    -q, --quiet                Do not display validation summary message, nor the warnings of the
+                               schema subcommand.
 "#;
 
 use std::{
@@ -400,7 +407,9 @@ use indicatif::HumanCount;
 #[cfg(any(feature = "feature_capable", feature = "lite"))]
 use indicatif::{ProgressBar, ProgressDrawTarget};
 use jsonschema::{
-    EmailOptions, Keyword, PatternOptions, Retrieve, ValidationError, ValidationOptions, Validator,
+    EmailOptions, FancyRegex, Keyword, PatternOptions, Regex, Retrieve, ValidationError,
+    ValidationOptions, Validator,
+    canonical::{self, UnsatisfiableReason},
     json::{Json, JsonNumber, Node, Object, SerdeJson},
     paths::Location,
 };
@@ -1843,18 +1852,112 @@ fn validator_options<'i, F: Json>(
     }
 
     if args.flag_fancy_regex {
-        options.with_pattern_options(
-            PatternOptions::fancy_regex()
-                .backtrack_limit(args.flag_backtrack_limit)
-                .size_limit(args.flag_size_limit * (1 << 20))
-                .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20)),
-        )
+        options.with_pattern_options(fancy_regex_options(args))
     } else {
-        options.with_pattern_options(
-            PatternOptions::regex()
-                .size_limit(args.flag_size_limit * (1 << 20))
-                .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20)),
-        )
+        options.with_pattern_options(regex_options(args))
+    }
+}
+
+fn fancy_regex_options(args: &Args) -> PatternOptions<FancyRegex> {
+    PatternOptions::fancy_regex()
+        .backtrack_limit(args.flag_backtrack_limit)
+        .size_limit(args.flag_size_limit * (1 << 20))
+        .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20))
+}
+
+fn regex_options(args: &Args) -> PatternOptions<Regex> {
+    PatternOptions::regex()
+        .size_limit(args.flag_size_limit * (1 << 20))
+        .dfa_size_limit(args.flag_dfa_size_limit * (1 << 20))
+}
+
+/// Warnings for the parts of a valid JSON Schema that no value can satisfy, and for the rules
+/// that accept every value. Advisory: a schema that can't be analyzed gives no warnings.
+fn lint_schema(args: &Args, schema: &Value) -> Vec<String> {
+    let mut options = canonical::options()
+        .should_validate_formats(!args.flag_no_format_validation)
+        .should_ignore_unknown_formats(true)
+        .with_custom_format("currency");
+    if args.flag_offline {
+        options = options.offline();
+    }
+    options = if args.flag_fancy_regex {
+        options.with_pattern_options(fancy_regex_options(args))
+    } else {
+        options.with_pattern_options(regex_options(args))
+    };
+
+    let prepared = match options.prepare(schema) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            debug!("cannot lint JSON Schema: {e}");
+            return Vec::new();
+        },
+    };
+
+    let mut warnings = Vec::new();
+    match prepared.unsatisfiable() {
+        Ok(unsatisfiable) => {
+            for (pointer, reason) in &unsatisfiable {
+                let causes = match reason {
+                    // `false` is how a schema forbids something on purpose
+                    UnsatisfiableReason::Literal => continue,
+                    UnsatisfiableReason::Empty(cause) => std::slice::from_ref(cause),
+                    UnsatisfiableReason::Conflict(causes) => causes.as_slice(),
+                };
+                let causes = causes
+                    .iter()
+                    .map(|cause| describe_cause(cause, pointer))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                warnings.push(if pointer.is_empty() {
+                    format!("No row can pass this JSON Schema. Check {causes}.")
+                } else {
+                    format!("No value can satisfy \"{pointer}\". Check {causes}.")
+                });
+            }
+        },
+        Err(e) => debug!("cannot lint JSON Schema: {e}"),
+    }
+
+    // Only keywords holding a number or a string: `additionalProperties: true`, `required: []`
+    // and `uniqueItems: false` spell out a default on purpose. An unknown `format` is an error
+    // already, and --no-format-validation turns the known ones off.
+    let no_ops = prepared
+        .always_valid()
+        .keywords
+        .into_iter()
+        .filter(|pointer| {
+            !pointer.ends_with("/format")
+                && schema
+                    .pointer(pointer)
+                    .is_some_and(|value| value.is_number() || value.is_string())
+        })
+        .map(|pointer| format!("\"{pointer}\""))
+        .collect::<Vec<_>>();
+    if !no_ops.is_empty() {
+        warnings.push(format!(
+            "These rules accept every value, so they check nothing: {}.",
+            no_ops.join(", ")
+        ));
+    }
+    warnings
+}
+
+/// The keywords of `cause`, with where they are if that isn't `pointer`.
+fn describe_cause(cause: &canonical::Cause, pointer: &str) -> String {
+    let keywords = cause
+        .keywords
+        .iter()
+        .map(|keyword| format!("\"{keyword}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if keywords.is_empty() {
+        format!("\"{}\"", cause.pointer)
+    } else if cause.pointer == pointer {
+        keywords
+    } else {
+        format!("{keywords} at \"{}\"", cause.pointer)
     }
 }
 
@@ -2078,6 +2181,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 );
             }
             if !args.flag_quiet {
+                for warning in lint_schema(&args, &schema_json) {
+                    wwarn!("{warning}");
+                }
                 winfo!("Valid JSON Schema.");
             }
             return Ok(());

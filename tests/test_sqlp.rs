@@ -9653,7 +9653,8 @@ fn sqlp_clock_functions_are_utc() {
     cmd.env("TZ", "Pacific/Kiritimati").arg("t.csv").arg(
         "SELECT CURRENT_TIMESTAMP AS ts, NOW() = CURRENT_TIMESTAMP AS same, LOCALTIMESTAMP AS \
          lts, CURRENT_DATE AS d, CAST(NOW() AT TIME ZONE 'Pacific/Kiritimati' AS TIMESTAMP) - \
-         LOCALTIMESTAMP = INTERVAL '14 hours' AS shifted FROM t",
+         LOCALTIMESTAMP = INTERVAL '14 hours' AS shifted, NOW() AS n, CURRENT_TIME = \
+         CAST(LOCALTIMESTAMP AS TIME) AS time_matches FROM t",
     );
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     let after = chrono::Utc::now();
@@ -9666,6 +9667,8 @@ fn sqlp_clock_functions_are_utc() {
     assert_eq!(row[2], naive);
     assert_eq!(row[3], naive[..10]);
     assert_eq!(row[4], "true");
+    assert_eq!(row[5], row[0]);
+    assert_eq!(row[6], "true");
 }
 
 #[test]
@@ -9710,6 +9713,32 @@ fn sqlp_mixed_time_zones() {
                 svec!["2020-01-01T00:00:00.000000+0000"],
                 svec!["2020-01-02T01:00:00.000000+0000"],
                 svec!["2020-01-03T00:00:00.000000+0000"],
+            ],
+        ),
+        // Two time zones, 11 hours apart: the same instant, not the same wall-clock time
+        (
+            "WITH s AS (SELECT zid AS sid, CAST(tz AS DATETIME64(6, 'Australia/Sydney')) AS syd \
+             FROM z) SELECT zid, sid, syd = tz AS eq, syd - tz = INTERVAL '0 days' AS diff, \
+             COALESCE(syd, tz) AS c, CASE WHEN zid = 10 THEN syd ELSE tz END AS w FROM s JOIN z \
+             ON syd = tz ORDER BY zid",
+            vec![
+                svec!["zid", "sid", "eq", "diff", "c", "w"],
+                svec![
+                    "10",
+                    "10",
+                    "true",
+                    "true",
+                    "2020-01-02T01:00:00.000000+0000",
+                    "2020-01-02T01:00:00.000000+0000"
+                ],
+                svec![
+                    "20",
+                    "20",
+                    "true",
+                    "true",
+                    "2020-01-03T00:00:00.000000+0000",
+                    "2020-01-03T00:00:00.000000+0000"
+                ],
             ],
         ),
     ] {
@@ -9759,7 +9788,7 @@ fn sqlp_population_variance() {
         vec![
             svec!["g", "x"],
             svec!["a", "1.25"],
-            svec!["a", "3.25"],
+            svec!["a", "5.25"],
             svec!["b", "5"],
             svec!["c", ""],
         ],
@@ -9774,7 +9803,7 @@ fn sqlp_population_variance() {
         got,
         vec![
             svec!["g", "v", "s", "vs"],
-            svec!["a", "1.0", "1.0", "2.0"],
+            svec!["a", "4.0", "2.0", "8.0"],
             svec!["b", "0.0", "0.0", ""],
             svec!["c", "", "", ""],
         ]

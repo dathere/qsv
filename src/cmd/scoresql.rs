@@ -61,6 +61,7 @@ scoresql arguments:
 scoresql options:
     --json                    Output results as JSON instead of human-readable report.
     --duckdb                  Use DuckDB for query plan analysis instead of Polars.
+                              Requires DuckDB 1.2 or later.
                               Uses the QSV_DUCKDB_PATH environment variable if set,
                               otherwise looks for "duckdb" in PATH.
     --try-parsedates          Automatically try to parse dates/datetimes and time.

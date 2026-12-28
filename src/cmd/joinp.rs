@@ -131,8 +131,11 @@ joinp options:
                            If the parse fails, columns remain as strings.
                            This is useful when the join keys are formatted as 
                            dates with differing date formats, as the date formats
-                           will be normalized. Note that this will be automatically 
-                           enabled when using asof joins.
+                           will be normalized. Polars reads slash, dash and dot
+                           dates as day-first, so 01/05/2024 becomes 2024-05-01.
+                           Note that this will be automatically enabled when using
+                           asof joins, which read such dates differently (see the
+                           asof option below).
     --infer-len <arg>      The number of rows to scan when inferring the schema of the CSV.
                            Set to 0 to do a full table scan (warning: very slow).
                            Only used when --cache-schema is 0 or 1 and no cached schema exists or
@@ -175,6 +178,12 @@ joinp options:
                            Particularly useful for time series data.
                            Note that both CSV data sets will be SORTED on the join columns
                            by default, unless --no-sort is set.
+                           Dates in the join and asof_by columns are parsed. As in
+                           the rest of qsv, 01/05/2024 is read month-first (January 5),
+                           or day-first if QSV_PREFER_DMY is set. If a day over 12 in
+                           either file shows the dates are in the other order, that
+                           order is used for both files. Without QSV_PREFER_DMY, other
+                           columns with such dates are kept as written.
     --no-sort              Do not sort the CSV data sets on the join columns by default.
                            Note that asof joins REQUIRE the join keys to be sorted,
                            so this option should only be used as a performance optimization
@@ -201,14 +210,13 @@ joinp options:
                                         whose value is nearest to the value in the
                                         first data set.
                            [default: backward]
-    --tolerance <arg>      The tolerance for the nearest asof join. This is only
-                           used when the nearest strategy is used. The
-                           tolerance is a positive integer that specifies
-                           the maximum number of rows to search for a match.
-
-                           If the join is done on a column of type Date, Time or
-                           DateTime, then the tolerance is interpreted using
-                           the following language:
+    --tolerance <arg>      The maximum distance between a key and its match, for
+                           any strategy. Rows with no match that close are kept,
+                           with empty fields for the second data set.
+                           For numeric keys, it is a positive integer: the largest
+                           difference between the two keys.
+                           For date, datetime and time keys, use a duration:
+                                1w - 1 week
                                 1d - 1 day
                                 1h - 1 hour
                                 1m - 1 minute
@@ -216,16 +224,10 @@ joinp options:
                                 1ms - 1 millisecond
                                 1us - 1 microsecond
                                 1ns - 1 nanosecond
-                                1w - 1 week
-                                1mo - 1 month
-                                1q - 1 quarter
-                                1y - 1 year
-                                1i - 1 index count
-                             Or combine them: “3d12h4m25s” # 3 days, 12 hours,
+                             Or combine them: "3d12h4m25s" # 3 days, 12 hours,
                              4 minutes, and 25 seconds
-                             Suffix with “_saturating” to indicate that dates too
-                             large for their month should saturate at the largest date
-                             (e.g. 2022-02-29 -> 2022-02-28) instead of erroring.
+                             Months, quarters and years are not supported, as their
+                             lengths vary. With date keys, only whole days count.
    -X, --allow-exact-matches  When set, the asof join will allow exact matches.
                               (i.e. less-than-or-equal-to or greater-than-or-equal-to)
                               Otherwise, the asof join will only allow nearest matches
@@ -536,11 +538,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 ..Default::default()
             };
 
-            if strategy == AsofStrategy::Nearest
-                && let Some(ref tolerance) = args.flag_tolerance
-            {
-                // If the tolerance is a positive integer, it is tolerance number of rows.
-                // Otherwise, it is a tolerance date language spec.
+            if let Some(ref tolerance) = args.flag_tolerance {
+                // A positive integer is a distance in the key's own units.
+                // Otherwise, it is a duration (e.g. 1h30m).
                 if let Ok(numeric_tolerance) =
                     atoi_simd::parse_pos::<u64, false>(tolerance.as_bytes())
                 {
@@ -728,6 +728,26 @@ impl JoinStruct {
             } else {
                 false
             };
+
+        // Polars panics on a duration tolerance when the key isn't temporal
+        if let JoinType::AsOf(options) = &jointype
+            && let Some(tolerance) = &options.tolerance_str
+        {
+            let key = if keys_transformed {
+                format!("_qsv-{}-transformed", left_col_names[0])
+            } else {
+                left_col_names[0].to_string()
+            };
+            if let Some(dtype) = self.left_lf.collect_schema()?.get(&key)
+                && !dtype.is_temporal()
+            {
+                return fail_incorrectusage_clierror!(
+                    "--tolerance \"{tolerance}\" is not a positive integer, and a duration needs \
+                     a date, datetime or time join key. \"{}\" is read as {dtype}.",
+                    left_col_names[0]
+                );
+            }
+        }
 
         // Without --nulls, empty text keys must not match each other (numeric empties are null
         // and never match). The key values are output and seen by --sql-filter, so rather than
@@ -1195,6 +1215,12 @@ impl Args {
                     } else {
                         Some(args.flag_infer_len)
                     });
+                    if args.flag_asof {
+                        let day_month_cols = day_month_date_columns(&reader, args)?;
+                        if !day_month_cols.is_empty() {
+                            reader = reader.with_dtype_overwrite(Some(Arc::new(day_month_cols)));
+                        }
+                    }
                 },
                 1 => {
                     if !valid_schema_exists {
@@ -1326,12 +1352,6 @@ impl Args {
             }
         }
 
-        // Apply left filter if needed
-        if let Some(filter_left) = &self.flag_filter_left {
-            let filter_left_expr = polars::sql::sql_expr(filter_left)?;
-            left_lf = left_lf.filter(filter_left_expr);
-        }
-
         // Handle snappy compression for right input
         if input2_path.extension().and_then(std::ffi::OsStr::to_str) == Some("sz") {
             let decompressed_path = util::decompress_snappy_file(&input2_path, tmpdir)?;
@@ -1355,6 +1375,32 @@ impl Args {
             if debuglog_flag {
                 log::debug!("Saved right schema to file: {}", schema_file.display());
             }
+        }
+
+        // Before the filters, so they see dates
+        if self.flag_asof {
+            let prefer_dmy = util::get_envvar_flag("QSV_PREFER_DMY");
+            let mut key_pairs: Vec<(&str, &str)> = self
+                .arg_columns1
+                .split(',')
+                .zip(self.arg_columns2.split(','))
+                .collect();
+            if let (Some(left_by), Some(right_by)) = (&self.flag_left_by, &self.flag_right_by) {
+                key_pairs.extend(left_by.split(',').zip(right_by.split(',')));
+            }
+            for (left_key, right_key) in key_pairs {
+                parse_day_month_keys(
+                    [(&mut left_lf, left_key), (&mut right_lf, right_key)],
+                    prefer_dmy,
+                    self.flag_ignore_errors,
+                )?;
+            }
+        }
+
+        // Apply left filter if needed
+        if let Some(filter_left) = &self.flag_filter_left {
+            let filter_left_expr = polars::sql::sql_expr(filter_left)?;
+            left_lf = left_lf.filter(filter_left_expr);
         }
 
         // Apply right filter if needed
@@ -1389,6 +1435,181 @@ impl Args {
             nulls: self.flag_nulls,
         })
     }
+}
+
+/// A date with the day and month before a 4-digit year, and an optional time after it.
+fn day_month_date_re() -> &'static regex::Regex {
+    crate::regex_oncelock!(r"^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T ]\s*(\d.*?))?\s*$")
+}
+
+/// The first non-empty value of a text column.
+fn first_value(lf: &LazyFrame, name: &str) -> CliResult<Option<String>> {
+    let first = lf
+        .clone()
+        .select([col(name)])
+        .filter(col(name).neq(lit("")))
+        .limit(1)
+        .collect()?;
+    if first.height() == 0 {
+        return Ok(None);
+    }
+    Ok(first.column(name)?.str()?.get(0).map(str::to_string))
+}
+
+/// The columns Polars' date parsing would read day-first (`01/03/2024` as 1 March), typed as
+/// String so that they are read as written. With `QSV_PREFER_DMY`, that reading is right, except
+/// that the join keys' order also depends on the other file (see `parse_day_month_keys`).
+fn day_month_date_columns(reader: &LazyCsvReader, args: &Args) -> CliResult<Schema> {
+    let prefer_dmy = util::get_envvar_flag("QSV_PREFER_DMY");
+    let is_key = |name: &str| {
+        [
+            Some(&args.arg_columns1),
+            Some(&args.arg_columns2),
+            args.flag_left_by.as_ref(),
+            args.flag_right_by.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|cols| cols.split(',').any(|col| col == name))
+    };
+    let mut day_month_cols = Schema::default();
+    let mut temporal_cols = Schema::default();
+    for (name, dtype) in reader.clone().finish()?.collect_schema()?.iter() {
+        if matches!(dtype, DataType::Date | DataType::Datetime(..)) && (!prefer_dmy || is_key(name))
+        {
+            temporal_cols.with_column(name.clone(), DataType::String);
+        }
+    }
+    if temporal_cols.is_empty() {
+        return Ok(day_month_cols);
+    }
+    let raw_lf = reader
+        .clone()
+        .with_dtype_overwrite(Some(Arc::new(temporal_cols.clone())))
+        .finish()?;
+    for name in temporal_cols.iter_names() {
+        if first_value(&raw_lf, name)?.is_some_and(|v| day_month_date_re().is_match(&v)) {
+            day_month_cols.with_column(name.clone(), DataType::String);
+        }
+    }
+    Ok(day_month_cols)
+}
+
+/// Parses a text column of day/month dates in the given order. Values that aren't become null.
+fn day_month_expr(name: &str, day_first: bool, has_time: bool) -> Expr {
+    let pattern = lit(day_month_date_re().as_str());
+    let iso = when(col(name).str().contains(pattern.clone(), true))
+        .then(
+            col(name)
+                .str()
+                .replace(
+                    pattern,
+                    lit(if day_first {
+                        "${3}-${2}-${1} ${4}"
+                    } else {
+                        "${3}-${1}-${2} ${4}"
+                    }),
+                    false,
+                )
+                .str()
+                .strip_chars(lit(NULL)),
+        )
+        .otherwise(lit(NULL));
+    let options = |format: &'static str| StrptimeOptions {
+        format: Some(PlSmallStr::from_static(format)),
+        strict: false,
+        ..Default::default()
+    };
+    if !has_time {
+        return iso.str().to_date(options("%Y-%m-%d")).alias(name);
+    }
+    let parsed: Vec<Expr> = [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d %I:%M:%S %p",
+        "%Y-%m-%d %I:%M %p",
+        "%Y-%m-%d %H%M%S%.f",
+        "%Y-%m-%d %H%M",
+    ]
+    .into_iter()
+    .map(|format| {
+        iso.clone().str().to_datetime(
+            Some(TimeUnit::Microseconds),
+            None,
+            options(format),
+            lit("raise"),
+        )
+    })
+    .collect();
+    polars::lazy::dsl::coalesce(&parsed).alias(name)
+}
+
+/// Parses a pair of asof join keys that hold day/month dates as text, month-first like the rest
+/// of qsv, or day-first with `QSV_PREFER_DMY`. A day over 12 can show that the dates are in the
+/// other order. Both sides are always read in the same order, as reading them differently would
+/// silently match the wrong rows.
+fn parse_day_month_keys(
+    sides: [(&mut LazyFrame, &str); 2],
+    prefer_dmy: bool,
+    ignore_errors: bool,
+) -> CliResult<()> {
+    let mut keys = Vec::with_capacity(2);
+    let (mut not_month_first, mut not_day_first) = (0_u64, 0_u64);
+    for (lf, name) in sides {
+        if lf.collect_schema()?.get(name) != Some(&DataType::String) {
+            continue;
+        }
+        let Some(first) = first_value(lf, name)? else {
+            continue;
+        };
+        let Some(captures) = day_month_date_re().captures(&first) else {
+            continue;
+        };
+        let has_time = captures.get(4).is_some();
+
+        let over_12 = |group: usize, alias: &str| {
+            col(name)
+                .str()
+                .extract(lit(day_month_date_re().as_str()), group)
+                .cast(DataType::Int32)
+                .gt(lit(12))
+                .sum()
+                .cast(DataType::UInt64)
+                .alias(alias)
+        };
+        let counts = lf
+            .clone()
+            .select([over_12(1, "first"), over_12(2, "second")])
+            .collect()?;
+        not_month_first += counts.column("first")?.u64()?.get(0).unwrap_or_default();
+        not_day_first += counts.column("second")?.u64()?.get(0).unwrap_or_default();
+        keys.push((lf, name, has_time));
+    }
+
+    let day_first = if prefer_dmy {
+        not_day_first <= not_month_first
+    } else {
+        not_day_first < not_month_first
+    };
+    for (lf, name, has_time) in keys {
+        let parsed = day_month_expr(name, day_first, has_time);
+        if !ignore_errors
+            && let Some(value) = first_value(&lf.clone().filter(parsed.clone().is_null()), name)?
+        {
+            let order = if day_first {
+                "day-first"
+            } else {
+                "month-first"
+            };
+            let kind = if has_time { "datetime" } else { "date" };
+            return fail_clierror!(
+                "Can't read \"{value}\" in join key \"{name}\" as a {order} {kind}, as the other \
+                 values are. Fix the value, or use --ignore-errors to read it as empty."
+            );
+        }
+        *lf = lf.clone().with_column(parsed);
+    }
+    Ok(())
 }
 
 /// if the file has a TSV/TAB or SSV extension, we automatically use

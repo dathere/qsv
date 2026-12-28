@@ -40,7 +40,7 @@
       {
         "flag": "--asof",
         "type": "flag",
-        "description": "Do an 'asof' join. This is similar to a left inner join, except we match on nearest key rather than equal keys (see --allow-exact-matches). Particularly useful for time series data. Note that both CSV data sets will be SORTED on the join columns by default, unless --no-sort is set."
+        "description": "Do an 'asof' join. This is similar to a left inner join, except we match on nearest key rather than equal keys (see --allow-exact-matches). Particularly useful for time series data. Note that both CSV data sets will be SORTED on the join columns by default, unless --no-sort is set. Dates in the join and asof_by columns are parsed. As in the rest of qsv, 01/05/2024 is read month-first (January 5), or day-first if QSV_PREFER_DMY is set. If a day over 12 in either file shows the dates are in the other order, that order is used for both files. Without QSV_PREFER_DMY, other columns with such dates are kept as written."
       },
       {
         "flag": "--cache-schema",
@@ -225,12 +225,12 @@
       {
         "flag": "--tolerance",
         "type": "string",
-        "description": "The tolerance for the nearest asof join. This is only used when the nearest strategy is used. The tolerance is a positive integer that specifies the maximum number of rows to search for a match."
+        "description": "The maximum distance between a key and its match, for any strategy. Rows with no match that close are kept, with empty fields for the second data set. For numeric keys, it is a positive integer: the largest difference between the two keys. For date, datetime and time keys, use a duration: 1w - 1 week 1d - 1 day 1h - 1 hour 1m - 1 minute 1s - 1 second 1ms - 1 millisecond 1us - 1 microsecond 1ns - 1 nanosecond Or combine them: \"3d12h4m25s\" # 3 days, 12 hours, 4 minutes, and 25 seconds Months, quarters and years are not supported, as their lengths vary. With date keys, only whole days count."
       },
       {
         "flag": "--try-parsedates",
         "type": "flag",
-        "description": "When set, will attempt to parse the columns as dates. If the parse fails, columns remain as strings. This is useful when the join keys are formatted as dates with differing date formats, as the date formats will be normalized. Note that this will be automatically enabled when using asof joins."
+        "description": "When set, will attempt to parse the columns as dates. If the parse fails, columns remain as strings. This is useful when the join keys are formatted as dates with differing date formats, as the date formats will be normalized. Polars reads slash, dash and dot dates as day-first, so 01/05/2024 becomes 2024-05-01. Note that this will be automatically enabled when using asof joins, which read such dates differently (see the asof option below)."
       },
       {
         "flag": "--validate",

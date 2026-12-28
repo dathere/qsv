@@ -3990,3 +3990,238 @@ fn joinp_nulls_controls_empty_key_matches() {
         ]
     );
 }
+
+fn asof_dates_workdir(name: &str) -> Workdir {
+    let wrk = Workdir::new(name);
+    wrk.create(
+        "trades.csv",
+        vec![
+            svec!["ts", "due", "px"],
+            svec!["01/03/2024", "02/03/2024", "1"],
+            svec!["01/05/2024", "02/05/2024", "2"],
+            svec!["02/01/2024", "03/01/2024", "3"],
+        ],
+    );
+    // every day is 12 or less, so the dates are ambiguous
+    wrk.create(
+        "ambiguous.csv",
+        vec![
+            svec!["ts", "bid"],
+            svec!["01/02/2024", "10"],
+            svec!["01/04/2024", "20"],
+            svec!["01/10/2024", "30"],
+        ],
+    );
+    // 01/20/2024 can only be month-first
+    wrk.create(
+        "month_first.csv",
+        vec![
+            svec!["ts", "bid"],
+            svec!["01/02/2024", "10"],
+            svec!["01/04/2024", "20"],
+            svec!["01/20/2024", "30"],
+        ],
+    );
+    wrk
+}
+
+#[test]
+fn joinp_asof_month_first_dates() {
+    let wrk = asof_dates_workdir("joinp_asof_month_first_dates");
+
+    // `due` isn't a join key, so it is kept as written
+    let expected = vec![
+        svec!["ts", "due", "px", "bid"],
+        svec!["2024-01-03", "02/03/2024", "1", "10"],
+        svec!["2024-01-05", "02/05/2024", "2", "20"],
+        svec!["2024-02-01", "03/01/2024", "3", "30"],
+    ];
+    for right in ["ambiguous.csv", "month_first.csv"] {
+        for extra in [&[][..], &["--streaming"], &["--cache-schema", "-1"]] {
+            let mut cmd = wrk.command("joinp");
+            cmd.arg("--asof")
+                .args(extra)
+                .args(["ts", "trades.csv", "ts", right]);
+            let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+            assert_eq!(got, expected, "{right} {extra:?}");
+        }
+    }
+}
+
+#[test]
+fn joinp_asof_prefer_dmy_dates() {
+    let wrk = asof_dates_workdir("joinp_asof_prefer_dmy_dates");
+
+    let mut cmd = wrk.command("joinp");
+    cmd.env("QSV_PREFER_DMY", "1")
+        .arg("--asof")
+        .args(["ts", "trades.csv", "ts", "ambiguous.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["ts", "due", "px", "bid"],
+        svec!["2024-01-02", "2024-01-03", "3", ""],
+        svec!["2024-03-01", "2024-03-02", "1", "10"],
+        svec!["2024-05-01", "2024-05-02", "2", "20"],
+    ];
+    assert_eq!(got, expected);
+
+    // the right file shows that the dates are month-first, so the left file's are too
+    let mut cmd = wrk.command("joinp");
+    cmd.env("QSV_PREFER_DMY", "1").arg("--asof").args([
+        "ts",
+        "trades.csv",
+        "ts",
+        "month_first.csv",
+    ]);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let ts: Vec<&str> = got.iter().skip(1).map(|row| row[0].as_str()).collect();
+    assert_eq!(ts, ["2024-01-03", "2024-01-05", "2024-02-01"]);
+}
+
+#[test]
+fn joinp_asof_day_first_shown_by_other_file() {
+    let wrk = Workdir::new("joinp_asof_day_first_shown_by_other_file");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["ts", "px"],
+            svec!["6/1/2024", "1"],
+            svec!["1/2/2024", "2"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["ts", "bid"],
+            svec!["5/1/2024", "10"],
+            svec!["25/1/2024", "20"],
+        ],
+    );
+    let mut cmd = wrk.command("joinp");
+    cmd.arg("--asof")
+        .args(["ts", "left.csv", "ts", "right.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["ts", "px", "bid"],
+        svec!["2024-01-06", "1", "10"],
+        svec!["2024-02-01", "2", "20"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn joinp_asof_month_first_datetimes() {
+    let wrk = Workdir::new("joinp_asof_month_first_datetimes");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["ts", "px"],
+            svec!["01/03/2024 09:55:45 PM", "1"],
+            svec!["1/3/2024 09:55:45 AM", "2"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["ts", "bid"],
+            svec!["01-03-2024T09:00", "10"],
+            svec!["01.03.2024 20:00:01.5", "20"],
+        ],
+    );
+    let mut cmd = wrk.command("joinp");
+    cmd.arg("--asof")
+        .args(["--datetime-format", "%Y-%m-%d %H:%M:%S"])
+        .args(["ts", "left.csv", "ts", "right.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["ts", "px", "bid"],
+        svec!["2024-01-03 09:55:45", "2", "10"],
+        svec!["2024-01-03 21:55:45", "1", "20"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn joinp_asof_invalid_day_month_date() {
+    let wrk = asof_dates_workdir("joinp_asof_invalid_day_month_date");
+    wrk.create(
+        "bad.csv",
+        vec![
+            svec!["ts", "bid"],
+            svec!["01/02/2024", "10"],
+            svec!["13/13/2024", "20"],
+        ],
+    );
+    let args = ["ts", "trades.csv", "ts", "bad.csv"];
+
+    let mut cmd = wrk.command("joinp");
+    cmd.arg("--asof").args(args);
+    let stderr = wrk.output_stderr(&mut cmd);
+    assert!(
+        stderr.contains(r#""13/13/2024" in join key "ts""#),
+        "{stderr}"
+    );
+
+    let mut cmd = wrk.command("joinp");
+    cmd.args(["--asof", "--ignore-errors"]).args(args);
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let bids: Vec<&str> = got.iter().skip(1).map(|row| row[3].as_str()).collect();
+    assert_eq!(bids, ["10", "10", "10"]);
+}
+
+#[test]
+fn joinp_asof_tolerance_all_strategies() {
+    let wrk = Workdir::new("joinp_asof_tolerance_all_strategies");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["ts", "n", "px"],
+            svec!["2024-01-01T10:00:00", "100", "1"],
+            svec!["2024-01-01T12:00:00", "200", "2"],
+        ],
+    );
+    wrk.create(
+        "before.csv",
+        vec![
+            svec!["ts", "n", "bid"],
+            svec!["2024-01-01T09:59:00", "99", "10"],
+        ],
+    );
+    wrk.create(
+        "after.csv",
+        vec![
+            svec!["ts", "n", "bid"],
+            svec!["2024-01-01T12:01:00", "201", "20"],
+        ],
+    );
+
+    for (strategy, right, expected) in [
+        ("backward", "before.csv", ["10", ""]),
+        ("nearest", "before.csv", ["10", ""]),
+        ("forward", "after.csv", ["", "20"]),
+    ] {
+        for (key, tolerance) in [("ts", "5m"), ("n", "5")] {
+            for extra in [&[][..], &["--streaming"]] {
+                let mut cmd = wrk.command("joinp");
+                cmd.arg("--asof")
+                    .args(["--strategy", strategy, "--tolerance", tolerance])
+                    .args(extra)
+                    .args([key, "left.csv", key, right])
+                    .args(["--sql-filter", "select px, bid from join_result"]);
+                let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+                let bids: Vec<&str> = got.iter().skip(1).map(|row| row[1].as_str()).collect();
+                assert_eq!(bids, expected, "{strategy} {key} {extra:?}");
+            }
+        }
+    }
+
+    // a duration on a numeric key used to panic
+    let mut cmd = wrk.command("joinp");
+    cmd.args(["--asof", "--tolerance", "5m"])
+        .args(["n", "left.csv", "n", "before.csv"]);
+    let stderr = wrk.output_stderr(&mut cmd);
+    assert!(
+        stderr.contains("needs a date, datetime or time join key"),
+        "{stderr}"
+    );
+}

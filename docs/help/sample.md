@@ -22,6 +22,8 @@ sample size (k) - O(k).
 * INDEXED: the default sampling method when an INDEX is present and no sampling method
 is specified. Uses random I/O to sample efficiently, as it only visits records selected
 by random indexing, using MEMORY PROPORTIONAL to the sample size (k) - O(k).
+With the same seed, RNG and sample size, it selects the same records as RESERVOIR,
+but always outputs them in file order.
 <https://en.wikipedia.org/wiki/Random_access>
 
 * BERNOULLI: the sampling method when the --bernoulli option is specified.
@@ -35,10 +37,10 @@ entirely, making it especially efficient for sampling large remote files.
 
 * SYSTEMATIC: the sampling method when the --systematic option is specified.
 Selects every nth record from the input, where n is the integer part of &lt;sample-size&gt;
-and the fraction part is the percentage of the population to sample.
-For example, if &lt;sample-size&gt; is 10.5, it will select every 10th record and 50% of the
-population. If &lt;sample-size&gt; is a whole number (no fractional part), it will select
-every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
+and the fraction part caps the sample at that percentage of the population.
+For example, if &lt;sample-size&gt; is 10.05, it will select every 10th record, stopping once
+5% of the population is selected. If &lt;sample-size&gt; is a whole number (no fractional part),
+it will select every nth record for the whole population. Uses CONSTANT memory - O(1). The starting
 point can be specified as "random" or "first". Useful for time series data or when you
 want evenly spaced samples.
 <https://en.wikipedia.org/wiki/Systematic_sampling>
@@ -139,7 +141,7 @@ is too big to fit into memory (for example, for use with commands like
 qsv sample 1000 data.csv
 ```
 
-> Take a sample of approximately 10% of the records from data.csv using RESERVOIR
+> Take a sample of 10% of the records from data.csv using RESERVOIR
 > or INDEXED sampling depending on whether an INDEX is present.
 
 ```console
@@ -153,10 +155,10 @@ qsv sample --bernoulli 0.05 data.csv
 ```
 
 > Take a sample using SYSTEMATIC sampling where every 10th record is selected
-> and approximately 50% of the population is sampled, starting from a random point.
+> until 5% of the population is sampled, starting from the first record.
 
 ```console
-qsv sample --systematic random 10.5 data.csv
+qsv sample --systematic first 10.05 data.csv
 ```
 
 > Take a sample using STRATIFIED sampling where 20 records are sampled from each
@@ -224,7 +226,7 @@ qsv sample --help
 | &nbsp;&nbsp;&nbsp;Argument&nbsp;&nbsp;&nbsp;&nbsp; | Description |
 |----------|-------------|
 | &nbsp;`<input>`&nbsp; | The CSV file to sample. This can be a local file, stdin, or a URL (http and https schemes supported). |
-| &nbsp;`<sample-size>`&nbsp; | When using INDEXED, RESERVOIR or WEIGHTED sampling, the sample size. Can either be a whole number or a value between value between 0 and 1. If a fraction, specifies the sample size as a percentage of the population. (e.g. 0.15 - 15 percent of the CSV) When using BERNOULLI sampling, the probability of selecting each record (between 0 and 1). When using SYSTEMATIC sampling, the integer part is the interval between records to sample & the fractional part is the percentage of the population to sample. When there is no fractional part, it will select every nth record for the entire population. When using STRATIFIED sampling, the stratum sample size. When using CLUSTER sampling, the number of clusters. When using TIMESERIES sampling, the interval number (treated as hours by default, e.g., 1 = 1 hour). Use --ts-interval for custom intervals like "1d" (daily), "1w" (weekly), "1m" (monthly), "1y" (yearly), etc. |
+| &nbsp;`<sample-size>`&nbsp; | When using INDEXED, RESERVOIR or WEIGHTED sampling, the sample size. Can either be a whole number or a value between 0 and 1. If a fraction, specifies the sample size as a percentage of the population, rounded to the nearest record. (e.g. 0.15 - 15 percent of the CSV) With INDEXED and RESERVOIR sampling, all the records are returned if the sample size is larger than the population. When using BERNOULLI sampling, the probability of selecting each record (between 0 and 1). When using SYSTEMATIC sampling, the integer part is the interval between records to sample & the fractional part caps the sample at that percentage of the population. When there is no fractional part, it will select every nth record for the entire population. When using STRATIFIED sampling, the stratum sample size. When using CLUSTER sampling, the number of clusters. When using TIMESERIES sampling, the interval number (treated as hours by default, e.g., 1 = 1 hour). Use --ts-interval for custom intervals like "1d" (daily), "1w" (weekly), "1m" (monthly), "1y" (yearly), etc. |
 
 <a name="sample-options"></a>
 
@@ -242,7 +244,7 @@ qsv sample --help
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
 |--------|------|-------------|--------|
 | &nbsp;`‑‑bernoulli`&nbsp; | flag | Use Bernoulli sampling instead of indexed or reservoir sampling. When this flag is set, &lt;sample-size&gt; must be between 0 and 1 and represents the probability of selecting each record. |  |
-| &nbsp;`‑‑systematic`&nbsp; | string | Use systematic sampling (every nth record as specified by &lt;sample-size&gt;). If &lt;arg&gt; is "random", the starting point is randomly chosen between 0 & n. If &lt;arg&gt; is "first", the starting point is the first record. The sample size must be a whole number. Uses CONSTANT memory - O(1). |  |
+| &nbsp;`‑‑systematic`&nbsp; | string | Use systematic sampling (every nth record as specified by &lt;sample-size&gt;). If &lt;arg&gt; is "random", the starting point is randomly chosen between 0 & n. If &lt;arg&gt; is "first", the starting point is the first record. Uses CONSTANT memory - O(1). |  |
 | &nbsp;`‑‑stratified`&nbsp; | string | Use stratified sampling. The strata column is specified by &lt;col&gt;. Can be either a column name or 0-based column index. The sample size must be a whole number. Uses MEMORY PROPORTIONAL to the number of strata (s) and samples per stratum (k) - O(s*k). |  |
 | &nbsp;`‑‑weighted`&nbsp; | string | Use weighted sampling. The weight column is specified by &lt;col&gt;. Can be either a column name or 0-based column index. The column will be parsed as a number. Records with non-number weights will be skipped. Uses MEMORY PROPORTIONAL to the sample size (k) - O(k). |  |
 | &nbsp;`‑‑varopt`&nbsp; | string | Use VAROPT weighted reservoir sampling (A-ExpJ keying). The weight column is specified by &lt;col&gt; (column name or 0-based index). Variance-bounded, single-pass, no stats-cache required, mergeable via --sketch-out / --sketch-in. Records with non-positive or non-numeric weights are silently skipped. Uses MEMORY PROPORTIONAL to the sample size (k) - O(k). |  |

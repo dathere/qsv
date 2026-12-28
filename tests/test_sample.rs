@@ -192,10 +192,8 @@ fn sample_percentage_seed_no_index_percentage() {
     let mut cmd = wrk.command("sample");
     cmd.args(["--seed", "42"]).arg("0.6").arg("in.csv");
 
-    // no error since percentage sampling no longer requires an index
-    // though note the results are different even with the same seed and
-    // sample size. This is because we use sample_reservoir method, not
-    // sample_random_access method
+    // no error since percentage sampling no longer requires an index.
+    // Without an index, the records are not in file order.
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![
         svec!["R", "S"],
@@ -521,6 +519,36 @@ fn sample_fraction_same_row_count_with_and_without_index() {
                 expected,
                 "sample {fraction} {input} ({row_count} rows)"
             );
+        }
+    }
+}
+
+#[test]
+fn sample_same_records_with_and_without_index() {
+    let wrk = Workdir::new("sample_same_records_with_and_without_index");
+    let mut rows = vec![svec!["id"]];
+    rows.extend((1..=200).map(|i| vec![i.to_string()]));
+    wrk.create("in.csv", rows.clone());
+    wrk.create_indexed("in_indexed.csv", rows);
+
+    for rng in ["standard", "faster", "cryptosecure"] {
+        for sample_size in ["20", "0.25"] {
+            let sample = |input: &str| -> Vec<u32> {
+                let mut cmd = wrk.command("sample");
+                cmd.args(["--rng", rng, "--seed", "42", sample_size, input]);
+                let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+                got[1..].iter().map(|r| r[0].parse().unwrap()).collect()
+            };
+
+            let mut reservoir = sample("in.csv");
+            let indexed = sample("in_indexed.csv");
+
+            assert!(
+                indexed.is_sorted(),
+                "{rng} {sample_size}: not in file order"
+            );
+            reservoir.sort_unstable();
+            assert_eq!(reservoir, indexed, "{rng} {sample_size}");
         }
     }
 }

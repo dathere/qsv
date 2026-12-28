@@ -825,6 +825,45 @@ fn sample_stratified_large_sample_size() {
 }
 
 #[test]
+fn sample_huge_sample_size() {
+    let rows = vec![
+        svec!["R", "S"],
+        svec!["1", "3"],
+        svec!["2", "1"],
+        svec!["3", "2"],
+    ];
+
+    let wrk = Workdir::new("sample_huge_sample_size");
+    wrk.create("in.csv", rows.clone());
+    wrk.create_indexed("in_indexed.csv", rows.clone());
+
+    let methods: [&[&str]; 4] = [
+        &[],
+        &["--stratified", "S"],
+        &["--varopt", "S"],
+        &["--mergeable-reservoir"],
+    ];
+
+    // too large to allocate, and larger than usize::MAX
+    for sample_size in ["1e15", "1e30"] {
+        for method in methods {
+            for input in ["in.csv", "in_indexed.csv"] {
+                let mut cmd = wrk.command("sample");
+                cmd.args(method)
+                    .args(["--seed", "42"])
+                    .arg(sample_size)
+                    .arg(input);
+
+                let mut got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+                // --stratified and --varopt don't keep the input order
+                got[1..].sort_unstable();
+                assert_eq!(got, rows, "sample {method:?} {sample_size} {input}");
+            }
+        }
+    }
+}
+
+#[test]
 fn sample_weighted() {
     let wrk = Workdir::new("sample_weighted");
     wrk.create(
@@ -2636,6 +2675,35 @@ fn sample_sketch_in_merge_two_sketches() {
             valid_ids.contains(row[0].as_str()),
             "unexpected ID in merge output: {row:?}"
         );
+    }
+}
+
+#[test]
+fn sample_sketch_in_merge_keeps_requested_size() {
+    // The sketch keeps the requested sample size, not the number of rows it was
+    // built from, so merging two undersized samples keeps the rows of both.
+    let wrk = Workdir::new("sample_sketch_merge_keeps_requested_size");
+    wrk.create("in.csv", sketch_test_input());
+
+    for method in [&["--mergeable-reservoir"][..], &["--varopt", "Weight"]] {
+        for sample_size in ["100", "1e30"] {
+            for sketch in ["a.sk", "b.sk"] {
+                let mut cmd = wrk.command("sample");
+                cmd.args(method)
+                    .args(["--sketch-out", sketch])
+                    .args(["--seed", "42"])
+                    .arg(sample_size)
+                    .arg("in.csv");
+                wrk.assert_success(&mut cmd);
+            }
+
+            let mut cmd = wrk.command("sample");
+            cmd.args(["--sketch-in", "a.sk,b.sk"])
+                .args(["--seed", "42"])
+                .arg(sample_size);
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(got.len(), 21, "{method:?} {sample_size}");
+        }
     }
 }
 

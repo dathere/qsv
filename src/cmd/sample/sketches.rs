@@ -135,7 +135,8 @@ impl<T: Clone> ReservoirItemsSketch<T> {
         Self {
             k,
             n: 0,
-            reservoir: Vec::with_capacity(k),
+            // Not preallocated: k can be far larger than the number of items.
+            reservoir: Vec::new(),
             header: None,
         }
     }
@@ -419,7 +420,8 @@ impl<T: Clone> VarOptItemsSketch<T> {
         Self {
             k,
             n: 0,
-            heap: BinaryHeap::with_capacity(k),
+            // Not preallocated: k can be far larger than the number of items.
+            heap: BinaryHeap::new(),
             total_weight: 0.0,
             header: None,
         }

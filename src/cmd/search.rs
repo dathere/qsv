@@ -595,7 +595,9 @@ impl Args {
 
         let idx_count = idx.count() as usize;
         if idx_count == 0 {
-            return Ok(());
+            // no rows to split into chunks - the sequential path still writes the
+            // headers and --json output, and sets the exit code
+            return self.sequential_search(&pattern, rconfig);
         }
 
         let njobs = util::njobs(self.flag_jobs);

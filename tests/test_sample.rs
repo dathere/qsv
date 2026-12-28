@@ -467,6 +467,31 @@ fn sample_indexed_random_access_secure() {
 }
 
 #[test]
+fn sample_size_larger_than_population() {
+    let rows = vec![
+        svec!["R", "S"],
+        svec!["1", "b"],
+        svec!["2", "a"],
+        svec!["3", "d"],
+    ];
+
+    let wrk = Workdir::new("sample_size_larger_than_population");
+    wrk.create("in.csv", rows.clone());
+    wrk.create_indexed("in_indexed.csv", rows.clone());
+
+    // the same number of rows, one more, and many more
+    for sample_size in ["3", "4", "100"] {
+        for input in ["in.csv", "in_indexed.csv"] {
+            let mut cmd = wrk.command("sample");
+            cmd.args(["--seed", "42"]).arg(sample_size).arg(input);
+
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(got, rows, "sample {sample_size} {input}");
+        }
+    }
+}
+
+#[test]
 fn sample_percentage_negative_sample_size_error() {
     let wrk = Workdir::new("sample_negative");
     wrk.create_indexed(

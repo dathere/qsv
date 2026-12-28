@@ -1218,22 +1218,22 @@ fn describegpt_special_characters() {
 #[test]
 #[serial]
 fn describegpt_empty_dataset() {
-    if !is_local_llm_available() {
-        return;
-    }
     let wrk = Workdir::new("describegpt");
-
-    // Create a CSV file with only headers
     wrk.create_indexed("in.csv", vec![svec!["header1", "header2", "header3"]]);
 
-    // Run the command
-    let mut cmd = wrk.command("describegpt");
-    set_describegpt_testing_envvars(&mut cmd);
-    cmd.arg("in.csv").arg("--description").arg("--no-cache");
+    // rejected before the LLM is contacted, so this doesn't need one
+    for args in [
+        &["--description"][..],
+        &["--all", "--prepare-context"],
+        &["--prompt", "How many rows?"],
+    ] {
+        let mut cmd = wrk.command("describegpt");
+        set_describegpt_testing_envvars(&mut cmd);
+        cmd.arg("in.csv").args(args).arg("--no-cache");
 
-    // describegpt must reject a dataset with no data rows: its first step is to
-    // run `stats`, which cannot compile summary statistics for an empty file.
-    wrk.assert_err(&mut cmd);
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("it has no data rows"), "stderr: {stderr}");
+    }
 }
 
 // Test with dataset containing null values
@@ -3705,7 +3705,7 @@ fn describegpt_score_high_threshold_triggers_retries() {
     // (scoresql failed on all attempts), or come back with no SQL block.
     let has_retry_or_warning = stderr.contains("[attempt 2]")
         || stderr.contains("below threshold")
-        || stderr.contains("scoresql failed on all attempts")
+        || stderr.contains("scoresql failed on")
         || stderr.contains("LLM refinement had no SQL block");
     assert!(
         has_retry_or_warning,
@@ -4026,7 +4026,7 @@ fn describegpt_semanticmd_dictionary() {
         "missing # Schema section:\n{got}"
     );
     assert!(
-        got.contains("| Column | Type | Label |"),
+        got.contains("| Column | Type | Role | Concept | Join? | Null | Label |"),
         "missing column table:\n{got}"
     );
     assert!(
@@ -5524,4 +5524,170 @@ fn describegpt_forget_removes_a_prompt_answer_and_keeps_its_dictionary() {
     cmd.args(prompt).args(["--output", "out2.md"]);
     wrk.assert_success(&mut cmd);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+/// With QSV_TOGGLE_HEADERS, the only record is data, not a header.
+#[test]
+fn describegpt_accepts_one_headerless_record() {
+    let wrk = Workdir::new("describegpt_one_headerless_record");
+    wrk.create_from_string("in.csv", "1,x\n");
+    let mut cmd = wrk.command("describegpt");
+    set_describegpt_testing_envvars(&mut cmd);
+    cmd.env("QSV_TOGGLE_HEADERS", "1").arg("in.csv").args([
+        "--description",
+        "--prepare-context",
+        "--no-cache",
+    ]);
+    wrk.assert_success(&mut cmd);
+}
+
+/// A file stem that only parses quoted: a valid query runs without an LLM repair, and a repaired
+/// query that quotes the table name runs too.
+#[test]
+#[serial]
+#[cfg(feature = "polars")]
+fn describegpt_sql_results_with_a_file_name_that_needs_quoting() {
+    use std::sync::atomic::Ordering;
+    let wrk = Workdir::new("describegpt_sql_quoted_stem");
+    wrk.create_from_string("boston311-100.csv", "a,b\n1,x\n2,from boston311-100\n");
+    let query = |select: &str, table: &str| {
+        format!("```sql\n{select} SUM(a) AS n\nFROM {table}\nWHERE a > 0\n```")
+    };
+    let good = query("SELECT", "{INPUT_TABLE_NAME}");
+    let quoted = query("SELECT", "\"{INPUT_TABLE_NAME}\"");
+    let bad = query("PICK", "{INPUT_TABLE_NAME}");
+    let repaired = query("SELECT", "\"boston311-100\"");
+
+    // `from boston311-100` in a literal isn't the table
+    let literal = good.replace("a > 0", "b <> 'from boston311-100'");
+    let defaults = ["--score-max-retries", "3"];
+    let retry_all = ["--score-max-retries", "2", "--score-threshold", "101"];
+
+    // the first call is for the dictionary
+    let mut cases = vec![
+        (vec![&good], &defaults[..], 2, 3),
+        (vec![&literal], &defaults, 2, 1),
+        (vec![&quoted], &defaults, 2, 3),
+        (vec![&quoted], &["--no-score-sql"], 2, 3),
+    ];
+    // qsvdp has no scoresql, so it doesn't ask for repairs
+    if cfg!(feature = "feature_capable") {
+        cases.push((vec![&bad, &repaired], &defaults, 3, 3));
+        // the repair that scored is run, although the refinement after it is invalid
+        cases.push((vec![&bad, &repaired, &bad], &retry_all, 4, 3));
+    }
+    for (answers, score_args, expected_calls, expected_sum) in cases {
+        let (base_url, answer, calls) = start_llm_mock();
+        let answers: Vec<&str> = answers.into_iter().map(String::as_str).collect();
+        *answer.lock().unwrap() = format!(
+            "{}\x1e{}",
+            mock_dictionary_answer("Same"),
+            answers.join("\x1e")
+        );
+
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_TIMEOUT", "0")
+            .env("QSV_LLM_APIKEY", "mock")
+            .env_remove("QSV_LLM_BASE_URL")
+            .env_remove("QSV_LLM_MODEL")
+            .env_remove("QSV_DUCKDB_PATH")
+            .arg("boston311-100.csv")
+            .args(["--base-url", &base_url, "--model", "mock-model"])
+            .args(["--prompt", "What is the sum of a?"])
+            .args(["--sql-results", "results.csv", "--no-cache"])
+            .args(score_args);
+        wrk.assert_success(&mut cmd);
+
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+        assert_eq!(
+            wrk.read_to_string("results.csv").unwrap().trim_end(),
+            format!("n\n{expected_sum}")
+        );
+        std::fs::remove_file(wrk.path("results.csv")).unwrap();
+    }
+}
+
+/// `DuckDB` mode has to run the query that was scored, whichever way the LLM names the input, and
+/// not bypass the filter of a CTE that is named after the file.
+#[cfg(all(feature = "polars", feature = "feature_capable"))]
+#[test]
+fn describegpt_duckdb_runs_the_sql_that_was_scored() {
+    use std::sync::atomic::Ordering;
+    let duckdb_name = format!("duckdb{}", std::env::consts::EXE_SUFFIX);
+    let Some(duckdb) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(&duckdb_name))
+            .find(|path| path.is_file())
+    }) else {
+        eprintln!("Skipping: duckdb not found in PATH");
+        return;
+    };
+
+    let wrk = Workdir::new("describegpt_duckdb_runs_scored_sql");
+    for file in ["data.csv", "nyc-311.csv"] {
+        wrk.create_from_string(file, "a,b\n1,x\n2,y\n3,z\n");
+    }
+    let filtered = |cte: &str, table: &str| {
+        format!("WITH {cte} AS (SELECT a FROM {table} WHERE a > 1)\nSELECT SUM(a) AS n FROM {cte}")
+    };
+    let read_csv = "read_csv_auto({INPUT_TABLE_NAME})";
+    let both = format!(
+        "WITH data AS (SELECT a FROM main.\"data\" WHERE a > 1)\nSELECT COUNT(*) AS n, (SELECT \
+         COUNT(*) FROM {read_csv}) AS total FROM data"
+    );
+
+    for (file, sql, expected) in [
+        ("data.csv", filtered("data", "\"data\""), "n\n5"),
+        ("data.csv", filtered("data", "data"), "n\n5"),
+        ("data.csv", filtered("data", "main.\"data\""), "n\n5"),
+        ("data.csv", filtered("data", read_csv), "n\n5"),
+        ("data.csv", filtered("filtered", "\"data\""), "n\n5"),
+        // the CTE and the whole file
+        ("data.csv", both, "n,total\n2,3"),
+        (
+            "data.csv",
+            "SELECT SUM(a) AS n\nFROM _t_1".to_string(),
+            "n\n6",
+        ),
+        (
+            "data.csv",
+            "SELECT SUM({INPUT_TABLE_NAME}.a) AS n\nFROM {INPUT_TABLE_NAME}".to_string(),
+            "n\n6",
+        ),
+        (
+            "nyc-311.csv",
+            "SELECT SUM(nyc-311.a) AS n\nFROM nyc-311".to_string(),
+            "n\n6",
+        ),
+    ] {
+        // as the first answer, and as the repair of an invalid one
+        for first in ["", "```sql\nPICK 1\nFROM {INPUT_TABLE_NAME}\n```\x1e"] {
+            let (base_url, answer, calls) = start_llm_mock();
+            *answer.lock().unwrap() = format!(
+                "{}\x1e{first}```sql\n{sql}\n```",
+                mock_dictionary_answer("Same")
+            );
+
+            let mut cmd = wrk.command("describegpt");
+            cmd.env("QSV_TIMEOUT", "0")
+                .env("QSV_LLM_APIKEY", "mock")
+                .env("QSV_DUCKDB_PATH", &duckdb)
+                .env_remove("QSV_LLM_BASE_URL")
+                .env_remove("QSV_LLM_MODEL")
+                .arg(file)
+                .args(["--base-url", &base_url, "--model", "mock-model"])
+                .args(["--prompt", "What is the sum of a?"])
+                .args(["--sql-results", "results.csv", "--no-cache"]);
+            wrk.assert_success(&mut cmd);
+
+            let expected_calls = if first.is_empty() { 2 } else { 3 };
+            assert_eq!(calls.load(Ordering::SeqCst), expected_calls, "{sql}");
+            assert_eq!(
+                wrk.read_to_string("results.csv").unwrap().trim_end(),
+                expected,
+                "{sql}"
+            );
+            std::fs::remove_file(wrk.path("results.csv")).unwrap();
+        }
+    }
 }

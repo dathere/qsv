@@ -132,7 +132,7 @@
       {
         "flag": "--no-score-sql",
         "type": "flag",
-        "description": "Disable scoresql validation of generated SQL queries before execution. By default, when --prompt generates a SQL query and --sql-results is set, the query is scored and iteratively improved if below threshold."
+        "description": "Disable scoresql validation of generated SQL queries before execution. By default, when --prompt generates a SQL query and --sql-results is set, the query is scored and iteratively improved if below threshold. Builds without the scoresql command (e.g. qsvdp) never score queries, so the scoring options have no effect there."
       },
       {
         "flag": "--num-examples",

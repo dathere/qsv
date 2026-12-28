@@ -144,11 +144,96 @@ pub fn sniffed_preamble_rows(path: &Path) -> u64 {
 /// The `, skip=N` argument for `DuckDB`'s `read_csv_auto` that skips `path`'s sniffed preamble
 /// lines (see [`sniffed_preamble_lines`]), or "" when there are none.
 #[cfg(not(feature = "lite"))]
-pub fn duckdb_skip_arg(path: &Path) -> String {
+fn duckdb_skip_arg(path: &Path) -> String {
     match sniffed_preamble_lines(path) {
         0 => String::new(),
         n => format!(", skip={n}"),
     }
+}
+
+/// The `DuckDB` table function call that reads the CSV at `path`.
+#[cfg(not(feature = "lite"))]
+pub fn duckdb_read_csv_call(path: &Path) -> String {
+    // backslashes are literal in a DuckDB string, so only quotes need escaping
+    format!(
+        "read_csv_auto('{}', strict_mode=false{})",
+        path.to_string_lossy().replace('\'', "''"),
+        duckdb_skip_arg(path)
+    )
+}
+
+/// The `DuckDB` statements that register each `(table name, path)` input as views named after its
+/// table name and its `_t_N` alias. `scoresql` plans a query and `describegpt` runs it with these
+/// same views, so that a query that can be planned can also be run.
+/// Views and not text substitution, as `read_csv_auto('...').id` isn't a valid column reference.
+#[cfg(not(feature = "lite"))]
+pub fn duckdb_views(inputs: &[(&str, &Path)]) -> String {
+    let mut setup = String::new();
+    let mut registered: foldhash::HashSet<String> = foldhash::HashSet::default();
+    for (idx, (table_name, path)) in inputs.iter().enumerate() {
+        let read_csv_call = duckdb_read_csv_call(path);
+        for name in [(*table_name).to_string(), format!("_t_{}", idx + 1)] {
+            if registered.insert(name.to_ascii_lowercase()) {
+                setup.push_str(&format!(
+                    "CREATE VIEW \"{}\" AS SELECT * FROM {read_csv_call}; ",
+                    name.replace('"', "\"\"")
+                ));
+            }
+        }
+    }
+    setup
+}
+
+/// Quote the bare table names in `sql` that aren't plain identifiers (`nyc-311`), as they only
+/// parse quoted. Literals and names that are already quoted are left alone.
+#[cfg(not(feature = "lite"))]
+pub fn duckdb_quote_table_names<'a>(
+    sql: &'a str,
+    table_names: &[String],
+) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+
+    let mut odd_names: Vec<&String> = table_names
+        .iter()
+        .filter(|n| {
+            !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .collect();
+    if odd_names.is_empty() {
+        return Cow::Borrowed(sql);
+    }
+    odd_names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let alternatives = odd_names
+        .iter()
+        .map(|n| {
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let start = if word(n.chars().next()) { r"\b" } else { "" };
+            let end = if word(n.chars().last()) { r"\b" } else { "" };
+            format!("{start}{}{end}", regex::escape(n))
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    let re = regex::Regex::new(&format!(r#"'(?:[^']|'')*'|"(?:[^"]|"")*"|{alternatives}"#))
+        .expect("Invalid DuckDB table-name regex");
+    // only in table positions — after FROM/JOIN, or as a qualifier (`nyc-311.id`) — so a
+    // numeric stem (`2024.csv`) doesn't quote the literal in `WHERE year > 2024`
+    re.replace_all(sql, |caps: &regex::Captures| {
+        let m = caps.get(0).unwrap();
+        let before = sql[..m.start()].trim_end().to_ascii_uppercase();
+        let is_table = ["FROM", "JOIN"].iter().any(|kw| {
+            before.strip_suffix(kw).is_some_and(|rest| {
+                !rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            })
+        }) || sql[m.end()..].strip_prefix('.').is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '"' | '*'))
+        });
+        if m.as_str().starts_with(['\'', '"']) || !is_table {
+            m.as_str().to_string()
+        } else {
+            format!(r#""{}""#, m.as_str().replace('"', "\"\""))
+        }
+    })
 }
 
 /// Whether `path` is the stdin spool (`stdin_spool`). Compared canonicalized, as some commands
@@ -2000,6 +2085,18 @@ mod tests {
         assert_eq!(
             after, restrictive,
             "a rebuild must preserve the existing index's permissions (got {after:o})"
+        );
+    }
+
+    #[cfg(not(feature = "lite"))]
+    #[test]
+    fn duckdb_views_escape_paths_and_register_each_name_once() {
+        assert_eq!(
+            super::duckdb_views(&[
+                ("it's", std::path::Path::new(r"C:\dir\it's.csv")),
+                ("_T_2", std::path::Path::new("_T_2.csv")),
+            ]),
+            r#"CREATE VIEW "it's" AS SELECT * FROM read_csv_auto('C:\dir\it''s.csv', strict_mode=false); CREATE VIEW "_t_1" AS SELECT * FROM read_csv_auto('C:\dir\it''s.csv', strict_mode=false); CREATE VIEW "_T_2" AS SELECT * FROM read_csv_auto('_T_2.csv', strict_mode=false); "#
         );
     }
 }

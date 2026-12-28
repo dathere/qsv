@@ -7,29 +7,13 @@
 use std::{env, fs, path::Path, process::Command, time::Instant};
 
 use super::{
-    Args, CacheType, DUCKDB_PATH, PromptType, QSV_DUCKDB_PATH_ENV, invalidate_cache_entry,
+    Args, CacheType, DUCKDB_PATH, INPUT_TABLE_NAME, PromptType, QSV_DUCKDB_PATH_ENV,
+    READ_CSV_AUTO_REGEX, invalidate_cache_entry,
 };
 use crate::{
     CliError, CliResult,
     util::{self, print_status},
 };
-
-/// Escape a string for safe usage as a SQL **string literal** (i.e. inside
-/// `'…'`). Do not use for identifiers — those need a separate escape that
-/// doubles `"` inside `"…"`.
-///
-/// - Single quotes are escaped by doubling (`'` → `''`), per the SQL standard.
-/// - Backslashes are doubled (`\` → `\\`) — non-standard but matches `DuckDB` and prevents C-style
-///   escape injection. Must be applied first.
-/// - Newline, CR, and null byte are replaced with their `\n` / `\r` / `\0` escape-sequence
-///   spellings.
-pub(super) fn escape_sql_string(s: &str) -> String {
-    s.replace('\\', "\\\\") // Backslash must be first!
-        .replace('\'', "''")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\0', "\\0")
-}
 
 /// Extract the header row plus the first 10 data rows from a CSV file.
 /// Used to show the LLM a tiny sample of its own SQL query's result.
@@ -150,6 +134,69 @@ pub(super) fn run_duckdb_query(
     }
 
     Ok((stdout_str.to_string(), stderr_str.to_string()))
+}
+
+/// Quote a file stem as a SQL identifier. Quoted is the one form that `scoresql` accepts for
+/// every stem in both engines: `boston311-100` or `order` don't parse bare.
+pub(super) fn quote_table_name(file_stem: &str) -> String {
+    format!(r#""{}""#, file_stem.replace('"', "\"\""))
+}
+
+/// Matches a FROM/JOIN/INTO/UPDATE table reference to `name`, bare or in any quote style, so
+/// that column names and literals containing `name` are left alone.
+fn table_ref_regex(name: &str) -> regex::Regex {
+    let bare = regex::escape(name);
+    let in_double_quotes = regex::escape(&name.replace('"', "\"\""));
+    // `\b` needs a word character on one side, so it can't end a name like `data(1)`
+    let end = if name.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+        r"\b"
+    } else {
+        ""
+    };
+    regex::Regex::new(&format!(
+        r#"(?i)\b(FROM|JOIN|INTO|UPDATE)\s+(?:"{in_double_quotes}"|'{bare}'|`{bare}`|{bare}{end})"#
+    ))
+    .expect("Invalid table-name regex")
+}
+
+/// The input as it's named in the SQL that `scoresql` plans: its quoted file stem. In `DuckDB`
+/// mode it's schema-qualified, so that a CTE named after the file can't shadow it.
+pub(super) fn input_table_ref(file_stem: &str, use_duckdb: bool) -> String {
+    let quoted = quote_table_name(file_stem);
+    if use_duckdb {
+        format!("main.{quoted}")
+    } else {
+        quoted
+    }
+}
+
+/// Rewrite LLM-generated SQL so that `scoresql` can plan it, naming the input as
+/// `input_table_ref` does. In `DuckDB` mode, that includes the `read_csv_auto` calls the guidance
+/// asks for, as their argument is a placeholder and not a path, and the result is also the SQL to
+/// run.
+pub(super) fn to_scoring_sql(sql: &str, file_stem: &str, use_duckdb: bool) -> String {
+    let table_ref = input_table_ref(file_stem, use_duckdb);
+    if use_duckdb {
+        let sql = READ_CSV_AUTO_REGEX.replace_all(sql, INPUT_TABLE_NAME);
+        let sql = unquote_table_placeholder(&sql).replace(INPUT_TABLE_NAME, &table_ref);
+        crate::config::duckdb_quote_table_names(&sql, &[file_stem.to_string()]).into_owned()
+    } else {
+        unquote_table_placeholder(sql).replace(INPUT_TABLE_NAME, &table_ref)
+    }
+}
+
+/// Drop quotes that the LLM put around `{INPUT_TABLE_NAME}`, as what replaces it brings its own.
+pub(super) fn unquote_table_placeholder(sql: &str) -> String {
+    table_ref_regex(INPUT_TABLE_NAME)
+        .replace_all(sql, format!("${{1}} {INPUT_TABLE_NAME}"))
+        .replace(&format!(r#""{INPUT_TABLE_NAME}""#), INPUT_TABLE_NAME)
+}
+
+/// Undo `to_scoring_sql`: put `{INPUT_TABLE_NAME}` back wherever the file stem is used as a table.
+pub(super) fn restore_table_placeholder(sql: &str, file_stem: &str) -> String {
+    table_ref_regex(file_stem)
+        .replace_all(sql, format!("${{1}} {INPUT_TABLE_NAME}"))
+        .into_owned()
 }
 
 /// Invoke `qsv scoresql` on a SQL query, returning `(score, rating, raw_report_json)`.

@@ -9639,3 +9639,173 @@ fn sqlp_log10_and_grouped_real_sum_are_accurate() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, vec![svec!["g", "s"], svec!["a", "16777218"]]);
 }
+
+#[test]
+fn sqlp_clock_functions_are_utc() {
+    // pola-rs/polars#31863: the clock functions followed the local time zone, and
+    // CURRENT_TIMESTAMP had no time zone.
+    let wrk = Workdir::new("sqlp_clock_functions_are_utc");
+    wrk.create("t.csv", vec![svec!["id"], svec!["1"]]);
+
+    let before = chrono::Utc::now();
+    let mut cmd = wrk.command("sqlp");
+    // Windows ignores TZ, so there this checks UTC only on a machine that isn't in UTC
+    cmd.env("TZ", "Pacific/Kiritimati").arg("t.csv").arg(
+        "SELECT CURRENT_TIMESTAMP AS ts, NOW() = CURRENT_TIMESTAMP AS same, LOCALTIMESTAMP AS \
+         lts, CURRENT_DATE AS d, CAST(NOW() AT TIME ZONE 'Pacific/Kiritimati' AS TIMESTAMP) - \
+         LOCALTIMESTAMP = INTERVAL '14 hours' AS shifted, NOW() AS n, CURRENT_TIME = \
+         CAST(LOCALTIMESTAMP AS TIME) AS time_matches FROM t",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let after = chrono::Utc::now();
+
+    let row = &got[1];
+    let naive = row[0].strip_suffix("+0000").expect("a UTC timestamp");
+    let secs = |t: chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+    assert!(secs(before).as_str() <= naive && naive[..19] <= *secs(after));
+    assert_eq!(row[1], "true");
+    assert_eq!(row[2], naive);
+    assert_eq!(row[3], naive[..10]);
+    assert_eq!(row[4], "true");
+    assert_eq!(row[5], row[0]);
+    assert_eq!(row[6], "true");
+}
+
+#[test]
+fn sqlp_mixed_time_zones() {
+    // pola-rs/polars#31862: a timestamp without a time zone is read as UTC next to one that has
+    // one. Each of these queries errored before.
+    let wrk = Workdir::new("sqlp_mixed_time_zones");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["id", "ts"],
+            svec!["1", "2020-01-01T00:00:00"],
+            svec!["2", "2020-01-02T01:00:00"],
+        ],
+    );
+    wrk.create(
+        "z.csv",
+        vec![
+            svec!["zid", "tz"],
+            svec!["10", "2020-01-02T01:00:00+00:00"],
+            svec!["20", "2020-01-03T00:00:00+00:00"],
+        ],
+    );
+
+    for (sql, expected) in [
+        (
+            "SELECT zid FROM z WHERE tz > TIMESTAMP '2020-01-02 12:00:00'",
+            vec![svec!["zid"], svec!["20"]],
+        ),
+        (
+            "SELECT zid FROM z WHERE tz < NOW() ORDER BY zid",
+            vec![svec!["zid"], svec!["10"], svec!["20"]],
+        ),
+        (
+            "SELECT id, zid FROM t JOIN z ON ts = tz",
+            vec![svec!["id", "zid"], svec!["2", "10"]],
+        ),
+        (
+            "SELECT ts AS v FROM t UNION SELECT tz FROM z ORDER BY v",
+            vec![
+                svec!["v"],
+                svec!["2020-01-01T00:00:00.000000+0000"],
+                svec!["2020-01-02T01:00:00.000000+0000"],
+                svec!["2020-01-03T00:00:00.000000+0000"],
+            ],
+        ),
+        // Two time zones, 11 hours apart: the same instant, not the same wall-clock time
+        (
+            "WITH s AS (SELECT zid AS sid, CAST(tz AS DATETIME64(6, 'Australia/Sydney')) AS syd \
+             FROM z) SELECT zid, sid, syd = tz AS eq, syd - tz = INTERVAL '0 days' AS diff, \
+             COALESCE(syd, tz) AS c, CASE WHEN zid = 10 THEN syd ELSE tz END AS w FROM s JOIN z \
+             ON syd = tz ORDER BY zid",
+            vec![
+                svec!["zid", "sid", "eq", "diff", "c", "w"],
+                svec![
+                    "10",
+                    "10",
+                    "true",
+                    "true",
+                    "2020-01-02T01:00:00.000000+0000",
+                    "2020-01-02T01:00:00.000000+0000"
+                ],
+                svec![
+                    "20",
+                    "20",
+                    "true",
+                    "true",
+                    "2020-01-03T00:00:00.000000+0000",
+                    "2020-01-03T00:00:00.000000+0000"
+                ],
+            ],
+        ),
+    ] {
+        let mut cmd = wrk.command("sqlp");
+        cmd.args(["t.csv", "z.csv"])
+            .arg(sql)
+            .arg("--try-parsedates");
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, expected, "{sql}");
+    }
+}
+
+#[test]
+fn sqlp_try_cast_utc_text_to_timestamp() {
+    // pola-rs/polars#31862: text ending in +00:00 was NULL
+    let wrk = Workdir::new("sqlp_try_cast_utc_text_to_timestamp");
+    wrk.create(
+        "t.csv",
+        vec![svec!["id", "s"], svec!["1", "2020-01-02T01:00:00+00:00"]],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT TRY_CAST(s AS TIMESTAMP) AS ts FROM t");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["ts"], svec!["2020-01-02T01:00:00.000000"]]);
+}
+
+#[test]
+fn sqlp_float_to_decimal_rounds_the_exact_value() {
+    // pola-rs/polars#30085: scaling the float before rounding lost which side of the midpoint
+    // it was on. The double 71.47265 is just above it and 2.675 just below.
+    let wrk = Workdir::new("sqlp_float_to_decimal_rounds_the_exact_value");
+    wrk.create("t.csv", vec![svec!["a", "b"], svec!["71.47265", "2.675"]]);
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT CAST(a AS DECIMAL(18,4)) AS a, CAST(b AS DECIMAL(10,2)) AS b FROM t");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["a", "b"], svec!["71.4727", "2.67"]]);
+}
+
+#[test]
+fn sqlp_population_variance() {
+    // pola-rs/polars#31816
+    let wrk = Workdir::new("sqlp_population_variance");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["g", "x"],
+            svec!["a", "1.25"],
+            svec!["a", "5.25"],
+            svec!["b", "5"],
+            svec!["c", ""],
+        ],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg(
+        "SELECT g, VAR_POP(x) AS v, STDDEV_POP(x) AS s, VAR_SAMP(x) AS vs FROM t GROUP BY g ORDER \
+         BY g",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["g", "v", "s", "vs"],
+            svec!["a", "4.0", "2.0", "8.0"],
+            svec!["b", "0.0", "0.0", ""],
+            svec!["c", "", "", ""],
+        ]
+    );
+}

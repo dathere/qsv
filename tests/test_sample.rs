@@ -1765,9 +1765,8 @@ fn sample_timeseries_interval_too_large() {
     cmd.args(["--timeseries", "timestamp"])
         .arg("1e30")
         .arg("in.csv");
-    let got_err = wrk.output_stderr(&mut cmd);
+    let got_err = wrk.stderr_on_error(&mut cmd);
     assert!(got_err.contains("Time interval is too large"), "{got_err}");
-    wrk.assert_err(&mut cmd);
 
     // the first m and y intervals overflow when converted to days,
     // the others are just over the largest interval
@@ -1785,12 +1784,11 @@ fn sample_timeseries_interval_too_large() {
             .args(["--ts-interval", interval])
             .arg("1")
             .arg("in.csv");
-        let got_err = wrk.output_stderr(&mut cmd);
+        let got_err = wrk.stderr_on_error(&mut cmd);
         assert!(
             got_err.contains("Time interval is too large"),
             "{interval}: {got_err}"
         );
-        wrk.assert_err(&mut cmd);
     }
 
     // the largest intervals work, and all the records are in the first one

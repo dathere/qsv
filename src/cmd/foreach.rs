@@ -127,22 +127,6 @@ fn strip_outer_quotes(bytes: &[u8]) -> &[u8] {
     bytes
 }
 
-/// One argument (or the program) of the command, before `{}` is substituted.
-struct CommandToken {
-    text:   Vec<u8>,
-    quoted: bool,
-}
-
-impl CommandToken {
-    fn new(token: &[u8]) -> Self {
-        let text = strip_outer_quotes(token);
-        CommandToken {
-            text:   text.to_vec(),
-            quoted: text.len() != token.len(),
-        }
-    }
-}
-
 enum DryRun {
     /// dry-run output goes to stdout (the default).
     Stdout,
@@ -211,12 +195,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // `rm my file.txt`, deleting two other files.
     // The one exception is a command that is only `{}`: there, the value is the command line.
     let value_is_command = args.arg_command.trim() == "{}";
-    let command_tokens: Vec<CommandToken> = if value_is_command {
+    let command_tokens: Vec<Vec<u8>> = if value_is_command {
         Vec::new()
     } else {
         splitter_pattern
             .find_iter(args.arg_command.as_bytes())
-            .map(|token| CommandToken::new(token.as_bytes()))
+            .map(|token| strip_outer_quotes(token.as_bytes()).to_vec())
             .collect()
     };
 
@@ -269,19 +253,15 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         } else {
             command_tokens
                 .iter()
-                .enumerate()
-                .filter_map(|(i, token)| {
+                .map(|token| {
                     // NoExpand makes the replacement byte-for-byte literal — without it,
                     // a CSV value containing `$1`, `$$`, etc. would be interpreted as a
                     // capture-group reference and mangled.
-                    let piece = template_pattern.replace_all(&token.text, NoExpand(current_value));
-                    // As in a shell, an unquoted argument that ends up empty is left out.
-                    // An empty program is kept, so the next argument isn't run in its place.
-                    if piece.is_empty() && !token.quoted && i > 0 {
-                        None
-                    } else {
-                        Some(piece.into_owned())
-                    }
+                    // An empty value gives an empty argument, so the next one doesn't take
+                    // its place.
+                    template_pattern
+                        .replace_all(token, NoExpand(current_value))
+                        .into_owned()
                 })
                 .collect()
         };

@@ -547,3 +547,19 @@ fn foreach_value_is_the_command() {
     let got: String = wrk.stdout_on_success(&mut cmd);
     assert_eq!(got, "echo a b c");
 }
+
+// The empty value used to be left out, so "last" became the first argument.
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_empty_value_is_an_empty_argument() {
+    let wrk = Workdir::new("foreach_empty_value_is_an_empty_argument");
+    wrk.create("data.csv", vec![svec!["v", "n"], svec!["", "1"]]);
+
+    let mut cmd = wrk.command("foreach");
+    cmd.arg("v")
+        .arg("printf '[%s]' {} last")
+        .arg("data.csv")
+        .args(["--dry-run", "false"]);
+    let got: String = wrk.stdout(&mut cmd);
+    assert_eq!(got, "[][last]");
+}

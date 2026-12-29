@@ -85,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `qsv-stats` 0.59.0 ([release](https://github.com/dathere/qsv-stats/releases/tag/0.59.0)): `stats` tracks each column's text min/max and sort order faster, by comparing an 8-byte prefix first and copying short values inline, and numeric min/max uses a branch-free path. On 1M rows, `--everything` is about 3% faster (aarch64; x86 not measured); default runs are unchanged, since CSV parsing is the limit there. Output is byte-identical. A leading NaN no longer poisons a MinMax's bounds, which qsv already avoided by skipping NaN. The `csvs_convert` fork moves to 0.59 too, so qsv builds one copy ([#5215](https://github.com/dathere/qsv/pull/5215)).
 - `scoresql --duckdb` now needs DuckDB 1.2 or later, as `describegpt` already did. Both now read CSVs with `strict_mode=false` ([#5258](https://github.com/dathere/qsv/pull/5258)).
 - `schema` no longer writes `"minLength": 0` for columns with empty values. It accepted every string, so what the schema allows is unchanged ([#5262](https://github.com/dathere/qsv/pull/5262)).
+- **MSRV is now Rust 1.101** (was 1.100; [#5278](https://github.com/dathere/qsv/pull/5278)).
+- build: release binaries no longer embed the build machine's Rust source paths, which can include the username. `trim-paths`, stable in Cargo 1.101, is now set in `Cargo.toml`, so it covers every release build, not just the macOS prebuilts ([#5278](https://github.com/dathere/qsv/pull/5278)).
+- build: `cargo install --path .` now uses the `release-luau` profile, and the documented `cargo build` commands for Luau-enabled builds do too. With the plain `release` profile, an error in a Luau script crashed qsv instead of being reported ([#5278](https://github.com/dathere/qsv/pull/5278)).
 
 ### Deprecated
 

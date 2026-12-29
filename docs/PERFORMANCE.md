@@ -192,7 +192,7 @@ cargo install qsv --path . --no-default-features --features all_features,mimallo
 or
 
 ```bash
-cargo build --release --no-default-features --features all_features,mimalloc
+cargo build --profile release-luau --no-default-features --features all_features,mimalloc
 ```
 
 #### To use the standard allocator
@@ -204,7 +204,7 @@ cargo install qsv --path . --no-default-features --features all_features
 or
 
 ```bash
-cargo build --release --no-default-features --features all_features
+cargo build --profile release-luau --no-default-features --features all_features
 ```
 
 To find out what memory allocator qsv is using, run `qsv --version`. After the qsv version number, the allocator used is displayed ("`standard`", "`mimalloc`" or "`jemalloc`"). Note that jemalloc is not supported on Windows targets, and you'll need to use the "mimalloc" or "standard" allocator on those platforms.
@@ -318,7 +318,7 @@ Pre-built binaries compiled using Rust Nightly/Unstable are also [available for 
   (link time optimization, opt-level, codegen-units, panic=abort, etc.), presenting more opportunities for Rust/LLVM to optimize the generated code.
   This is why we only have nightly release builds for select platforms (the platform of GitHub's action runners), as we need access to the "native hardware"
   and cannot cross-compile stdlib to other platforms.
-* set `panic=abort` - removing panic-handling/formatting and backtrace code, making for smaller binaries.
+* set `panic=abort` - removing panic-handling/formatting and backtrace code, making for smaller binaries. `qsv` itself is the exception: it uses `panic=unwind`, which Luau error handling needs.
 * enables unstable/nightly features in the `crc32fast`, `pyo3`, `rand`, `simd-json`, `foldhash` and `encoding_rs` crates (and optionally `polars` via the `nightly-polars` feature), that unlock performance/SIMD features on those crates.
 
 Despite the 'unstable' label, these binaries are actually quite stable, given how [Rust is made](https://doc.rust-lang.org/book/appendix-07-nightly-rust.html) and are really more about performance (that's why we can still compile with Rust stable). You only really lose the backtrace messages when qsv panics.
@@ -336,24 +336,20 @@ rustup default nightly
 rustup update
 export RUSTFLAGS='-C target-cpu=native'
 
-# to build qsv on nightly with all features. The binary will be in the target/release-nightly folder.
-cargo build --profile release-nightly --bin qsv -Z build-std=std,panic_abort \
-  -Z build-std-features=panic_immediate_abort \
+# to build qsv on nightly with all features. The binary will be in the target/x86_64-unknown-linux-gnu/release-luau folder.
+cargo build --profile release-luau --bin qsv -Z build-std=std \
   --features all_features,nightly --target x86_64-unknown-linux-gnu
 
 # to build qsvlite
-cargo build --profile release-nightly --bin qsvlite -Z build-std=std,panic_abort \
-  -Z build-std-features=panic_immediate_abort \
+cargo build --release --bin qsvlite -Z build-std=std \
   --features lite,nightly --target x86_64-unknown-linux-gnu
 
 # to build qsvmcp
-cargo build --profile release-nightly --bin qsvmcp -Z build-std=std,panic_abort \
-  -Z build-std-features=panic_immediate_abort \
+cargo build --release --bin qsvmcp -Z build-std=std \
   --features qsvmcp,nightly --target x86_64-unknown-linux-gnu
 
 # to build qsvdp
-cargo build --profile release-nightly --bin qsvdp -Z build-std=std,panic_abort \
-  -Z build-std-features=panic_immediate_abort \
+cargo build --release --bin qsvdp -Z build-std=std \
   --features datapusher_plus,nightly --target x86_64-unknown-linux-gnu
 ```
 

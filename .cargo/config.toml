@@ -1,3 +1,8 @@
+# `cargo install --path .` uses this profile instead of `release`, as luau needs panic = "unwind"
+# (see [profile.release-luau] in Cargo.toml). `cargo install qsv` from crates.io doesn't read this file.
+[install]
+profile = "release-luau"
+
 # to help locate python shared library in present working directory
 [target.x86_64-unknown-linux-musl]
 rustflags = ["-C", "link-args=-Wl,-rpath,$ORIGIN"]

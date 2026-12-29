@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sqlp`: `LTRIM(s, chars)` and `RTRIM(s, chars)` return NULL where `chars` is NULL (including an empty CSV field), as PostgreSQL and DuckDB do, instead of trimming whitespace ([pola-rs/polars#31471](https://github.com/pola-rs/polars/pull/31471), [#5192](https://github.com/dathere/qsv/pull/5192)).
 - `sqlp`: `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` and `NOW()` now give UTC instead of the machine's local time, so near midnight `CURRENT_DATE` can be a different day than before. `CURRENT_TIMESTAMP` and `NOW()` also carry the UTC time zone and print with it (`2026-12-28T17:00:00.000000+0000`), as does a `COALESCE` or `CASE` that mixes them with other timestamps. `LOCALTIMESTAMP` is UTC too, without the time zone. For local time, use `NOW() AT TIME ZONE 'America/New_York'`, and cast that to `DATE` for the local date ([pola-rs/polars#31863](https://github.com/pola-rs/polars/pull/31863), [#5263](https://github.com/dathere/qsv/pull/5263)).
 
+- `joinp --asof`: `--left_by` and `--right_by` were accepted but ignored, so rows could match the nearest key of another subgroup (a GOOG trade got an MSFT quote). They now work, and are spelled `--left-by` and `--right-by`; the old spellings still work. Commands that already pass them now get matches within each subgroup, without the right CSV's subgroup columns, which would repeat the left's. Giving only one of the two is now an error. ([#5272](https://github.com/dathere/qsv/pull/5272))
+
+  **Check past results that used these options**, including ones made through the MCP server's skills, which recommend them. The old output has the right CSV's subgroup column (e.g. `ticker_right`): a row where it differs from the left's is a wrong match. Rerun the join if there are any, or if that column was removed; dropping the rows isn't enough, as they may have a correct match.
+
 ### Added
 
 - `diff --check-keys auto|on|off` controls the new duplicate key check (see Breaking Changes). `auto`, the default, only uses an existing stats cache. `on` also checks every key of both CSVs while diffing, so it finds duplicates without a cache and names the line that repeats a key. It takes more time, and 28 to 52 bytes of memory per row. `off` skips the check ([#5240](https://github.com/dathere/qsv/pull/5240)).
@@ -86,7 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `joinp --asof`: `--left_by` and `--right_by` were accepted but ignored, so rows could match the nearest key of another subgroup (a GOOG trade got an MSFT quote). They now work, and are spelled `--left-by` and `--right-by`; the old spellings still work. **Behavior change:** commands that already pass them now get matches within each subgroup, without the right CSV's subgroup columns, which would repeat the left's. Giving only one of the two is now an error. ([#5272](https://github.com/dathere/qsv/pull/5272))
 - `describegpt` rejects a file with no data rows before calling the LLM. It used to send the LLM a prompt without any data in it, and return whatever it made up ([#5258](https://github.com/dathere/qsv/pull/5258)).
 - `describegpt --prompt --sql-results` runs more of the SQL that the LLM writes ([#5258](https://github.com/dathere/qsv/pull/5258)):
   - A retried query that quoted the table name (`FROM "data"`) kept the closing quote and failed with a syntax error, in both Polars and DuckDB mode.

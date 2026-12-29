@@ -25636,7 +25636,9 @@ const DATA_DRAWER_SCRIPT: &str = r##"<style>
       var bar = document.createElement("div");
       bar.className = "qsv-data-drawer-bar";
       var title = document.createElement("span");
+      title.id = "qsv-data-title";
       title.textContent = "__QSVDATATITLE__";
+      drawer.setAttribute("aria-labelledby", title.id);
       var close = document.createElement("a");
       close.href = "#";
       close.textContent = "✕";
@@ -25904,6 +25906,10 @@ const DATA_DRAWER_SCRIPT: &str = r##"<style>
           }
         }] }] }
       });
+      // With scrollX, DataTables gives the physical tables role="none" and exposes their
+      // wrapper as one table. Name that wrapper once it exists.
+      var exposedTable = table.closest('[role="table"]') || table;
+      exposedTable.setAttribute("aria-labelledby", title.id);
       // Row selection, "os" idiom: plain click replaces the selection (and clicking the only
       // selected row clears it), ctrl/cmd-click toggles one row, shift-click extends a range.
       // Delegated from the table so it keeps working as deferRender recycles row nodes, and

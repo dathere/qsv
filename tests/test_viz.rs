@@ -3677,6 +3677,29 @@ impl ChromeDriver {
             .expect("navigation failed");
     }
 
+    // Ask the browser for the accessible name of an element returned by execute/sync.
+    fn computed_label(&self, element: &serde_json::Value) -> String {
+        let sid = self.sid.as_ref().unwrap();
+        // The W3C WebDriver web element identifier.
+        let id = element["element-6066-11e4-a52e-4f735466cecf"]
+            .as_str()
+            .expect("expected a WebDriver element");
+        let result: serde_json::Value = self
+            .http
+            .get(format!(
+                "{}/session/{sid}/element/{id}/computedlabel",
+                self.base
+            ))
+            .send()
+            .expect("computedlabel failed")
+            .json()
+            .expect("computedlabel returned non-JSON");
+        result["value"]
+            .as_str()
+            .expect("expected a label")
+            .to_owned()
+    }
+
     // W3C `execute/sync` requires the script body to `return` explicitly.
     fn exec(&self, script: &str) -> serde_json::Value {
         let sid = self.sid.as_ref().unwrap();
@@ -18812,6 +18835,47 @@ fn viz_static_drawer_csv_export_drops_the_columncontrol_search_row() {
     );
     assert_eq!(res["header"][0], "name", "{res}");
     assert_eq!(res["firstBody"][0], "alpha", "{res}");
+}
+
+/// The drawer and the table that DataTables exposes must carry the visible, localized title.
+/// In scroll mode the physical tables have role="none", so check the wrapper's computed name.
+#[cfg(feature = "viz_static")]
+#[test]
+#[ignore = "requires a browser/webdriver"]
+fn viz_static_drawer_and_table_share_the_localized_title() {
+    let wrk = Workdir::new("viz_static_drawer_and_table_share_the_localized_title");
+    data_viewer_csv(&wrk);
+    let out_html = wrk.path("dash.html");
+    let mut cmd = wrk.command("viz");
+    cmd.env("QSV_VIZ_NO_COMPRESS", "1")
+        .args([
+            "smart",
+            "dv.csv",
+            "--language",
+            "es",
+            "--tour-steps",
+            "0",
+            "-o",
+        ])
+        .arg(&out_html);
+    wrk.assert_success(&mut cmd);
+
+    let drv = ChromeDriver::start();
+    drawer_ready(&drv, &out_html);
+    let res = drv.exec(
+        r#"
+        const drawer = document.getElementById('qsv-data-drawer');
+        return {
+          drawer,
+          table: drawer.querySelector('[role="table"]'),
+          title: drawer.querySelector('.qsv-data-drawer-bar > span').textContent
+        };
+        "#,
+    );
+    let title = "Datos — 5 filas en total";
+    assert_eq!(res["title"], title);
+    assert_eq!(drv.computed_label(&res["drawer"]), title);
+    assert_eq!(drv.computed_label(&res["table"]), title);
 }
 
 /// DataTables copies the header to size the scrolling table. Only the displayed controls

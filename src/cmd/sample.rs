@@ -619,7 +619,9 @@ fn parse_time_interval(interval_str: &str) -> CliResult<Duration> {
         );
     }
 
-    let (num_str, unit) = s.split_at(s.len() - 1);
+    // the unit is the last character, which may be more than one byte long
+    let unit_len = s.chars().next_back().map_or(0, char::len_utf8);
+    let (num_str, unit) = s.split_at(s.len() - unit_len);
     let num: i64 = num_str.parse().map_err(|_| {
         format!(
             "Invalid time interval number: {num_str}. Expected format: <number><unit> (e.g., 1h, \
@@ -632,11 +634,13 @@ fn parse_time_interval(interval_str: &str) -> CliResult<Duration> {
     }
 
     let duration = match unit {
-        "h" => Duration::hours(num),
-        "d" => Duration::days(num),
-        "w" => Duration::weeks(num),
-        "m" => Duration::days(num * 30), // Approximate month as 30 days
-        "y" => Duration::days(num * 365), // Approximate year as 365 days
+        "h" => Duration::try_hours(num),
+        "d" => Duration::try_days(num),
+        "w" => Duration::try_weeks(num),
+        // Approximate month as 30 days
+        "m" => num.checked_mul(30).and_then(Duration::try_days),
+        // Approximate year as 365 days
+        "y" => num.checked_mul(365).and_then(Duration::try_days),
         _ => {
             return fail_incorrectusage_clierror!(
                 "Invalid time interval unit: {unit}. Supported units: h (hour), d (day), w \
@@ -645,7 +649,10 @@ fn parse_time_interval(interval_str: &str) -> CliResult<Duration> {
         },
     };
 
-    Ok(duration)
+    duration.map_or_else(
+        || fail_incorrectusage_clierror!("Time interval is too large"),
+        Ok,
+    )
 }
 
 fn parse_timestamp(

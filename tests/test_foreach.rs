@@ -30,8 +30,8 @@ fn foreach_dry_run() {
     cmd.arg("name").arg("echo 'NAME = {}'").arg("data.csv");
 
     let got: String = wrk.stdout(&mut cmd);
-    let expected = r#"echo NAME = John
-echo NAME = Mary"#;
+    let expected = r#"echo 'NAME = John'
+echo 'NAME = Mary'"#;
     assert_eq!(got, expected);
 }
 
@@ -71,8 +71,8 @@ fn foreach_multiple_braces_dry_run() {
         .args(["--dry-run", "true"]);
 
     let got: String = wrk.stdout(&mut cmd);
-    let expected = r#"echo NAME = John, John, John
-echo NAME = Mary, Mary, Mary"#;
+    let expected = r#"echo 'NAME = John, John, John'
+echo 'NAME = Mary, Mary, Mary'"#;
     assert_eq!(got, expected);
 }
 
@@ -126,10 +126,10 @@ fn foreach_special_chars_1171_dry_run() {
         .args(["--dry-run", "true"]);
 
     let got: String = wrk.stdout(&mut cmd);
-    let expected = r#"echo dig +short omadhina.co.NA a
-echo dig +short https://www.google.com a
-echo dig +short www.apple.com a
-echo dig +short https://civic-data-ecosystem.github.io a"#;
+    let expected = r#"echo 'dig +short omadhina.co.NA a'
+echo 'dig +short https://www.google.com a'
+echo 'dig +short www.apple.com a'
+echo 'dig +short https://civic-data-ecosystem.github.io a'"#;
 
     assert_eq!(got, expected);
 }
@@ -545,7 +545,7 @@ fn foreach_value_is_the_command() {
     let mut cmd = wrk.command("foreach");
     cmd.arg("cmd").arg("{}").arg("data.csv");
     let got: String = wrk.stdout_on_success(&mut cmd);
-    assert_eq!(got, "echo a b c");
+    assert_eq!(got, "echo 'a b' c");
 }
 
 // The empty value used to be left out, so "last" became the first argument.
@@ -562,4 +562,71 @@ fn foreach_empty_value_is_an_empty_argument() {
         .args(["--dry-run", "false"]);
     let got: String = wrk.stdout(&mut cmd);
     assert_eq!(got, "[][last]");
+}
+
+// A saved dry run has to do the same as the real run when it's used as a script.
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_dry_run_file_runs_as_script() {
+    let wrk = Workdir::new("foreach_dry_run_file_runs_as_script");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["v"],
+            svec!["my file.txt"],
+            svec!["it's"],
+            svec![""],
+            svec!["$HOME `id` $(id)"],
+            svec!["a; echo b > c & d | e"],
+            svec!["*"],
+            svec!["~"],
+            svec!["#x"],
+            svec!["say \"hi\" \\"],
+            svec!["café"],
+            svec!["two\nlines"],
+            svec!["k=v"],
+        ],
+    );
+    let command = r#"printf '[%s]' {} "a b" x{}y end"#;
+
+    let mut cmd = wrk.command("foreach");
+    cmd.args(["v", command, "data.csv", "--dry-run", "false"]);
+    let real: String = wrk.stdout(&mut cmd);
+
+    let mut cmd = wrk.command("foreach");
+    cmd.args(["v", command, "data.csv", "--dry-run", "dryrun.sh"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut sh = std::process::Command::new("sh");
+    sh.arg("dryrun.sh").current_dir(wrk.path("."));
+    let script: String = wrk.stdout(&mut sh);
+
+    assert!(real.starts_with("[my file.txt][a b][xmy file.txty][end]"));
+    assert_eq!(script, real);
+}
+
+#[test]
+fn foreach_dry_run_quotes_only_when_needed() {
+    let wrk = Workdir::new("foreach_dry_run_quotes_only_when_needed");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["v"],
+            svec!["file.txt"],
+            svec!["my file.txt"],
+            svec!["k=v"],
+            svec![""],
+        ],
+    );
+    let mut cmd = wrk.command("foreach");
+    cmd.args(["v", "rm {}", "data.csv"]);
+
+    let got: String = wrk.stdout(&mut cmd);
+    assert_eq!(got, "rm file.txt\nrm 'my file.txt'\nrm k=v\nrm ''");
+
+    // `A=b` as the program would be a variable assignment
+    let mut cmd = wrk.command("foreach");
+    cmd.args(["v", "{} x", "data.csv"]);
+    let got = wrk.output(&mut cmd);
+    assert!(String::from_utf8_lossy(&got.stdout).contains("'k=v' x"));
 }

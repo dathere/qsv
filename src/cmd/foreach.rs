@@ -69,6 +69,8 @@ foreach options:
                                text file instead of executing them. The file is only created
                                after all flag validation succeeds, so a conflicting flag
                                combination will not truncate an existing file.
+                               Arguments with spaces or other special characters are quoted
+                               for a POSIX shell (sh), so the file can be run as a script.
                                Only if set to false will the commands be actually executed.
                                [default: true]
 
@@ -84,6 +86,7 @@ Common options:
 #[cfg(target_family = "unix")]
 use std::os::unix::ffi::OsStringExt;
 use std::{
+    borrow::Cow,
     ffi::OsString,
     io::{self, BufReader, BufWriter, Write},
     process::{Command, Stdio},
@@ -112,6 +115,31 @@ struct Args {
     flag_no_headers:  bool,
     flag_delimiter:   Option<Delimiter>,
     flag_progressbar: bool,
+}
+
+/// Quote an argument for a POSIX shell, so dry-run output shows where each argument ends and
+/// can be run as a script. Arguments that need no quotes are returned as they are.
+fn sh_quote(arg: &[u8], is_program: bool) -> Cow<'_, [u8]> {
+    let is_plain = |b: &u8| {
+        b.is_ascii_alphanumeric()
+            || b"_-./:@%+,".contains(b)
+            // `A=b` in place of the program would be a variable assignment
+            || (*b == b'=' && !is_program)
+    };
+    if !arg.is_empty() && arg.iter().all(is_plain) {
+        return Cow::Borrowed(arg);
+    }
+    let mut quoted = Vec::with_capacity(arg.len() + 2);
+    quoted.push(b'\'');
+    for &b in arg {
+        if b == b'\'' {
+            quoted.extend_from_slice(br"'\''");
+        } else {
+            quoted.push(b);
+        }
+    }
+    quoted.push(b'\'');
+    Cow::Owned(quoted)
 }
 
 /// Strip outer matching quotes if present. The splitter regex guarantees that
@@ -245,7 +273,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
         let current_value = &record[column_index];
 
-        let mut command_pieces: Vec<Vec<u8>> = if value_is_command {
+        let command_pieces: Vec<Vec<u8>> = if value_is_command {
             splitter_pattern
                 .find_iter(current_value)
                 .map(|token| strip_outer_quotes(token.as_bytes()).to_vec())
@@ -276,11 +304,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
 
         if is_dry_run {
-            // a command without arguments still gets the space after the program
-            if command_pieces.len() == 1 {
-                command_pieces.push(Vec::new());
-            }
-            dry_run_file.write_all(&command_pieces.join(&b' '))?;
+            let quoted: Vec<Cow<[u8]>> = command_pieces
+                .iter()
+                .enumerate()
+                .map(|(i, piece)| sh_quote(piece, i == 0))
+                .collect();
+            dry_run_file.write_all(&quoted.join(&b' '))?;
             dry_run_file.write_all(b"\n")?;
             continue;
         }

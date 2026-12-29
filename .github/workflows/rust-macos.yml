@@ -35,9 +35,8 @@ jobs:
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-10-29
       with:
         toolchain: stable
-    # The `scoresql --duckdb` tests look for `duckdb` on PATH and skip without it.
-    # QSV_DUCKDB_PATH stays unset: describegpt only uses DuckDB when it is set, so its
-    # tests are unaffected.
+    # The `scoresql --duckdb` tests and a describegpt test look for `duckdb` on PATH and skip
+    # without it. QSV_DUCKDB_PATH stays unset, so the other describegpt tests don't use DuckDB.
     - name: Install DuckDB CLI if missing
       env:
         HOMEBREW_NO_AUTO_UPDATE: 1
@@ -45,5 +44,9 @@ jobs:
         command -v duckdb || brew install duckdb
         duckdb --version
     # `+stable` guards against a stale per-directory rustup override on the self-hosted runner.
+    # A fresh cache dir, so the tests don't use or prune the geocode indexes in the runner user's
+    # ~/.qsv-cache. The runner empties its temp directory for each job.
     - name: Run tests
+      env:
+        QSV_CACHE_DIR: ${{ runner.temp }}/qsv-cache
       run: cargo +stable test --verbose --locked --features=apply,fetch,foreach,geocode,luau,python,polars,readstat,to,feature_capable,ui,viz,viz_static

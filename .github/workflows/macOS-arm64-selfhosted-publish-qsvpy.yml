@@ -61,14 +61,17 @@ jobs:
         submodules: recursive
         ref: ${{ needs.analyze-tags.outputs.previous-tag }}
     # This runner's home directory (and so the username) ends up in the binaries' embedded source
-    # paths. trim-paths in Cargo.toml rewrites the Rust ones; -ffile-prefix-map covers the C/C++
+    # paths. trim-paths (cargo 1.101+) rewrites the Rust ones; -ffile-prefix-map covers the C/C++
     # deps (e.g. Luau's __FILE__ asserts), which trim-paths doesn't reach.
     # With WEBDRIVER_PATH set, plotly_static's build.rs doesn't compile in the driver's location;
     # qsv looks for chromedriver at run time anyway.
+    # Cargo.toml sets trim-paths too, but this builds a tag, and 30.0.0 and older don't have it.
     - name: Trim local paths from binaries
       shell: bash
       run: |
         {
+          echo "CARGO_PROFILE_RELEASE_TRIM_PATHS=object"
+          echo "CARGO_PROFILE_RELEASE_LUAU_TRIM_PATHS=object"
           echo "CFLAGS=-ffile-prefix-map=$HOME=~"
           echo "CXXFLAGS=-ffile-prefix-map=$HOME=~"
           echo "WEBDRIVER_PATH=$HOME/.local/bin/chromedriver"

@@ -318,7 +318,7 @@ Pre-built binaries compiled using Rust Nightly/Unstable are also [available for 
   (link time optimization, opt-level, codegen-units, panic=abort, etc.), presenting more opportunities for Rust/LLVM to optimize the generated code.
   This is why we only have nightly release builds for select platforms (the platform of GitHub's action runners), as we need access to the "native hardware"
   and cannot cross-compile stdlib to other platforms.
-* set `panic=abort` - removing panic-handling/formatting and backtrace code, making for smaller binaries. `qsv` itself is the exception: it uses `panic=unwind`, which Luau error handling needs.
+* set `panic=abort` - removing panic-handling/formatting and backtrace code, making for smaller binaries.
 * enables unstable/nightly features in the `crc32fast`, `pyo3`, `rand`, `simd-json`, `foldhash` and `encoding_rs` crates (and optionally `polars` via the `nightly-polars` feature), that unlock performance/SIMD features on those crates.
 
 Despite the 'unstable' label, these binaries are actually quite stable, given how [Rust is made](https://doc.rust-lang.org/book/appendix-07-nightly-rust.html) and are really more about performance (that's why we can still compile with Rust stable). You only really lose the backtrace messages when qsv panics.
@@ -334,9 +334,11 @@ For example, on Ubuntu 22.04 LTS Linux:
 ```bash
 rustup default nightly
 rustup update
+rustup component add rust-src
 export RUSTFLAGS='-C target-cpu=native'
 
 # to build qsv on nightly with all features. The binary will be in the target/x86_64-unknown-linux-gnu/release-luau folder.
+# release-luau keeps panic=unwind, which Luau error handling needs.
 cargo build --profile release-luau --bin qsv -Z build-std=std \
   --features all_features,nightly --target x86_64-unknown-linux-gnu
 

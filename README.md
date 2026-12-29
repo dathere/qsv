@@ -272,7 +272,7 @@ To compile different [variants](#variants) and enable optional [features](#featu
 
 ```bash
 # to compile qsv with all features enabled
-cargo build --profile release-luau --locked --bin qsv --features feature_capable,apply,fetch,foreach,geocode,geoconnex,get,get_cloud,luau,mcp,magika,polars,profile,self_update,synthesize,to,ui,viz_static
+cargo build --profile release-luau --locked --bin qsv --features feature_capable,apply,fetch,foreach,geocode,geoconnex,get,get_cloud,luau,mcp,magika,polars,profile,readstat,self_update,synthesize,to,ui,viz_static
 # shorthand
 cargo build --profile release-luau --locked --bin qsv -F all_features
 # enable all CPU optimizations for the current CPU (warning: creates non-portable binary)

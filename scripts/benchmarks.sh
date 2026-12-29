@@ -27,7 +27,7 @@
 # If you can't use the prebuilt binaries at https://github.com/dathere/qsv/releases/latest,
 # build it to have at least the apply, geocode, luau, profile, readstat, synthesize, to, viz and polars features enabled:
 # `CARGO_BUILD_RUSTFLAGS='-C target-cpu=native' cargo build --profile release-luau --locked -F feature_capable,apply,geocode,luau,profile,readstat,synthesize,to,viz,polars` or
-# `CARGO_BUILD_RUSTFLAGS='-C target-cpu=native' cargo install --profile release-luau --locked qsv -F feature_capable,apply,geocode,luau,profile,readstat,synthesize,to,viz,polars`
+# `CARGO_BUILD_RUSTFLAGS='-C target-cpu=native' cargo install --path . --profile release-luau --locked --bin qsv -F feature_capable,apply,geocode,luau,profile,readstat,synthesize,to,viz,polars`
 #
 # This shell script has been tested on Linux and macOS. It should work on other Unix-like systems,
 # but will NOT run on native Windows. If you're on Windows, you can run it using Cygwin or WSL

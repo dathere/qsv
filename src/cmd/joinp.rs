@@ -1482,7 +1482,7 @@ impl Args {
         {
             let left_schema = left_lf.collect_schema()?;
             let right_schema = right_lf.collect_schema()?;
-            let (left_text_keys, right_text_keys): (Vec<&str>, Vec<&str>) = self
+            let (mut left_text_keys, mut right_text_keys): (Vec<&str>, Vec<&str>) = self
                 .arg_columns1
                 .split(',')
                 .zip(self.arg_columns2.split(','))
@@ -1496,6 +1496,11 @@ impl Args {
                     }
                 })
                 .unzip();
+            // a key column can be listed twice, but a schema with a repeated name panics
+            for text_keys in [&mut left_text_keys, &mut right_text_keys] {
+                text_keys.sort_unstable();
+                text_keys.dedup();
+            }
             if !left_text_keys.is_empty() {
                 for (lf, path, text_keys) in [
                     (&mut left_lf, &input1_path, &left_text_keys),

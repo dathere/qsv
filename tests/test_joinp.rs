@@ -4533,3 +4533,50 @@ fn joinp_key_transform_integer_and_float_keys() {
         assert_eq!(got[1..], [["3", "l", "3.0", "r"]], "{option:?}");
     }
 }
+
+// Listing a key column twice is an error from Polars. It used to panic if the key types differ.
+#[test]
+fn joinp_key_transform_repeated_key_column() {
+    let wrk = Workdir::new("joinp_key_transform_repeated_key_column");
+    wrk.create_from_string("l.csv", "id,x\n01,a\n");
+    wrk.create_from_string("r.csv", "id,y,z\n01,r,01\nK,t,K\n");
+
+    for args in [
+        ["id,id", "l.csv", "id,z", "r.csv"],
+        ["id,z", "r.csv", "id,id", "l.csv"],
+    ] {
+        for cache_schema in ["0", "1"] {
+            let mut cmd = wrk.command("joinp");
+            cmd.arg("-i")
+                .args(args)
+                .args(["--cache-schema", cache_schema]);
+            let output = wrk.output(&mut cmd);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("duplicate"), "{stderr}");
+            assert!(!stderr.contains("panicked"), "{stderr}");
+        }
+    }
+}
+
+// Keys typed differently match by their text, so the same number written differently doesn't.
+#[test]
+fn joinp_key_transform_same_number_written_differently() {
+    let wrk = Workdir::new("joinp_key_transform_same_number_written_differently");
+    wrk.create_from_string("int.csv", "k,a\n007,L\n");
+    wrk.create_from_string("int_text.csv", "k,b\n7,R\nK1A,S\n");
+    wrk.create_from_string("dec.csv", "k,a\n1.50,L\n");
+    wrk.create_from_string("dec_text.csv", "k,b\n1.5,R\nK1A,S\n");
+
+    for (option, left, right, rows) in [
+        ("-i", "int.csv", "int_text.csv", 0),
+        ("-z", "int.csv", "int_text.csv", 1),
+        ("-i", "dec.csv", "dec_text.csv", 0),
+        ("-z", "dec.csv", "dec_text.csv", 0),
+    ] {
+        let mut cmd = wrk.command("joinp");
+        cmd.args([option, "k", left, "k", right]);
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        assert_eq!(got.len() - 1, rows, "{option} {left} {right}: {got:?}");
+    }
+}

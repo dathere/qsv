@@ -1449,7 +1449,8 @@ fn sample_reservoir<R: io::Read, W: io::Write>(
     seed: Option<u64>,
     rng_kind: &RngKind,
 ) -> CliResult<()> {
-    let mut reservoir = Vec::with_capacity(sample_size as usize);
+    // Not preallocated: sample_size can be far larger than the number of records.
+    let mut reservoir = Vec::new();
     let mut records = rdr.byte_records().enumerate();
 
     // Pre-fill reservoir
@@ -1648,7 +1649,8 @@ fn sample_stratified<R: io::Read, W: io::Write>(
     // and removes the awkward "lookup-or-insert" dance over a parallel map.
     let mut strata: HashMap<Vec<u8>, (Vec<csv::ByteRecord>, usize)> =
         HashMap::with_capacity(ESTIMATED_STRATA_COUNT);
-    let mut records = Vec::with_capacity(ESTIMATED_STRATA_COUNT * samples_per_stratum);
+    // Not preallocated: samples_per_stratum can be far larger than the number of records.
+    let mut records = Vec::new();
 
     for record in rdr.byte_records() {
         let curr_record = record?;
@@ -1656,10 +1658,7 @@ fn sample_stratified<R: io::Read, W: io::Write>(
             .get(strata_column)
             .ok_or_else(|| format!("Strata column index {strata_column} out of bounds"))?;
         if !strata.contains_key(stratum_bytes) {
-            strata.insert(
-                stratum_bytes.to_vec(),
-                (Vec::with_capacity(samples_per_stratum), 0),
-            );
+            strata.insert(stratum_bytes.to_vec(), (Vec::new(), 0));
         }
         records.push(curr_record);
     }

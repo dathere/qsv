@@ -40,8 +40,8 @@ jobs:
             os-name: macos
             target: aarch64-apple-darwin
             architecture: aarch64
-            # rust-macos.yml exercises `python` + base `viz` together on macos-26 (Apple
-            # Silicon, same arch as this target) on every PR. `viz_static` adds the
+            # rust-macos.yml exercises `python` + base `viz` together on this same self-hosted
+            # runner, but only when started manually. `viz_static` adds the
             # headless-browser export tier; no workflow runs it on macOS, so its runtime
             # path (Chrome + matching-major chromedriver) is unverified by CI.
             addl-build-args: --features=apply,fetch,foreach,self_update,luau,polars,readstat,to,geocode,python,lens,magika,color,viz,viz_static,profile,synthesize
@@ -65,6 +65,7 @@ jobs:
     # deps (e.g. Luau's __FILE__ asserts), which trim-paths doesn't reach.
     # With WEBDRIVER_PATH set, plotly_static's build.rs doesn't compile in the driver's location;
     # qsv looks for chromedriver at run time anyway.
+    # Cargo.toml sets trim-paths too, but this builds a tag, and 30.0.0 and older don't have it.
     - name: Trim local paths from binaries
       shell: bash
       run: |

@@ -1,10 +1,9 @@
 name: macOS
 
+# Manual only: GitHub's hosted macOS runners are often unavailable, and qsv is developed on macOS.
+# Don't add a pull_request trigger while this uses a self-hosted runner. The repo is public, so
+# a fork PR could run its own code on that machine.
 on:
-  push:
-    branches: [ master ]
-  pull_request:
-    branches: [ master ]
   workflow_dispatch:
 
 concurrency:
@@ -20,18 +19,15 @@ permissions:
 
 jobs:
   build:
-    # Skip CI for MCP-only commits (commit message contains "(mcp):")
-    if: |
-      github.event_name != 'push' ||
-      !contains(github.event.head_commit.message, '(mcp):')
-
-    # runs-on: self-hosted
-    runs-on: macos-26
-    # Hard cap so a hung test fails fast instead of burning the 6-hour GitHub default.
+    runs-on: [self-hosted, macOS, ARM64]
+    # Hard cap so a hung test fails fast instead of holding the runner the publish workflows use.
     timeout-minutes: 90
 
+    # No rust-cache step: it prunes ~/.cargo, which on this runner isn't exclusive to CI.
     steps:
     - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - uses: actions/setup-python@v7
       with:
         python-version: '3.13'
@@ -39,11 +35,21 @@ jobs:
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master @ 2026-10-29
       with:
         toolchain: stable
-    - name: Setup Rust-cache
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        key: qsv-macoslatestcache-v2
-    - name: Remove cargo config from GH runner image which has target-cpu=native set
-      run: rm -f .cargo/config.toml
+    # The `scoresql --duckdb` tests and a describegpt test look for `duckdb` on PATH and skip
+    # without it. QSV_DUCKDB_PATH stays unset, so the other describegpt tests don't use DuckDB.
+    - name: Install DuckDB CLI if missing
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+      run: |
+        command -v duckdb || brew install duckdb
+        duckdb --version
+    # `+stable` guards against a stale per-directory rustup override on the self-hosted runner.
+    # A temporary HOME, so the tests don't use or change the runner user's ~/.qsv-cache. Setting
+    # QSV_CACHE_DIR instead would fail test_comments::envlist and miss describegpt's cache.
+    # The runner empties its temp directory for each job.
     - name: Run tests
-      run: cargo test --verbose --locked --features=apply,fetch,foreach,geocode,luau,python,polars,to,feature_capable,ui,viz,viz_static
+      run: |
+        export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+        export HOME="$RUNNER_TEMP/home"
+        mkdir -p "$HOME"
+        cargo +stable test --verbose --locked --features=apply,fetch,foreach,geocode,luau,python,polars,readstat,to,feature_capable,ui,viz,viz_static

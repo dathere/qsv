@@ -46,6 +46,10 @@ foreach arguments:
     command     The command to execute. Use "{}" to substitute the value
                 of the current input file line. The command must be
                 non-empty after whitespace trimming.
+                The command is split into arguments before the value is
+                substituted, so a value stays in one argument, even if it has
+                spaces, quotes or other special characters. If the command is
+                just "{}", the value itself is the command line, and is split.
                 If you need to execute multiple commands, use a shell
                 script. See foreach_multiple_commands_with_shell_script()
                 in tests/test_foreach.rs for an example.
@@ -77,11 +81,10 @@ Common options:
     -p, --progressbar      Show progress bars. Not valid for stdin.
 "#;
 
-#[cfg(target_family = "windows")]
-use std::ffi::OsString;
 #[cfg(target_family = "unix")]
-use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+use std::os::unix::ffi::OsStringExt;
 use std::{
+    ffi::OsString,
     io::{self, BufReader, BufWriter, Write},
     process::{Command, Stdio},
 };
@@ -180,12 +183,26 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     #[allow(clippy::trivial_regex)]
     let template_pattern = Regex::new(r"\{\}")?;
 
-    // splitter_pattern tokenises the substituted command. It matches either:
-    //   - a sequence of word-like characters (a-z, A-Z, 0-9, _, ., +, /, -), or
+    // splitter_pattern tokenises the command. It matches either:
+    //   - a sequence of word-like characters (a-z, A-Z, 0-9, _, ., +, /, -) and `{}` markers, or
     //   - a double-quoted, single-quoted, or backtick-quoted string.
     // It does not handle escaped quotes — for anything fancier, users should
     // wrap the command in a shell script.
-    let splitter_pattern = Regex::new(r#"(?:[a-zA-Z0-9_.+/-]+|"[^"]*"|'[^']*'|`[^`]*`)"#)?;
+    let splitter_pattern = Regex::new(r#"(?:(?:\{\}|[a-zA-Z0-9_.+/-])+|"[^"]*"|'[^']*'|`[^`]*`)"#)?;
+
+    // Split the command BEFORE substituting the value. Splitting afterwards broke values up at
+    // spaces and dropped characters the splitter doesn't know: `rm {}` on "my file.txt" ran
+    // `rm my file.txt`, deleting two other files.
+    // The one exception is a command that is only `{}`: there, the value is the command line.
+    let value_is_command = args.arg_command.trim() == "{}";
+    let command_tokens: Vec<Vec<u8>> = if value_is_command {
+        Vec::new()
+    } else {
+        splitter_pattern
+            .find_iter(args.arg_command.as_bytes())
+            .map(|token| strip_outer_quotes(token.as_bytes()).to_vec())
+            .collect()
+    };
 
     // Open the dry-run sink only AFTER all flag validation has run, so a
     // user-supplied dry-run file is never truncated for a command that was
@@ -228,56 +245,61 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         }
         let current_value = &record[column_index];
 
-        // replace_all returns a Cow<[u8]> that lives only for this iteration —
-        // no per-row allocation when there are no `{}` markers, and otherwise a
-        // single owned buffer that's dropped at end of iteration.
-        // NoExpand makes the replacement byte-for-byte literal — without it,
-        // a CSV value containing `$1`, `$$`, etc. would be interpreted as a
-        // capture-group reference and mangled.
-        let templated_command =
-            template_pattern.replace_all(args.arg_command.as_bytes(), NoExpand(current_value));
+        let mut command_pieces: Vec<Vec<u8>> = if value_is_command {
+            splitter_pattern
+                .find_iter(current_value)
+                .map(|token| strip_outer_quotes(token.as_bytes()).to_vec())
+                .collect()
+        } else {
+            command_tokens
+                .iter()
+                .map(|token| {
+                    // NoExpand makes the replacement byte-for-byte literal — without it,
+                    // a CSV value containing `$1`, `$$`, etc. would be interpreted as a
+                    // capture-group reference and mangled.
+                    // An empty value gives an empty argument, so the next one doesn't take
+                    // its place.
+                    template_pattern
+                        .replace_all(token, NoExpand(current_value))
+                        .into_owned()
+                })
+                .collect()
+        };
 
-        let mut command_pieces = splitter_pattern.find_iter(&templated_command);
-
-        let Some(prog_match) = command_pieces.next() else {
+        if command_pieces.first().is_none_or(Vec::is_empty) {
             // Empty post-substitution command — treat the same as a non-zero
             // child exit so we honour the "finish all rows, then exit non-zero"
             // contract instead of bailing mid-stream.
             eprintln!("foreach: row {row_idx} command is empty after substitution; skipping");
             any_child_failed = true;
             continue;
-        };
-
-        let prog_bytes = strip_outer_quotes(prog_match.as_bytes());
-        let prog = cfg_select! {
-            target_family = "unix" => OsStr::from_bytes(prog_bytes),
-            target_family = "windows" => match simdutf8::basic::from_utf8(prog_bytes) {
-                Ok(s) => OsString::from(s),
-                Err(_) => return fail_clierror!("foreach: program path contains invalid UTF-8"),
-            },
-        };
-
-        let cmd_args: Vec<String> = command_pieces
-            .map(|piece| {
-                simdutf8::basic::from_utf8(strip_outer_quotes(piece.as_bytes()))
-                    .unwrap_or_default()
-                    .to_string()
-            })
-            .collect();
+        }
 
         if is_dry_run {
-            let prog_str = cfg_select! {
-                target_family = "unix" => {
-                    simdutf8::basic::from_utf8(prog.as_bytes()).unwrap_or_default()
-                },
-                target_family = "windows" => {
-                    simdutf8::basic::from_utf8(prog.as_encoded_bytes()).unwrap_or_default()
-                },
-            };
-            let cmd_args_string = cmd_args.join(" ");
-            dry_run_file.write_all(format!("{prog_str} {cmd_args_string}\n").as_bytes())?;
+            // a command without arguments still gets the space after the program
+            if command_pieces.len() == 1 {
+                command_pieces.push(Vec::new());
+            }
+            dry_run_file.write_all(&command_pieces.join(&b' '))?;
+            dry_run_file.write_all(b"\n")?;
             continue;
         }
+
+        let mut cmd_args: Vec<OsString> = Vec::with_capacity(command_pieces.len());
+        for piece in command_pieces {
+            cmd_args.push(cfg_select! {
+                target_family = "unix" => OsString::from_vec(piece),
+                target_family = "windows" => match String::from_utf8(piece) {
+                    Ok(s) => OsString::from(s),
+                    Err(_) => {
+                        return fail_clierror!(
+                            "foreach: row {row_idx} command contains invalid UTF-8"
+                        );
+                    },
+                },
+            });
+        }
+        let prog = cmd_args.remove(0);
 
         let status = if args.flag_unify {
             let mut cmd = Command::new(prog)

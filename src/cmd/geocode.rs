@@ -647,9 +647,14 @@ geocode options:
                                 recognized admin1 codes/names.
 
                                 REVERSE only option:
-    -k, --k_weight <weight>     Use population-weighted distance for reverse subcommand.
+    -k, --k-weight <weight>     Use population-weighted distance for reverse subcommand.
                                 (i.e. nearest.distance - k * city.population)
-                                Larger values will favor more populated cities.
+                                Larger values will favor more populated cities. The distance
+                                is in squared degrees, so use very small weights: 1e-9 only
+                                favors a much bigger city that is close by, and 1e-7 generally
+                                returns the main city of a metropolitan area. The 100 nearest
+                                cities are considered, so with much larger weights the result
+                                can be a big city that is far away.
                                 If not set (default), the population is not used and the
                                 nearest city is returned.
 
@@ -1259,6 +1264,11 @@ static INVALID_COUNTRY_CODE: &str = "Invalid country code.";
 static SUGGEST_ADMIN1_POOL: usize = 1000;
 static SUGGEST_EXACT_POOL: usize = 50;
 
+// The engine only applies --k-weight to the cities it fetches, so fetch more than the nearest one.
+// With 50, some suburbs of Paris don't reach the city itself. With no limit, a large weight
+// returns the world's most populous city for every location.
+static REVERSE_K_WEIGHT_POOL: usize = 100;
+
 // valid column values for %dyncols
 // when adding new columns, make sure to maintain the sort order
 // otherwise, the dyncols check will fail as it uses binary search
@@ -1322,8 +1332,28 @@ enum GeocodeSubCmd {
     CacheInfo,
 }
 
+/// Rewrites `--k_weight`, as this option was spelled up to 30.0.0, to `--k-weight`. docopt can't do
+/// this: it looks up `flag_k_weight` as `--k-weight`, so the value of an option declared with an
+/// underscore never reaches `Args`.
+fn hyphenate_k_weight(argv: &[&str]) -> Vec<String> {
+    let mut options_ended = false;
+    argv.iter()
+        .map(|arg| {
+            options_ended |= *arg == "--";
+            match arg.strip_prefix("--k_weight") {
+                Some(value) if !options_ended && (value.is_empty() || value.starts_with('=')) => {
+                    format!("--k-weight{value}")
+                },
+                _ => (*arg).to_string(),
+            }
+        })
+        .collect()
+}
+
 pub fn run(argv: &[&str]) -> CliResult<()> {
-    let mut args: Args = util::get_args(USAGE, argv)?;
+    let argv = hyphenate_k_weight(argv);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let mut args: Args = util::get_args(USAGE, &argv)?;
 
     // Geoclient's named column bundles expand to '%dyncols:' first, so every '%dyncols:' check
     // below (e.g. no --new-column) applies to them too
@@ -3859,7 +3889,12 @@ fn search_index_uncached(
         let lat = loccaps[1].to_string().parse::<f32>().unwrap_or_default();
         let long = loccaps[2].to_string().parse::<f32>().unwrap_or_default();
         if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&long) {
-            let search_result = engine.reverse((lat, long), 1, k, country_filter_list);
+            let limit = if k.is_some() {
+                REVERSE_K_WEIGHT_POOL
+            } else {
+                1
+            };
+            let search_result = engine.reverse((lat, long), limit, k, country_filter_list);
             let cityrecord = {
                 let search_result = search_result?;
                 search_result.into_iter().next().map(|ri| ri.city)

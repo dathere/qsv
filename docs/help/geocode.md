@@ -798,7 +798,7 @@ qsv geocode --help
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Option&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Type | Description | Default |
 |--------|------|-------------|--------|
-| &nbsp;`‑k,`<br>`‑‑k_weight`&nbsp; | string | Use population-weighted distance for reverse subcommand. (i.e. nearest.distance - k * city.population) Larger values will favor more populated cities. If not set (default), the population is not used and the nearest city is returned. |  |
+| &nbsp;`‑k,`<br>`‑‑k‑weight`&nbsp; | float | Use population-weighted distance for reverse subcommand. (i.e. nearest.distance - k * city.population) Larger values will favor more populated cities. The distance is in squared degrees, so use very small weights: 1e-9 only favors a much bigger city that is close by, and 1e-7 generally returns the main city of a metropolitan area. The 100 nearest cities are considered, so with much larger weights the result can be a big city that is far away. If not set (default), the population is not used and the nearest city is returned. |  |
 
 <a name="opencage,-geoclient-&-census-options"></a>
 

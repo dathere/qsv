@@ -1105,6 +1105,60 @@ fn geocode_reverse() {
     assert_eq!(got, expected);
 }
 
+// Up to 30.0.0, this option was spelled --k_weight, and its value was ignored.
+#[test]
+fn geocode_reverse_k_weight() {
+    let wrk = Workdir::new("geocode_reverse_k_weight");
+    wrk.create(
+        "data.csv",
+        vec![
+            svec!["Location"],
+            svec!["40.744, -74.032"],
+            svec!["48.89, 2.24"],
+            svec!["46.87, -113.99"],
+        ],
+    );
+
+    let nearest = ["Hoboken", "Puteaux", "Missoula"];
+    let main_city = ["New York", "Paris", "Missoula"];
+    for (k_args, expected) in [
+        (vec![], nearest),
+        (vec!["-k", "1e-12"], nearest),
+        (vec!["-k", "1e-7"], main_city),
+        (vec!["--k-weight", "1e-7"], main_city),
+        (vec!["--k_weight", "1e-7"], main_city),
+        (vec!["--k_weight=1e-7"], main_city),
+    ] {
+        let mut cmd = wrk.command("geocode");
+        cmd.args(["reverse", "Location", "data.csv", "-f", "{name}"])
+            .args(&k_args);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let got: Vec<&str> = got.iter().skip(1).map(|row| row[0].as_str()).collect();
+        assert_eq!(got, expected, "{k_args:?}");
+    }
+}
+
+#[test]
+fn geocode_reverse_k_weight_country() {
+    let wrk = Workdir::new("geocode_reverse_k_weight_country");
+
+    // Luxembourg has far fewer than 100 cities in the index
+    let mut cmd = wrk.command("geocode");
+    cmd.args(["reversenow", "49.50, 5.98", "-f", "{name}"])
+        .args(["--country", "LU", "-k", "1e-6"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["Location"], svec!["Luxembourg"]]);
+}
+
+#[test]
+fn geocode_reverse_k_weight_not_a_number() {
+    let wrk = Workdir::new("geocode_reverse_k_weight_not_a_number");
+
+    let mut cmd = wrk.command("geocode");
+    cmd.args(["reversenow", "40.744, -74.032", "-k", "abc"]);
+    wrk.assert_err(&mut cmd);
+}
+
 #[test]
 fn geocode_reverse_fmtstring() {
     let wrk = Workdir::new("geocode_reverse_fmtstring");

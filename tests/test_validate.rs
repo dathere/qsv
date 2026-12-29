@@ -5713,6 +5713,25 @@ fn validate_keeps_reading_strings_that_look_like_other_types() {
 }
 
 #[test]
+fn validate_reads_numbers_first_with_or_without_a_type() {
+    // a `pattern` lists no strings to check, so an inferred string-or-integer column reads
+    // cells the way a declared one does
+    let wrk = Workdir::new("validate_reads_numbers_first_with_or_without_a_type");
+    let branches = r#""anyOf":[{"type":"string","pattern":"^([0-9]{5}|NA)$"},{"type":"integer","maximum":100}]"#;
+    for def in [
+        format!("{{{branches}}}"),
+        format!(r#"{{"type":["string","integer"],{branches}}}"#),
+    ] {
+        let schema = schema_with(&format!(r#"{{"c":{def}}}"#), "{}");
+        assert_eq!(
+            validation_errors(&wrk, "c\n50\nNA\n12345\n", &schema),
+            ["3\tc\t12345 is not valid under any of the schemas listed in the 'anyOf' keyword"],
+            "{def}"
+        );
+    }
+}
+
+#[test]
 fn validate_infers_types_through_a_ref_cycle() {
     let wrk = Workdir::new("validate_infers_types_through_a_ref_cycle");
     // two branches back to the same definition: without a visited set, 2^depth lookups. The

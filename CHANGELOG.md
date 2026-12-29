@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `joinp --asof`: `--left_by` and `--right_by` were accepted but ignored, so rows could match the nearest key of another subgroup (a GOOG trade got an MSFT quote). They now work, and are spelled `--left-by` and `--right-by`; the old spellings still work. Commands that already pass them now get matches within each subgroup, without the right CSV's subgroup columns, which would repeat the left's. Giving only one of the two is now an error. ([#5272](https://github.com/dathere/qsv/pull/5272))
 
-  **Check past results that used these options**, including ones made through the MCP server's skills, which recommend them. The old output has the right CSV's subgroup column (e.g. `ticker_right`): a row where it differs from the left's is a wrong match. Rerun the join if there are any, or if that column was removed; dropping the rows isn't enough, as they may have a correct match.
+  **Check past results that used these options**, including ones made through the MCP server's skills, which recommend them. The old output has the right CSV's subgroup column (e.g. `ticker_right`): a row where it isn't blank and differs from the left's is a wrong match. Rerun the join if there are any, if that column was removed, or if the result was filtered or aggregated after the join (e.g. with `--sql-filter`), which can hide them. Dropping the rows isn't enough, as they may have a correct match.
 
 ### Added
 

@@ -619,7 +619,9 @@ fn parse_time_interval(interval_str: &str) -> CliResult<Duration> {
         );
     }
 
-    let (num_str, unit) = s.split_at(s.len() - 1);
+    // the unit is the last character, which may be more than one byte long
+    let unit_len = s.chars().next_back().map_or(0, char::len_utf8);
+    let (num_str, unit) = s.split_at(s.len() - unit_len);
     let num: i64 = num_str.parse().map_err(|_| {
         format!(
             "Invalid time interval number: {num_str}. Expected format: <number><unit> (e.g., 1h, \

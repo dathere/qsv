@@ -1749,6 +1749,32 @@ fn sample_timeseries_invalid_interval() {
 }
 
 #[test]
+fn sample_timeseries_interval_multibyte_unit() {
+    let wrk = Workdir::new("sample_timeseries_interval_multibyte_unit");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["timestamp", "value"],
+            svec!["2024-01-01T00:00:00Z", "10"],
+        ],
+    );
+
+    for (interval, expected) in [
+        ("5é", "Invalid time interval unit: é"),
+        ("5日", "Invalid time interval unit: 日"),
+        ("é", "Invalid time interval number"),
+    ] {
+        let mut cmd = wrk.command("sample");
+        cmd.args(["--timeseries", "timestamp"])
+            .args(["--ts-interval", interval])
+            .arg("1")
+            .arg("in.csv");
+        let got_err = wrk.stderr_on_error(&mut cmd);
+        assert!(got_err.contains(expected), "{interval}: {got_err}");
+    }
+}
+
+#[test]
 fn sample_timeseries_interval_too_large() {
     let wrk = Workdir::new("sample_timeseries_interval_too_large");
     wrk.create(
@@ -1768,7 +1794,7 @@ fn sample_timeseries_interval_too_large() {
     let got_err = wrk.stderr_on_error(&mut cmd);
     assert!(got_err.contains("Time interval is too large"), "{got_err}");
 
-    // the first m and y intervals overflow when converted to days,
+    // the last two overflow an i64 when converted to days,
     // the others are just over the largest interval
     for interval in [
         "2562047788016h",

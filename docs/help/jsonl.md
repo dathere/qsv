@@ -17,8 +17,9 @@ The command tries to do its best but since it is not possible to
 straightforwardly convert JSON lines to CSV, the process might lose some complex
 fields from the input.
 
-Also, it will fail if the JSON documents are not consistent with one another,
-as the first JSON line will be used to infer the headers of the CSV output.
+The first JSON line is used to infer the headers of the CSV output. Fields that
+are missing from a later line, or null, are written as empty. Fields that aren't
+in the first line are left out, with a warning on stderr.
 
 For examples, see <https://github.com/dathere/qsv/blob/master/tests/test_jsonl.rs>.
 See also <https://github.com/dathere/qsv/wiki/Conversion-and-IO#jsonl>

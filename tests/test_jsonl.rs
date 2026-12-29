@@ -203,3 +203,66 @@ fn jsonl_default_delimiter_env() {
     let got: String = wrk.stdout(&mut cmd);
     assert_eq!(got, "a;b\n1;2");
 }
+
+// A field that wasn't in the first line was left out of the CSV without any message. It is still
+// left out, with exit code 0, but there is a warning now.
+#[test]
+fn jsonl_field_not_in_first_line() {
+    for (name, data, line, field) in [
+        (
+            "new",
+            "{\"a\":1}\n{\"a\":2,\"email\":\"x@y.com\"}",
+            2,
+            "email",
+        ),
+        (
+            "nested",
+            "{\"a\":{\"b\":1}}\n{\"a\":{\"b\":1}}\n{\"a\":{\"c\":2}}",
+            3,
+            "a.c",
+        ),
+        (
+            "null_then_object",
+            "{\"a\":null}\n{\"a\":{\"b\":1}}",
+            2,
+            "a.b",
+        ),
+        ("object_then_scalar", "{\"a\":{\"b\":1}}\n{\"a\":5}", 2, "a"),
+    ] {
+        let wrk = Workdir::new(&format!("jsonl_field_not_in_first_line_{name}"));
+        wrk.create_from_string("data.jsonl", data);
+
+        let mut cmd = wrk.command("jsonl");
+        cmd.arg("data.jsonl");
+        let output = wrk.output(&mut cmd);
+        assert!(output.status.success(), "{name}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("1 input line(s) have fields that were left out")
+                && stderr.contains(&format!("\"{field}\" on line {line}.")),
+            "{name}: {stderr}"
+        );
+        // every line still gets a row
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.lines().count(), data.lines().count() + 1, "{name}");
+    }
+}
+
+#[test]
+fn jsonl_missing_and_null_fields_are_empty() {
+    let wrk = Workdir::new("jsonl_missing_and_null_fields_are_empty");
+    wrk.create_from_string(
+        "data.jsonl",
+        "{\"a\":1,\"b\":{\"c\":2}}\n{\"b\":null}\n{\"b\":{\"c\":3},\"a\":4,\"d\":null,\"e\":{}}",
+    );
+    let mut cmd = wrk.command("jsonl");
+    cmd.arg("data.jsonl");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["a", "b.c"],
+        svec!["1", "2"],
+        svec!["", ""],
+        svec!["4", "3"],
+    ];
+    assert_eq!(got, expected);
+}

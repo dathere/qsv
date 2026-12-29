@@ -5,8 +5,9 @@ The command tries to do its best but since it is not possible to
 straightforwardly convert JSON lines to CSV, the process might lose some complex
 fields from the input.
 
-Also, it will fail if the JSON documents are not consistent with one another,
-as the first JSON line will be used to infer the headers of the CSV output.
+The first JSON line is used to infer the headers of the CSV output. Fields that
+are missing from a later line, or null, are written as empty. Fields that aren't
+in the first line are left out, with a warning on stderr.
 
 For examples, see https://github.com/dathere/qsv/blob/master/tests/test_jsonl.rs.
 See also https://github.com/dathere/qsv/wiki/Conversion-and-IO#jsonl
@@ -119,15 +120,51 @@ fn get_value_at_path(value: &Value, path: &[String]) -> Option<Value> {
     Some(current.clone())
 }
 
+/// Number of non-null values in `value` that need a CSV column of their own.
+fn count_fields(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => map.values().map(count_fields).sum(),
+        Value::Null => 0,
+        _ => 1,
+    }
+}
+
+/// The first field of `value` that has a non-null value, but no column in `headers`.
+fn find_field_without_column(value: &Value, headers: &[Vec<String>]) -> Option<String> {
+    infer_headers(value)
+        .into_iter()
+        .find(|path| {
+            !headers.contains(path) && get_value_at_path(value, path).is_some_and(|v| !v.is_null())
+        })
+        .map(|path| column_name(&path))
+}
+
+/// The CSV column name of a field.
+fn column_name(path: &[String]) -> String {
+    if path.is_empty() {
+        // top-level non-Object root: synthesize a "value" column name
+        String::from("value")
+    } else {
+        path.join(".")
+    }
+}
+
+/// Convert a JSON line to a CSV record with the columns in `headers`. The flag is true if the
+/// line also has values that none of the columns hold.
 #[inline]
-fn json_line_to_csv_record(value: &Value, headers: &[Vec<String>]) -> csv::StringRecord {
+fn json_line_to_csv_record(value: &Value, headers: &[Vec<String>]) -> (csv::StringRecord, bool) {
     let mut record = csv::StringRecord::new();
+    let field_count = count_fields(value);
+    let mut written_count = 0;
 
     for path in headers {
         let value = get_value_at_path(value, path);
 
         match value {
             Some(value) => {
+                if !matches!(value, Value::Null | Value::Object(_)) {
+                    written_count += 1;
+                }
                 record.push_field(&match value {
                     Value::Bool(v) => {
                         if v {
@@ -152,7 +189,14 @@ fn json_line_to_csv_record(value: &Value, headers: &[Vec<String>]) -> csv::Strin
         }
     }
 
-    record
+    (record, written_count < field_count)
+}
+
+/// The result of converting one input line.
+enum LineResult {
+    /// The record, and the first field of the line that has a value but no column.
+    Record(csv::StringRecord, Option<String>),
+    Malformed,
 }
 
 pub fn run(argv: &[&str]) -> CliResult<()> {
@@ -197,11 +241,15 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // and header inference can reference original line numbers even when
     // --ignore-errors silently skips read errors.
     let mut batch: Vec<(u64, String)> = Vec::with_capacity(batchsize);
-    let mut batch_results: Vec<(u64, Option<csv::StringRecord>)> = Vec::with_capacity(batchsize);
+    let mut batch_results: Vec<(u64, LineResult)> = Vec::with_capacity(batchsize);
 
     util::njobs(args.flag_jobs);
 
     let mut input_line_idx: u64 = 0;
+
+    // lines with fields that have no column, for the warning at the end
+    let mut left_out_lines: u64 = 0;
+    let mut first_left_out: Option<(u64, String)> = None;
 
     'batch_loop: loop {
         for _ in 0..batchsize {
@@ -265,14 +313,7 @@ Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
 
                 let headers_formatted = headers
                     .iter()
-                    .map(|v| {
-                        if v.is_empty() {
-                            // top-level non-Object root: synthesize a "value" column name
-                            String::from("value")
-                        } else {
-                            v.join(".")
-                        }
-                    })
+                    .map(|path| column_name(path))
                     .collect::<Vec<String>>();
                 let headers_record = csv::StringRecord::from(headers_formatted);
                 wtr.write_record(&headers_record)?;
@@ -289,30 +330,49 @@ Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
         // do actual work via rayon
         batch
             .par_iter()
-            .map(
-                |(line_no, json_line)| match serde_json::from_str(json_line) {
-                    Ok(v) => (*line_no, Some(json_line_to_csv_record(&v, &headers))),
+            .map(|(line_no, json_line)| {
+                let result = match serde_json::from_str(json_line) {
+                    Ok(v) => {
+                        let (record, has_unwritten) = json_line_to_csv_record(&v, &headers);
+                        let left_out = if has_unwritten {
+                            find_field_without_column(&v, &headers)
+                        } else {
+                            None
+                        };
+                        LineResult::Record(record, left_out)
+                    },
                     Err(e) => {
                         if !args.flag_ignore_errors {
                             log::error!("serde_json::from_str error: {e:#?}");
                         }
-                        (*line_no, None)
+                        LineResult::Malformed
                     },
-                },
-            )
+                };
+                (*line_no, result)
+            })
             .collect_into_vec(&mut batch_results);
 
         // rayon collect() guarantees original order, so we can just append results of each batch
         for (line_no, result_record) in &batch_results {
-            if let Some(record) = result_record {
-                wtr.write_record(record)?;
-            } else if !args.flag_ignore_errors {
-                // there was an error parsing a json line
-                return fail_clierror!(
-                    r"Could not parse input line {line_no} as JSON
+            match result_record {
+                LineResult::Record(record, left_out) => {
+                    wtr.write_record(record)?;
+                    if let Some(field) = left_out {
+                        left_out_lines += 1;
+                        if first_left_out.is_none() {
+                            first_left_out = Some((*line_no, field.clone()));
+                        }
+                    }
+                },
+                LineResult::Malformed if args.flag_ignore_errors => {},
+                LineResult::Malformed => {
+                    // there was an error parsing a json line
+                    return fail_clierror!(
+                        r"Could not parse input line {line_no} as JSON
 Use `--ignore-errors` option to skip malformed input lines.
 Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
-                );
+                    );
+                },
             }
         }
 
@@ -329,5 +389,16 @@ Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
         );
     }
 
-    Ok(wtr.flush()?)
+    wtr.flush()?;
+
+    if let Some((line_no, field)) = first_left_out {
+        wwarn!(
+            "{left_out_lines} input line(s) have fields that were left out of the CSV, as the \
+             first line, which sets the columns, does not have them. The first is \"{field}\" on \
+             line {line_no}. To keep a field, add it to the first line. Its value there can be \
+             null."
+        );
+    }
+
+    Ok(())
 }

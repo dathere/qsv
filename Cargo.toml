@@ -528,7 +528,7 @@ zstd = { version = "0.14", optional = true }
 
 [dev-dependencies]
 actix-governor = "0.10"
-actix-web = { version = "4.13", default-features = false, features = [
+actix-web = { version = "4", default-features = false, features = [
     "compress-brotli",
     "compress-gzip",
 ] }

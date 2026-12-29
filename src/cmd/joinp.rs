@@ -1179,6 +1179,7 @@ impl Args {
         /// * `delim` - Delimiter character for CSV parsing
         /// * `debuglog_flag` - Whether debug logging is enabled
         /// * `asof_keys` - This input's asof join columns
+        /// * `text_keys` - Columns to read as text, whatever their inferred or cached type
         ///
         /// # Returns
         /// Returns a tuple containing:
@@ -1212,6 +1213,7 @@ impl Args {
             delim: u8,
             debuglog_flag: bool,
             asof_keys: &[&str],
+            text_keys: &[&str],
         ) -> CliResult<(LazyFrame, bool, PathBuf, bool)> {
             let mut create_schema = false;
             let mut cached_day_first = false;
@@ -1241,6 +1243,10 @@ impl Args {
 
             let mut reader =
                 create_lazy_reader(input_path.to_str().unwrap(), comment_char, args, delim);
+            let text_schema: Schema = text_keys
+                .iter()
+                .map(|name| Field::new(PlSmallStr::from_str(name), DataType::String))
+                .collect();
 
             match cache_schema {
                 0 => {
@@ -1249,6 +1255,9 @@ impl Args {
                     } else {
                         Some(args.flag_infer_len)
                     });
+                    if !text_schema.is_empty() {
+                        reader = reader.with_dtype_overwrite(Some(Arc::new(text_schema)));
+                    }
                     if args.flag_asof {
                         // With QSV_PREFER_DMY, Polars' day-first reading is right, except that the
                         // keys' order also depends on the other file (see parse_day_month_keys)
@@ -1296,6 +1305,7 @@ impl Args {
                                 schema.merge(text_cols);
                             }
                         }
+                        schema.merge(text_schema);
                         reader = reader.with_schema(Some(Arc::new(schema)));
                         create_schema = false;
                     } else {
@@ -1409,6 +1419,7 @@ impl Args {
             delim,
             debuglog_flag,
             &self.arg_columns1.split(',').collect::<Vec<_>>(),
+            &[],
         )?;
 
         if create_left_schema {
@@ -1436,6 +1447,7 @@ impl Args {
                 delim,
                 debuglog_flag,
                 &self.arg_columns2.split(',').collect::<Vec<_>>(),
+                &[],
             )?;
 
         if create_right_schema {
@@ -1444,6 +1456,54 @@ impl Args {
             util::write_pschema(&schema_file, &schema)?;
             if debuglog_flag {
                 log::debug!("Saved right schema to file: {}", schema_file.display());
+            }
+        }
+
+        // -i, -z and -N compare the keys as text. If a key is typed differently in the two files,
+        // say 00501 is an integer in one, and text in the other as it also has K1A 0B1, the
+        // integer's text is "501", which matches nothing. Read such keys as text in both files.
+        if (self.flag_ignore_case
+            || self.flag_ignore_leading_zeros
+            || !self
+                .flag_norm_unicode
+                .as_deref()
+                .unwrap_or("none")
+                .eq_ignore_ascii_case("none"))
+            && !self.flag_asof
+            && !self.flag_cross
+            && self.flag_non_equi.is_none()
+        {
+            let left_schema = left_lf.collect_schema()?;
+            let right_schema = right_lf.collect_schema()?;
+            let (left_text_keys, right_text_keys): (Vec<&str>, Vec<&str>) = self
+                .arg_columns1
+                .split(',')
+                .zip(self.arg_columns2.split(','))
+                .filter(|(left_key, right_key)| {
+                    match (left_schema.get(left_key), right_schema.get(right_key)) {
+                        (Some(left), Some(right)) => {
+                            left != right && !(left.is_integer() && right.is_integer())
+                        },
+                        // an unknown column is reported by the join
+                        _ => false,
+                    }
+                })
+                .unzip();
+            if !left_text_keys.is_empty() {
+                for (lf, path, text_keys) in [
+                    (&mut left_lf, &input1_path, &left_text_keys),
+                    (&mut right_lf, &input2_path, &right_text_keys),
+                ] {
+                    (*lf, ..) = setup_lazy_frame(
+                        path,
+                        comment_char.as_ref(),
+                        self,
+                        delim,
+                        debuglog_flag,
+                        &[],
+                        text_keys,
+                    )?;
+                }
             }
         }
 

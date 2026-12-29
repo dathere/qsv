@@ -4410,3 +4410,85 @@ fn joinp_asof_prefer_dmy_other_files_key_name() {
     assert_eq!(got[1][..2], ["2024-03-05", "2024-03-02"]);
     assert_eq!(got[1].last().unwrap(), "10");
 }
+
+// -i, -z and -N compare keys as text. A key read as a number in one file and as text in the other
+// (here because of K1A 0B1) lost its leading zeros in one file only, so 00501 didn't match 00501.
+// The rows were silently missing, while the same join without these options fails.
+#[test]
+fn joinp_key_transform_with_different_key_types() {
+    let wrk = Workdir::new("joinp_key_transform_with_different_key_types");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["zip", "name"],
+            svec!["00501", "Holtsville"],
+            svec!["02134", "Allston"],
+            svec!["10001", "NYC"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["zip", "country"],
+            svec!["00501", "US"],
+            svec!["02134", "US"],
+            svec!["10001", "US"],
+            svec!["K1A 0B1", "CA"],
+        ],
+    );
+    let expected = vec![
+        svec!["zip", "name", "zip_right", "country"],
+        svec!["00501", "Holtsville", "00501", "US"],
+        svec!["02134", "Allston", "02134", "US"],
+        svec!["10001", "NYC", "10001", "US"],
+    ];
+
+    // the last runs use a cached schema
+    for cache_schema in ["0", "1", "0"] {
+        for option in [vec!["-i"], vec!["-z"], vec!["-N", "nfc"]] {
+            let mut cmd = wrk.command("joinp");
+            cmd.args(["--maintain-order", "left_right"])
+                .args(["--cache-schema", cache_schema])
+                .args(&option)
+                .args(["zip", "left.csv", "zip", "right.csv"]);
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(got, expected, "{option:?}, --cache-schema {cache_schema}");
+        }
+    }
+
+    // these rows all have a match
+    let mut cmd = wrk.command("joinp");
+    cmd.args(["-i", "--left-anti", "zip", "left.csv", "zip", "right.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["zip", "name"]]);
+}
+
+// An integer key against one with a decimal in any row: 3 became "3" in one file and "3.0" in the
+// other, so nothing matched.
+#[test]
+fn joinp_ignore_case_integer_and_float_keys() {
+    let wrk = Workdir::new("joinp_ignore_case_integer_and_float_keys");
+    wrk.create(
+        "left.csv",
+        vec![svec!["id", "x"], svec!["3", "l"], svec!["5", "m"]],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["id", "y"],
+            svec!["3", "r"],
+            svec!["5", "s"],
+            svec!["2.5", "t"],
+        ],
+    );
+    let mut cmd = wrk.command("joinp");
+    cmd.args(["--maintain-order", "left_right"])
+        .args(["-i", "id", "left.csv", "id", "right.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["id", "x", "id_right", "y"],
+        svec!["3", "l", "3", "r"],
+        svec!["5", "m", "5", "s"],
+    ];
+    assert_eq!(got, expected);
+}

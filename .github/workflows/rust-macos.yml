@@ -44,9 +44,12 @@ jobs:
         command -v duckdb || brew install duckdb
         duckdb --version
     # `+stable` guards against a stale per-directory rustup override on the self-hosted runner.
-    # A fresh cache dir, so the tests don't use or prune the geocode indexes in the runner user's
-    # ~/.qsv-cache. The runner empties its temp directory for each job.
+    # A temporary HOME, so the tests don't use or change the runner user's ~/.qsv-cache. Setting
+    # QSV_CACHE_DIR instead would fail test_comments::envlist and miss describegpt's cache.
+    # The runner empties its temp directory for each job.
     - name: Run tests
-      env:
-        QSV_CACHE_DIR: ${{ runner.temp }}/qsv-cache
-      run: cargo +stable test --verbose --locked --features=apply,fetch,foreach,geocode,luau,python,polars,readstat,to,feature_capable,ui,viz,viz_static
+      run: |
+        export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+        export HOME="$RUNNER_TEMP/home"
+        mkdir -p "$HOME"
+        cargo +stable test --verbose --locked --features=apply,fetch,foreach,geocode,luau,python,polars,readstat,to,feature_capable,ui,viz,viz_static

@@ -162,7 +162,7 @@ RUSTFLAGS='-C target-cpu=native' \
 ```
 
 For the best possible local binary, combine PGO with `target-cpu=native` (as above) — and, if you want
-to go further, with the Rust Nightly build settings described in [Nightly Release Builds](#nightly-release-builds).
+to go further, with the settings described in [Building with Rust Nightly](#building-with-rust-nightly).
 
 ### Future: LLVM BOLT (Post-Link Optimization)
 
@@ -273,8 +273,8 @@ The `--version` option shows a lot of information about qsv. It displays:
 * memory-related OOM prevention info (max "non-streaming" input file size, free swap memory, available memory & total memory)
 * the target platform
 * the Rust version used to compile qsv
-* QSV_KIND - `prebuilt`, `prebuilt-pgo`, `prebuilt-nightly`, `prebuilt-*`, `installed` & `compiled`.
-   The prebuilts are the qsv binaries published on Github with every release. `prebuilt` is built using the current Rust stable at the time of release. `prebuilt-pgo` is a stable prebuilt that was additionally [Profile-Guided Optimized](#profile-guided-optimization-pgo) (the default for native targets). `prebuilt-nightly` is built using Rust nightly that passes all CI tests at the time of release (`prebuilt-nightly-pgo` is reserved for a future nightly+PGO build).
+* QSV_KIND - `prebuilt`, `prebuilt-pgo`, `prebuilt-*`, `installed` & `compiled`.
+   The prebuilts are the qsv binaries published on Github with every release. `prebuilt` is built using the current Rust stable at the time of release. `prebuilt-pgo` is a stable prebuilt that was additionally [Profile-Guided Optimized](#profile-guided-optimization-pgo) (the default for native targets).
    `installed` is qsv built using `cargo install`. `compiled` is qsv built using `cargo build`.
 
 ```bash
@@ -310,24 +310,13 @@ Where it does matter (indicated by the 🔣 emoji), qsv will attempt to convert 
 
 As UTF-8 is the de facto encoding standard, this shouldn't be a problem most of the time. However, should you need to process a CSV file with a different encoding, use the `input` command with the `--output` option first to "[loosely transcode](https://doc.rust-lang.org/std/string/struct.String.html#method.from_utf8_lossy)" it to UTF-8.
 
-## Nightly Release Builds
-Pre-built binaries compiled using Rust Nightly/Unstable are also [available for download](https://github.com/dathere/qsv/releases/latest). These binaries are optimized for size and speed:
+## Building with Rust Nightly
+qsv no longer publishes nightly prebuilts, but you can build qsv with Rust nightly yourself to get more performance out of it. Compared to a stable build, a nightly build can:
 
-* compiled with the last known Rust nightly/unstable that passes the full automated test suite.
-* stdlib is compiled from source, instead of using the pre-built stdlib. This ensures stdlib is compiled with all of qsv's release settings
-  (link time optimization, opt-level, codegen-units, panic=abort, etc.), presenting more opportunities for Rust/LLVM to optimize the generated code.
-  This is why we only have nightly release builds for select platforms (the platform of GitHub's action runners), as we need access to the "native hardware"
-  and cannot cross-compile stdlib to other platforms.
-* set `panic=abort` - removing panic-handling/formatting and backtrace code, making for smaller binaries.
-* enables unstable/nightly features in the `crc32fast`, `pyo3`, `rand`, `simd-json`, `foldhash` and `encoding_rs` crates (and optionally `polars` via the `nightly-polars` feature), that unlock performance/SIMD features on those crates.
+* compile stdlib from source with qsv's own release settings (link time optimization, opt-level, codegen-units, etc.) instead of using the pre-built stdlib, presenting more opportunities for Rust/LLVM to optimize the generated code.
+* enable unstable/nightly features in several of qsv's dependencies with the `nightly` feature (and optionally in `polars` with the `nightly-polars` feature), that unlock performance/SIMD features on those crates.
 
-Despite the 'unstable' label, these binaries are actually quite stable, given how [Rust is made](https://doc.rust-lang.org/book/appendix-07-nightly-rust.html) and are really more about performance (that's why we can still compile with Rust stable). You only really lose the backtrace messages when qsv panics.
-
-If you need to maximize performance - use the nightly builds. If you prefer a "safer", rock-solid experience, use the stable builds.
-
-If you want to really squeeze every little bit of performance from qsv, build it locally like how the Nightly Release Builds are built, with the additional step of optimizing the build to your machine's CPU by setting `RUSTFLAGS='-C target-cpu=native'`.
-
-Doing so will ensure CPU features are tailored to your hardware and you're using the latest Rust nightly.
+Set `RUSTFLAGS='-C target-cpu=native'` as well, to tailor the build to your machine's CPU.
 
 For example, on Ubuntu 22.04 LTS Linux:
 
@@ -355,8 +344,7 @@ cargo build --release --bin qsvdp -Z build-std=std \
   --features datapusher_plus,nightly --target x86_64-unknown-linux-gnu
 ```
 
-With that said, there are times that Rust Nightly/Unstable does "break" qsv. That's why we include `qsv_nightly_rust_version_info.txt` in the
-nightly release build zip files, should you need to pin Rust to a specific nightly version when building locally.
+There are times that Rust nightly does "break" qsv. If that happens, use the nightly version pinned in [`rust-polars-pinned-nightly.yml`](../.github/workflows/rust-polars-pinned-nightly.yml).
 
 ## Benchmarking for Performance
 

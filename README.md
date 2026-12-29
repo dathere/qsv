@@ -156,7 +156,7 @@ If you prefer to explore your data using a graphical interface instead of the co
 
 ### Option 1: Download Prebuilt Binaries
 
-Full-featured prebuilt [binary variants](#variants) of the latest qsv version for Linux, macOS & Windows are available [for download](https://github.com/dathere/qsv/releases/latest), including binaries compiled with [Rust Nightly](https://stackoverflow.com/questions/70745970/rust-nightly-vs-beta-version) ([more info](https://github.com/dathere/qsv/blob/master/docs/PERFORMANCE.md#nightly-release-builds)). You may click a badge below based on your platform to download a ZIP with pre-built binaries.
+Full-featured prebuilt [binary variants](#variants) of the latest qsv version for Linux, macOS & Windows are available [for download](https://github.com/dathere/qsv/releases/latest). You may click a badge below based on your platform to download a ZIP with pre-built binaries.
 
 <div style="display: flex; gap: 1rem;">
 <a target="_blank" href="https://qsv.dathere.com/download/linux-x86_64-gnu"><img alt="qsv Linux x86_64 GNU download badge" src="https://github.com/user-attachments/assets/f71812ec-30bc-4bfe-a8a3-a639d6a6c5aa" width="200" /></a>
@@ -297,7 +297,7 @@ For Windows, this means installing [Visual Studio 2022](https://visualstudio.mic
 the Windows 10 or 11 SDK & the English language pack, along with any other language packs your require.
 
 > [!NOTE]
-> To build with Rust nightly, see [Nightly Release Builds](docs/PERFORMANCE.md#nightly-release-builds).
+> To build with Rust nightly, see [Building with Rust Nightly](docs/PERFORMANCE.md#building-with-rust-nightly).
 The `feature_capable`, `qsvmcp`, `lite` and `datapusher_plus` are MUTUALLY EXCLUSIVE features. See [Special Build Features](docs/FEATURES.md#special-features-for-building-qsv-binary-variants) for more info.
 
 ### Variants

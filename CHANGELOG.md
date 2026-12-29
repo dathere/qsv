@@ -93,6 +93,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `stats --cache-threshold` with a negative value (auto-index when the file is larger than abs(value) bytes) is deprecated and now prints a warning. It still works, and will be removed in a future release. Since unindexed `stats` got faster, building the index usually costs more than it saves on a single run: on 1M rows, auto-indexing made a fresh run 20–70% slower at default settings, and won only with 2 jobs and `--everything`. Use `qsv index` once, or `QSV_AUTOINDEX_SIZE`, for repeated runs. Neither deletes the index afterwards the way a value ending in 5 does: to get the same cleanup, also pass `--cache-threshold 0` so the stats cache is deleted after the run, and delete the `.idx` file ([#5213](https://github.com/dathere/qsv/pull/5213)).
 
+### Removed
+
+- Nightly prebuilts are no longer published, and their three publish workflows are gone. You can still [build qsv with Rust nightly](docs/PERFORMANCE.md#building-with-rust-nightly) yourself ([#5278](https://github.com/dathere/qsv/pull/5278)).
+
 ### Fixed
 
 - `describegpt` rejects a file with no data rows before calling the LLM. It used to send the LLM a prompt without any data in it, and return whatever it made up ([#5258](https://github.com/dathere/qsv/pull/5258)).

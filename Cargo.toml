@@ -11,7 +11,7 @@ categories    = ["command-line-utilities", "parser-implementations"]
 license       = "MIT"
 autotests     = false
 edition       = "2024"
-rust-version  = "1.100"
+rust-version  = "1.101"
 resolver      = "3"
 autobins      = false
 
@@ -135,6 +135,8 @@ lto           = true
 opt-level     = 3
 panic         = "abort"
 strip         = true
+# keep the build machine's paths (and username) out of the binaries
+trim-paths    = "object"
 
 # luau (mlua) requires the unwind panic strategy: when a Luau callback raises an
 # error (e.g. qsv_cumsum overflow, an invalid qsv_shellcmd), mlua propagates it
@@ -153,6 +155,8 @@ inherits = "release"
 debug    = true
 panic    = "unwind"
 strip    = false
+# samply needs the real paths to show source
+trim-paths = "none"
 
 [profile.dev]
 debug = "line-tables-only"   # or 0 if you rarely use a debugger

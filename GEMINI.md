@@ -28,7 +28,7 @@
 - `qsvpy`: Variant with Python support enabled.
 
 ### Key Commands
-- **Build (Release):** `cargo build --release --locked --bin qsv --features all_features`
+- **Build (Release):** `cargo build --profile release-luau --locked --bin qsv --features all_features`
 - **Test:** `cargo test --features all_features`
 - **Lint:** `cargo +nightly clippy -F all_features -- -W clippy::perf`
 - **Format:** `cargo +nightly fmt`

@@ -228,7 +228,7 @@ This file is automatically managed and helps track update history.
 - Test manual regeneration: `cd /path/to/qsv && qsv --update-mcp-skills`
 - Check if binary has mcp feature: `qsv --version` (shows installed features)
 - Check MCP server logs: `~/Library/Logs/Claude/mcp*.log`
-- If flag not available, rebuild qsv: `cargo build --release --features all_features`
+- If flag not available, rebuild qsv: `cargo build --profile release-luau --features all_features`
 
 ### "Could not find qsv repository root" error
 
@@ -288,7 +288,7 @@ The update check runs asynchronously and doesn't block MCP server startup.
 
 - **qsv binary** with "mcp" feature enabled
   - Included in prebuilt binaries from GitHub releases
-  - When building from source: Use `cargo build --release --features all_features`
+  - When building from source: Use `cargo build --profile release-luau --features all_features`
 - **qsv repository** cloned locally
   - The `--update-mcp-skills` command must be run from within the repository
   - Outputs to `.claude/skills/qsv/` relative to repository root

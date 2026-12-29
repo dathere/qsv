@@ -4410,3 +4410,173 @@ fn joinp_asof_prefer_dmy_other_files_key_name() {
     assert_eq!(got[1][..2], ["2024-03-05", "2024-03-02"]);
     assert_eq!(got[1].last().unwrap(), "10");
 }
+
+// -i, -z and -N compare keys as text. A key read as a number in one file and as text in the other
+// (here because of K1A 0B1) lost its leading zeros in one file only, so 00501 didn't match 00501.
+// The rows were silently missing, while the same join without these options fails.
+#[test]
+fn joinp_key_transform_with_different_key_types() {
+    let wrk = Workdir::new("joinp_key_transform_with_different_key_types");
+    wrk.create(
+        "left.csv",
+        vec![
+            svec!["zip", "name"],
+            svec!["00501", "Holtsville"],
+            svec!["02134", "Allston"],
+            svec!["10001", "NYC"],
+        ],
+    );
+    wrk.create(
+        "right.csv",
+        vec![
+            svec!["zip", "country"],
+            svec!["00501", "US"],
+            svec!["02134", "US"],
+            svec!["10001", "US"],
+            svec!["K1A 0B1", "CA"],
+        ],
+    );
+
+    // left.csv's zip is a number, output without its zeros, until a cached schema makes it text
+    for (cache_schema, zip1, zip2) in [("0", "501", "2134"), ("1", "00501", "02134")] {
+        let expected = vec![
+            svec!["zip", "name", "zip_right", "country"],
+            svec![zip1, "Holtsville", "00501", "US"],
+            svec![zip2, "Allston", "02134", "US"],
+            svec!["10001", "NYC", "10001", "US"],
+        ];
+        for option in [vec!["-i"], vec!["-z"], vec!["-N", "nfc"]] {
+            let mut cmd = wrk.command("joinp");
+            cmd.args(["--maintain-order", "left_right"])
+                .args(["--cache-schema", cache_schema])
+                .args(&option)
+                .args(["zip", "left.csv", "zip", "right.csv"]);
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            assert_eq!(got, expected, "{option:?}, --cache-schema {cache_schema}");
+        }
+    }
+
+    // these rows all have a match
+    let mut cmd = wrk.command("joinp");
+    cmd.args(["-i", "--left-anti", "zip", "left.csv", "zip", "right.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["zip", "name"]]);
+}
+
+// Keys matched by their text keep their type for the filters: `id > 2` on a number still works
+// when the other file's ids are text.
+#[test]
+fn joinp_key_transform_filters_see_key_types() {
+    let wrk = Workdir::new("joinp_key_transform_filters_see_key_types");
+    wrk.create(
+        "numbers.csv",
+        vec![
+            svec!["id", "x"],
+            svec!["01", "a"],
+            svec!["02", "b"],
+            svec!["03", "c"],
+        ],
+    );
+    wrk.create(
+        "text.csv",
+        vec![
+            svec!["id", "y"],
+            svec!["01", "r"],
+            svec!["02", "s"],
+            svec!["03", "t"],
+            svec!["K1", "u"],
+        ],
+    );
+    let numbers_left = ["id", "numbers.csv", "id", "text.csv"];
+    let numbers_right = ["id", "text.csv", "id", "numbers.csv"];
+    let sql = "SELECT * FROM join_result WHERE id + 1 > 3";
+
+    for option in [vec!["-i"], vec!["-z"], vec!["-N", "nfc"]] {
+        for streaming in [&[][..], &["--streaming"]] {
+            for (filter, files, expected) in [
+                (
+                    ["--filter-left", "id + 1 > 3"],
+                    numbers_left,
+                    ["3", "c", "03", "t"],
+                ),
+                (
+                    ["--filter-right", "id + 1 > 3"],
+                    numbers_right,
+                    ["03", "t", "3", "c"],
+                ),
+                (["--sql-filter", sql], numbers_left, ["3", "c", "03", "t"]),
+            ] {
+                let mut cmd = wrk.command("joinp");
+                cmd.args(&option).args(streaming).args(filter).args(files);
+                let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+                assert_eq!(got[1..], [expected], "{option:?} {streaming:?} {filter:?}");
+            }
+        }
+    }
+}
+
+// An integer key against one with a decimal in any row: 3 became "3" in one file and "3.0" in
+// the other, so nothing matched.
+#[test]
+fn joinp_key_transform_integer_and_float_keys() {
+    let wrk = Workdir::new("joinp_key_transform_integer_and_float_keys");
+    wrk.create("left.csv", vec![svec!["id", "x"], svec!["3", "l"]]);
+    wrk.create(
+        "right.csv",
+        vec![svec!["id", "y"], svec!["3", "r"], svec!["2.5", "t"]],
+    );
+    for option in [vec!["-i"], vec!["-z"], vec!["-N", "nfc"]] {
+        let mut cmd = wrk.command("joinp");
+        cmd.args(&option)
+            .args(["id", "left.csv", "id", "right.csv"]);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got[1..], [["3", "l", "3.0", "r"]], "{option:?}");
+    }
+}
+
+// Listing a key column twice is an error from Polars. It used to panic if the key types differ.
+#[test]
+fn joinp_key_transform_repeated_key_column() {
+    let wrk = Workdir::new("joinp_key_transform_repeated_key_column");
+    wrk.create_from_string("l.csv", "id,x\n01,a\n");
+    wrk.create_from_string("r.csv", "id,y,z\n01,r,01\nK,t,K\n");
+
+    for args in [
+        ["id,id", "l.csv", "id,z", "r.csv"],
+        ["id,z", "r.csv", "id,id", "l.csv"],
+    ] {
+        for cache_schema in ["0", "1"] {
+            let mut cmd = wrk.command("joinp");
+            cmd.arg("-i")
+                .args(args)
+                .args(["--cache-schema", cache_schema]);
+            let output = wrk.output(&mut cmd);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("duplicate"), "{stderr}");
+            assert!(!stderr.contains("panicked"), "{stderr}");
+        }
+    }
+}
+
+// Keys typed differently match by their text, so the same number written differently doesn't.
+#[test]
+fn joinp_key_transform_same_number_written_differently() {
+    let wrk = Workdir::new("joinp_key_transform_same_number_written_differently");
+    wrk.create_from_string("int.csv", "k,a\n007,L\n");
+    wrk.create_from_string("int_text.csv", "k,b\n7,R\nK1A,S\n");
+    wrk.create_from_string("dec.csv", "k,a\n1.50,L\n");
+    wrk.create_from_string("dec_text.csv", "k,b\n1.5,R\nK1A,S\n");
+
+    for (option, left, right, rows) in [
+        ("-i", "int.csv", "int_text.csv", 0),
+        ("-z", "int.csv", "int_text.csv", 1),
+        ("-i", "dec.csv", "dec_text.csv", 0),
+        ("-z", "dec.csv", "dec_text.csv", 0),
+    ] {
+        let mut cmd = wrk.command("joinp");
+        cmd.args([option, "k", left, "k", right]);
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        assert_eq!(got.len() - 1, rows, "{option} {left} {right}: {got:?}");
+    }
+}

@@ -670,20 +670,24 @@ impl JoinStruct {
             .collect();
 
         let equi_join = special_join == SpecialJoin::None && jointype != JoinType::Cross;
+        // The columns to compare: the keys, or for keys typed differently in the two files, the
+        // copies with their text in the file (see add_key_text)
+        let left_schema = self.left_lf.collect_schema()?;
+        let left_keys = key_sources(&left_col_names, &left_schema);
+        let right_schema = self.right_lf.collect_schema()?;
+        let right_keys = key_sources(&right_col_names, &right_schema);
         let mut left_text_keys: Vec<&str> = Vec::new();
         let mut right_text_keys: Vec<&str> = Vec::new();
         if equi_join {
-            let schema = self.left_lf.collect_schema()?;
-            left_text_keys = left_col_names
+            left_text_keys = left_keys
                 .iter()
-                .copied()
-                .filter(|n| schema.get(n) == Some(&DataType::String))
+                .map(String::as_str)
+                .filter(|n| left_schema.get(n) == Some(&DataType::String))
                 .collect();
-            let schema = self.right_lf.collect_schema()?;
-            right_text_keys = right_col_names
+            right_text_keys = right_keys
                 .iter()
-                .copied()
-                .filter(|n| schema.get(n) == Some(&DataType::String))
+                .map(String::as_str)
+                .filter(|n| right_schema.get(n) == Some(&DataType::String))
                 .collect();
         }
 
@@ -711,52 +715,54 @@ impl JoinStruct {
         }
 
         // Handle ignore_case, ignore_leading_zeros, and unicode normalization transformations
-        let keys_transformed =
-            if self.ignore_case || self.ignore_leading_zeros || normalization_form.is_some() {
-                let transform_col = |col: Expr| {
-                    let mut transformed = col.cast(DataType::String);
-                    if self.ignore_leading_zeros {
-                        // keep the last zero, so "000" becomes "0", not an empty key
-                        transformed =
-                            transformed
-                                .str()
-                                .replace_all(lit(r"(?s)^0+(.)"), lit("${1}"), false);
-                    }
-                    if self.ignore_case {
-                        transformed = transformed.str().to_lowercase();
-                    }
-                    if let Some(form) = normalization_form {
-                        transformed = transformed.str().normalize(form.clone());
-                    }
-                    transformed
-                };
-
-                // Apply transformations to one side: add `_qsv-<name>-transformed` columns
-                // to the lazyframe in a single `with_columns` call (so we only clone the
-                // LazyFrame once per side rather than once per join key) and return the
-                // list of expressions pointing at those temp columns so the join runs
-                // against them.
-                let apply_side = |lf: &mut LazyFrame, names: &[&str]| -> Vec<Expr> {
-                    let mut temp_columns = Vec::with_capacity(names.len());
-                    let mut temp_exprs = Vec::with_capacity(names.len());
-                    for name in names {
-                        let temp_col_name = format!("_qsv-{name}-transformed");
-                        temp_columns.push(
-                            transform_col(polars::lazy::dsl::col(*name)).alias(&temp_col_name),
-                        );
-                        temp_exprs.push(polars::lazy::dsl::col(temp_col_name));
-                    }
-                    *lf = lf.clone().with_columns(temp_columns);
-                    temp_exprs
-                };
-
-                left_selcols = apply_side(&mut self.left_lf, &left_col_names);
-                right_selcols = apply_side(&mut self.right_lf, &right_col_names);
-
-                true
-            } else {
-                false
+        let keys_transformed = if self.ignore_case
+            || self.ignore_leading_zeros
+            || normalization_form.is_some()
+        {
+            let transform_col = |col: Expr| {
+                let mut transformed = col.cast(DataType::String);
+                if self.ignore_leading_zeros {
+                    // keep the last zero, so "000" becomes "0", not an empty key
+                    transformed =
+                        transformed
+                            .str()
+                            .replace_all(lit(r"(?s)^0+(.)"), lit("${1}"), false);
+                }
+                if self.ignore_case {
+                    transformed = transformed.str().to_lowercase();
+                }
+                if let Some(form) = normalization_form {
+                    transformed = transformed.str().normalize(form.clone());
+                }
+                transformed
             };
+
+            // Apply transformations to one side: add `_qsv-<name>-transformed` columns
+            // to the lazyframe in a single `with_columns` call (so we only clone the
+            // LazyFrame once per side rather than once per join key) and return the
+            // list of expressions pointing at those temp columns so the join runs
+            // against them.
+            let apply_side = |lf: &mut LazyFrame, names: &[&str], keys: &[String]| -> Vec<Expr> {
+                let mut temp_columns = Vec::with_capacity(names.len());
+                let mut temp_exprs = Vec::with_capacity(names.len());
+                for (name, key) in names.iter().zip(keys) {
+                    let temp_col_name = transformed_name(name);
+                    temp_columns.push(
+                        transform_col(polars::lazy::dsl::col(key.as_str())).alias(&temp_col_name),
+                    );
+                    temp_exprs.push(polars::lazy::dsl::col(temp_col_name));
+                }
+                *lf = lf.clone().with_columns(temp_columns);
+                temp_exprs
+            };
+
+            left_selcols = apply_side(&mut self.left_lf, &left_col_names, &left_keys);
+            right_selcols = apply_side(&mut self.right_lf, &right_col_names, &right_keys);
+
+            true
+        } else {
+            false
+        };
 
         // Polars panics on a duration tolerance when the key isn't temporal
         if let JoinType::AsOf(options) = &jointype
@@ -1179,6 +1185,7 @@ impl Args {
         /// * `delim` - Delimiter character for CSV parsing
         /// * `debuglog_flag` - Whether debug logging is enabled
         /// * `asof_keys` - This input's asof join columns
+        /// * `text_keys` - Columns to read as text, whatever their inferred or cached type
         ///
         /// # Returns
         /// Returns a tuple containing:
@@ -1212,6 +1219,7 @@ impl Args {
             delim: u8,
             debuglog_flag: bool,
             asof_keys: &[&str],
+            text_keys: &[&str],
         ) -> CliResult<(LazyFrame, bool, PathBuf, bool)> {
             let mut create_schema = false;
             let mut cached_day_first = false;
@@ -1241,6 +1249,10 @@ impl Args {
 
             let mut reader =
                 create_lazy_reader(input_path.to_str().unwrap(), comment_char, args, delim);
+            let text_schema: Schema = text_keys
+                .iter()
+                .map(|name| Field::new(PlSmallStr::from_str(name), DataType::String))
+                .collect();
 
             match cache_schema {
                 0 => {
@@ -1249,6 +1261,9 @@ impl Args {
                     } else {
                         Some(args.flag_infer_len)
                     });
+                    if !text_schema.is_empty() {
+                        reader = reader.with_dtype_overwrite(Some(Arc::new(text_schema)));
+                    }
                     if args.flag_asof {
                         // With QSV_PREFER_DMY, Polars' day-first reading is right, except that the
                         // keys' order also depends on the other file (see parse_day_month_keys)
@@ -1296,6 +1311,7 @@ impl Args {
                                 schema.merge(text_cols);
                             }
                         }
+                        schema.merge(text_schema);
                         reader = reader.with_schema(Some(Arc::new(schema)));
                         create_schema = false;
                     } else {
@@ -1409,6 +1425,7 @@ impl Args {
             delim,
             debuglog_flag,
             &self.arg_columns1.split(',').collect::<Vec<_>>(),
+            &[],
         )?;
 
         if create_left_schema {
@@ -1436,6 +1453,7 @@ impl Args {
                 delim,
                 debuglog_flag,
                 &self.arg_columns2.split(',').collect::<Vec<_>>(),
+                &[],
             )?;
 
         if create_right_schema {
@@ -1444,6 +1462,61 @@ impl Args {
             util::write_pschema(&schema_file, &schema)?;
             if debuglog_flag {
                 log::debug!("Saved right schema to file: {}", schema_file.display());
+            }
+        }
+
+        // -i, -z and -N compare the keys as text. If a key is typed differently in the two files,
+        // say 00501 is an integer in one, and text in the other as it also has K1A 0B1, the
+        // integer's text is "501", which matches nothing. Match such keys by their text in the
+        // file. The keys themselves keep their types, for the filters and the output.
+        if (self.flag_ignore_case
+            || self.flag_ignore_leading_zeros
+            || !self
+                .flag_norm_unicode
+                .as_deref()
+                .unwrap_or("none")
+                .eq_ignore_ascii_case("none"))
+            && !self.flag_asof
+            && !self.flag_cross
+            && self.flag_non_equi.is_none()
+        {
+            let left_schema = left_lf.collect_schema()?;
+            let right_schema = right_lf.collect_schema()?;
+            let (mut left_text_keys, mut right_text_keys): (Vec<&str>, Vec<&str>) = self
+                .arg_columns1
+                .split(',')
+                .zip(self.arg_columns2.split(','))
+                .filter(|(left_key, right_key)| {
+                    match (left_schema.get(left_key), right_schema.get(right_key)) {
+                        (Some(left), Some(right)) => {
+                            left != right && !(left.is_integer() && right.is_integer())
+                        },
+                        // an unknown column is reported by the join
+                        _ => false,
+                    }
+                })
+                .unzip();
+            // a key column can be listed twice, but a schema with a repeated name panics
+            for text_keys in [&mut left_text_keys, &mut right_text_keys] {
+                text_keys.sort_unstable();
+                text_keys.dedup();
+            }
+            if !left_text_keys.is_empty() {
+                for (lf, path, text_keys) in [
+                    (&mut left_lf, &input1_path, &left_text_keys),
+                    (&mut right_lf, &input2_path, &right_text_keys),
+                ] {
+                    let (text_lf, ..) = setup_lazy_frame(
+                        path,
+                        comment_char.as_ref(),
+                        self,
+                        delim,
+                        debuglog_flag,
+                        &[],
+                        text_keys,
+                    )?;
+                    *lf = add_key_text(lf.clone(), text_lf, text_keys)?;
+                }
             }
         }
 
@@ -1502,6 +1575,41 @@ impl Args {
             nulls: self.flag_nulls,
         })
     }
+}
+
+/// The temporary column a transformed key is joined through.
+fn transformed_name(key: &str) -> String {
+    format!("_qsv-{key}-transformed")
+}
+
+/// Adds the text of `keys`, from `text_lf`, to `lf` in the columns that the key transformations
+/// then replace. Both must read the same file, so their rows line up.
+fn add_key_text(lf: LazyFrame, text_lf: LazyFrame, keys: &[&str]) -> CliResult<LazyFrame> {
+    let texts: Vec<Expr> = keys
+        .iter()
+        .map(|key| col(*key).alias(transformed_name(key)))
+        .collect();
+    Ok(concat_lf_horizontal(
+        [lf, text_lf.select(texts)],
+        HConcatOptions {
+            strict: true,
+            ..Default::default()
+        },
+    )?)
+}
+
+/// The column to compare for each key: its text if `add_key_text` added it, else the key itself.
+fn key_sources(keys: &[&str], schema: &Schema) -> Vec<String> {
+    keys.iter()
+        .map(|key| {
+            let text = transformed_name(key);
+            if schema.contains(&text) {
+                text
+            } else {
+                (*key).to_string()
+            }
+        })
+        .collect()
 }
 
 /// A date with the day and month before a 4-digit year, and an optional time after it.

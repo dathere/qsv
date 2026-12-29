@@ -443,3 +443,105 @@ fn extsort_dash_piped_stdin() {
         crate::workdir::PIPED_STDIN_ROWS + 1
     );
 }
+
+// CSV mode used to sort `<selected fields run together>|<row position>` lines as text. `|` sorts
+// after letters and digits, so a value that starts another one came after it, and columns ran
+// into each other. The result must be what `sort` gives, which `dedup --sorted` relies on.
+fn assert_extsort_matches_sort(name: &str, rows: Vec<Vec<String>>, select: &str) {
+    let wrk = Workdir::new(name).flexible(true);
+    wrk.create_indexed("in.csv", rows);
+
+    for buffer_bytes in [None, Some("200")] {
+        for reverse in [false, true] {
+            let mut cmd = wrk.command("sort");
+            cmd.args(["--select", select]).arg("in.csv");
+            let mut ext_cmd = wrk.command("extsort");
+            ext_cmd.args(["--select", select]).arg("in.csv");
+            if reverse {
+                cmd.arg("--reverse");
+                ext_cmd.arg("--reverse");
+            }
+            if let Some(bytes) = buffer_bytes {
+                // spill to several chunks
+                ext_cmd.env("QSV_TEST_EXTSORT_BUFFER_BYTES", bytes);
+            }
+            let expected: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+            let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut ext_cmd);
+            assert_eq!(
+                got, expected,
+                "reverse: {reverse}, buffer: {buffer_bytes:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn extsort_csvmode_prefix_values() {
+    assert_extsort_matches_sort(
+        "extsort_csvmode_prefix_values",
+        vec![
+            svec!["name"],
+            svec!["Anna"],
+            svec!["John Smith"],
+            svec!["Ann"],
+            svec!["Jo"],
+            svec!["John"],
+            svec!["Ann|a"],
+            svec!["Ann~"],
+        ],
+        "name",
+    );
+}
+
+#[test]
+fn extsort_csvmode_multicolumn_boundaries() {
+    assert_extsort_matches_sort(
+        "extsort_csvmode_multicolumn_boundaries",
+        vec![
+            svec!["a", "b"],
+            svec!["ab", "c"],
+            svec!["a", "z"],
+            svec!["", "zz"],
+            svec!["abc", ""],
+            svec!["a", "bd"],
+        ],
+        "a,b",
+    );
+}
+
+// A line break in a sort column split the row's temp line in two: the run failed with "Failed to
+// retrieve position" after writing part of the output.
+#[test]
+fn extsort_csvmode_newline_in_key() {
+    assert_extsort_matches_sort(
+        "extsort_csvmode_newline_in_key",
+        vec![
+            svec!["addr", "n"],
+            svec!["zz\n1", "1"],
+            svec!["bb\n2 Main St", "2"],
+            svec!["bb", "3"],
+            svec!["bb\r\nx", "4"],
+            svec!["a\0b", "5"],
+            svec!["a", "6"],
+        ],
+        "addr",
+    );
+}
+
+#[test]
+fn extsort_csvmode_then_dedup_sorted() {
+    let wrk = Workdir::new("extsort_csvmode_then_dedup_sorted");
+    wrk.create_indexed(
+        "in.csv",
+        vec![svec!["name"], svec!["Anna"], svec!["Ann"], svec!["Anna"]],
+    );
+    let mut cmd = wrk.command("extsort");
+    cmd.args(["--select", "name"])
+        .args(["in.csv", "sorted.csv"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("dedup");
+    cmd.args(["--select", "name", "--sorted"]).arg("sorted.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["name"], svec!["Ann"], svec!["Anna"]]);
+}

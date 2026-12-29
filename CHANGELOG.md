@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `joinp --asof`: `--left_by` and `--right_by` were accepted but ignored, so rows could match the nearest key of another subgroup (a GOOG trade got an MSFT quote). They now work, and are spelled `--left-by` and `--right-by`; the old spellings still work. **Behavior change:** commands that already pass them now get matches within each subgroup, without the right CSV's subgroup columns, which would repeat the left's. Giving only one of the two is now an error. ([#5272](https://github.com/dathere/qsv/pull/5272))
 - `describegpt` rejects a file with no data rows before calling the LLM. It used to send the LLM a prompt without any data in it, and return whatever it made up ([#5258](https://github.com/dathere/qsv/pull/5258)).
 - `describegpt --prompt --sql-results` runs more of the SQL that the LLM writes ([#5258](https://github.com/dathere/qsv/pull/5258)):
   - A retried query that quoted the table name (`FROM "data"`) kept the closing quote and failed with a syntax error, in both Polars and DuckDB mode.

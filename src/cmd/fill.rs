@@ -167,6 +167,9 @@ impl GroupKeyConstructor for GroupKeySelection {
 #[derive(Debug)]
 struct GroupValues {
     map:     HashMap<usize, ByteString>,
+    // First valid value of each column, kept only by memorize_with_first
+    // (--backfill without --first) to fill the buffered leading empty values.
+    first:   HashMap<usize, ByteString>,
     default: Option<ByteString>,
 }
 
@@ -174,6 +177,7 @@ impl GroupValues {
     fn new(default: Option<ByteString>) -> Self {
         Self {
             map: HashMap::new(),
+            first: HashMap::new(),
             default,
         }
     }
@@ -181,6 +185,7 @@ impl GroupValues {
 
 trait GroupMemorizer {
     fn fill(&self, selection: &Selection, record: ByteRecord) -> ByteRecord;
+    fn fill_leading(&self, selection: &Selection, record: ByteRecord) -> ByteRecord;
     fn fill_into(
         &self,
         select_set: &HashSet<usize>,
@@ -189,12 +194,23 @@ trait GroupMemorizer {
     );
     fn memorize(&mut self, selection: &Selection, record: &csv::ByteRecord);
     fn memorize_first(&mut self, selection: &Selection, record: &csv::ByteRecord);
+    fn memorize_with_first(&mut self, selection: &Selection, record: &csv::ByteRecord);
 }
 
 impl GroupMemorizer for GroupValues {
     fn memorize(&mut self, selection: &Selection, record: &csv::ByteRecord) {
         for &col in selection.iter().filter(|&col| !record[*col].is_empty()) {
             self.map.insert(col, record[col].to_vec());
+        }
+    }
+
+    // Like memorize, but also keeps the first valid value of each column, which
+    // --backfill needs for the leading empty values of the buffered rows.
+    fn memorize_with_first(&mut self, selection: &Selection, record: &csv::ByteRecord) {
+        for &col in selection.iter().filter(|&col| !record[*col].is_empty()) {
+            if self.map.insert(col, record[col].to_vec()).is_none() {
+                self.first.insert(col, record[col].to_vec());
+            }
         }
     }
 
@@ -250,12 +266,39 @@ impl GroupMemorizer for GroupValues {
             .map(|(_, field)| field)
             .collect()
     }
+
+    // Fill a buffered row. Its empty values in the selected columns are the
+    // leading ones (any later ones were filled when the row was buffered), so
+    // they get the first valid value of their column. With --first, `first` is
+    // empty and `map` already holds the first values.
+    fn fill_leading(&self, selection: &Selection, record: ByteRecord) -> ByteRecord {
+        record
+            .into_iter()
+            .enumerate()
+            .map_selected(selection, |(col, field)| {
+                (
+                    col,
+                    if field.is_empty() {
+                        self.first
+                            .get(&col)
+                            .or_else(|| self.map.get(&col))
+                            .cloned()
+                            .unwrap_or(field)
+                    } else {
+                        field
+                    },
+                )
+            })
+            .map(|(_, field)| field)
+            .collect()
+    }
 }
 
 enum MemorizeKind {
     None,
     First,
     Latest,
+    LatestWithFirst,
 }
 
 struct Filler {
@@ -302,10 +345,11 @@ impl Filler {
 
         // Precompute O(1) selected-column membership lookup for the fast path.
         let select_set: HashSet<usize> = self.select.iter().copied().collect();
-        let memorize_kind = match (self.default_value.is_some(), self.first) {
-            (true, _) => MemorizeKind::None,
-            (false, true) => MemorizeKind::First,
-            (false, false) => MemorizeKind::Latest,
+        let memorize_kind = match (self.default_value.is_some(), self.first, self.backfill) {
+            (true, ..) => MemorizeKind::None,
+            (false, true, _) => MemorizeKind::First,
+            (false, false, false) => MemorizeKind::Latest,
+            (false, false, true) => MemorizeKind::LatestWithFirst,
         };
 
         while rdr.read_byte_record(&mut record)? {
@@ -326,6 +370,7 @@ impl Filler {
                 MemorizeKind::None => {},
                 MemorizeKind::First => group.memorize_first(&self.select, &record),
                 MemorizeKind::Latest => group.memorize(&self.select, &record),
+                MemorizeKind::LatestWithFirst => group.memorize_with_first(&self.select, &record),
             }
 
             // Fast path: without --backfill we never buffer, so we can write the
@@ -345,7 +390,7 @@ impl Filler {
             } else {
                 if let Some(rows) = self.buffer.remove(&key) {
                     for buffered_row in rows {
-                        wtr.write_record(group.fill(&self.select, buffered_row).iter())?;
+                        wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
                     }
                 }
                 wtr.write_record(row.iter())?;
@@ -358,7 +403,7 @@ impl Filler {
             // `grouper` immediately above, so the lookup always succeeds.
             let group = self.grouper.get(&key).unwrap();
             for buffered_row in rows {
-                wtr.write_record(group.fill(&self.select, buffered_row).iter())?;
+                wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
             }
         }
 

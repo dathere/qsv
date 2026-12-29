@@ -148,7 +148,8 @@ impl Args {
         let mut rdr = rconfig.reader()?;
         let headers = rdr.byte_headers()?.clone();
         let key_col = self.key_column(&rconfig, &headers)?;
-        let mut writer_gen = WriterGenerator::new(self.flag_filename.clone());
+        let mut writer_gen =
+            WriterGenerator::new(self.flag_filename.clone(), self.arg_input.clone());
 
         // default to 256 if no limit is set or sysinfo cannot get the limit
         let sys_limit = System::open_files_limit().unwrap_or(256);
@@ -316,6 +317,8 @@ type BoxedWriter = csv::Writer<Box<dyn io::Write + 'static>>;
 /// Generates unique filenames based on CSV values.
 struct WriterGenerator {
     template: FilenameTemplate,
+    /// The input file, which must not be overwritten.
+    input:    Option<String>,
     counter:  usize,
     /// Lowercased forms of every name handed out, so collision checks are O(1)
     /// and cover both exact and case-insensitive (APFS/NTFS) clashes.
@@ -323,21 +326,24 @@ struct WriterGenerator {
 }
 
 impl WriterGenerator {
-    fn new(template: FilenameTemplate) -> WriterGenerator {
+    fn new(template: FilenameTemplate, input: Option<String>) -> WriterGenerator {
         WriterGenerator {
             template,
+            input,
             counter: 1,
             used_ci: HashSet::new(),
         }
     }
 
     /// Create a CSV writer for `key`.  Does not add headers.
-    fn writer<P>(&mut self, path: P, key: &[u8]) -> io::Result<BoxedWriter>
+    fn writer<P>(&mut self, path: P, key: &[u8]) -> CliResult<BoxedWriter>
     where
         P: AsRef<Path>,
     {
         let unique_value = self.unique_value(key);
-        self.template.writer(path.as_ref(), &unique_value)
+        let file_path = path.as_ref().join(self.template.filename(&unique_value));
+        util::check_not_input(self.input.as_ref(), &file_path)?;
+        Ok(self.template.writer(path.as_ref(), &unique_value)?)
     }
 
     /// Generate a unique value for `key`, suitable for use in a

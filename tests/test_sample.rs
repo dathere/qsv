@@ -1749,6 +1749,73 @@ fn sample_timeseries_invalid_interval() {
 }
 
 #[test]
+fn sample_timeseries_interval_too_large() {
+    let wrk = Workdir::new("sample_timeseries_interval_too_large");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["timestamp", "value"],
+            svec!["2024-01-01T00:00:00Z", "10"],
+            svec!["2025-01-01T00:00:00Z", "20"],
+        ],
+    );
+
+    // <sample-size> is treated as hours
+    let mut cmd = wrk.command("sample");
+    cmd.args(["--timeseries", "timestamp"])
+        .arg("1e30")
+        .arg("in.csv");
+    let got_err = wrk.output_stderr(&mut cmd);
+    assert!(got_err.contains("Time interval is too large"), "{got_err}");
+    wrk.assert_err(&mut cmd);
+
+    // the first m and y intervals overflow when converted to days,
+    // the others are just over the largest interval
+    for interval in [
+        "2562047788016h",
+        "106751991168d",
+        "15250284453w",
+        "3558399706m",
+        "292471209y",
+        "614891469123651721m",
+        "50539024859478224y",
+    ] {
+        let mut cmd = wrk.command("sample");
+        cmd.args(["--timeseries", "timestamp"])
+            .args(["--ts-interval", interval])
+            .arg("1")
+            .arg("in.csv");
+        let got_err = wrk.output_stderr(&mut cmd);
+        assert!(
+            got_err.contains("Time interval is too large"),
+            "{interval}: {got_err}"
+        );
+        wrk.assert_err(&mut cmd);
+    }
+
+    // the largest intervals work, and all the records are in the first one
+    for interval in [
+        "2562047788015h",
+        "106751991167d",
+        "15250284452w",
+        "3558399705m",
+        "292471208y",
+    ] {
+        let mut cmd = wrk.command("sample");
+        cmd.args(["--timeseries", "timestamp"])
+            .args(["--ts-interval", interval])
+            .arg("1")
+            .arg("in.csv");
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let expected = vec![
+            svec!["timestamp", "value"],
+            svec!["2024-01-01T00:00:00Z", "10"],
+        ];
+        assert_eq!(got, expected, "{interval}");
+    }
+}
+
+#[test]
 fn sample_timeseries_adaptive_business_hours() {
     let wrk = Workdir::new("sample_timeseries_adaptive_business_hours");
     // Create data with business hours (9am-5pm) and non-business hours

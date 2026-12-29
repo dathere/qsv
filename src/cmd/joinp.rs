@@ -191,13 +191,16 @@ joinp options:
                            when you know the CSV join keys are already sorted.
                            If the CSV join keys are not sorted, the asof join will fail or
                            return incorrect results.
-    --left_by <arg>        Do an 'asof_by' join - a special implementation of the asof
+    --left-by <arg>        Do an 'asof_by' join - a special implementation of the asof
                            join that searches for the nearest keys within a subgroup
                            set by the asof_by columns. This specifies the column/s for
                            the left CSV. Columns are referenced by name. Specify
                            multiple columns by separating them with a comma.
-    --right_by <arg>       Do an 'asof_by' join. This specifies the column/s for
-                           the right CSV.     
+                           Must be used with --right-by.
+    --right-by <arg>       Do an 'asof_by' join. This specifies the column/s for
+                           the right CSV, in the same order as --left-by.
+                           They are left out of the output, as they have the
+                           same values as the left CSV's subgroup columns.
     --strategy <arg>       The strategy to use for the asof join:
                              backward - For each row in the first CSV data set,
                                         we find the last row in the second data set
@@ -366,8 +369,28 @@ enum SpecialJoin {
     None,
 }
 
+/// Rewrites `--left_by` and `--right_by`, as these options were spelled up to 30.0.0, to
+/// `--left-by` and `--right-by`. docopt can't do this: it looks up `flag_left_by` as `--left-by`,
+/// so the value of an option declared with an underscore never reaches `Args`.
+fn hyphenate_by_flags(argv: &[&str]) -> Vec<String> {
+    let mut options_ended = false;
+    argv.iter()
+        .map(|arg| {
+            options_ended |= *arg == "--";
+            let (flag, value) = arg.split_at(arg.find('=').unwrap_or(arg.len()));
+            if !options_ended && matches!(flag, "--left_by" | "--right_by") {
+                format!("{}{value}", flag.replace('_', "-"))
+            } else {
+                (*arg).to_string()
+            }
+        })
+        .collect()
+}
+
 pub fn run(argv: &[&str]) -> CliResult<()> {
-    let mut args: Args = util::get_args(USAGE, argv)?;
+    let argv = hyphenate_by_flags(argv);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let mut args: Args = util::get_args(USAGE, &argv)?;
 
     // always try to parse dates when its an asof join
     // just in case the user doesn't specify it
@@ -549,6 +572,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 } else {
                     asof_options.tolerance_str = Some(tolerance.into());
                 }
+            }
+            if args.flag_left_by.is_some() != args.flag_right_by.is_some() {
+                return fail_incorrectusage_clierror!(
+                    "--left-by and --right-by must be used together."
+                );
             }
             if let Some(left_by) = args.flag_left_by {
                 asof_options.left_by = Some(left_by.split(',').map(PlSmallStr::from_str).collect());

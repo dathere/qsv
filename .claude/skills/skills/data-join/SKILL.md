@@ -114,6 +114,6 @@ Before executing a join, read `.stats.csv` for both files and validate:
 - For one-to-many joins, the result will have more rows than either input
 - `joinp` handles null values in join columns (nulls don't match by default)
 - ASOF joins implicitly enable `--try-parsedates` — no need to pass it explicitly
-- For ASOF joins with subgroups, use `--left_by` and `--right_by` (e.g., match nearest date *per jurisdiction*)
+- For ASOF joins with subgroups, use `--left-by` and `--right-by` together (e.g., match nearest date *per jurisdiction*)
 - The `--tolerance` option (nearest strategy only) limits how far the nearest match can be: use duration strings for dates (`1d`, `30d`, `365d`) or positive integers for numeric keys
 - ASOF joins require sorted join columns; both datasets are auto-sorted unless `--no-sort` is set

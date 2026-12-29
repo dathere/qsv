@@ -966,8 +966,8 @@ fn joinp_asofby_1() {
     let mut cmd = wrk.command("joinp");
     cmd.arg("--asof")
         .args(["time", "trades.csv", "time", "quotes.csv"])
-        .args(["--left_by", "ticker"])
-        .args(["--right_by", "ticker"])
+        .args(["--left-by", "ticker"])
+        .args(["--right-by", "ticker"])
         .args(["--datetime-format", "%Y-%m-%d %H:%M"]);
 
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
@@ -977,47 +977,14 @@ fn joinp_asofby_1() {
             "ticker",
             "groups_numeric",
             "bid",
-            "ticker_right",
             "groups_numeric_right",
             "bid_right"
         ],
-        svec!["2016-01-01 12:23", "MSFT", "1", "51.95", "", "", ""],
-        svec![
-            "2016-01-01 12:38",
-            "MSFT",
-            "1",
-            "51.95",
-            "MSFT",
-            "1",
-            "51.97"
-        ],
-        svec![
-            "2016-01-01 12:48",
-            "GOOG",
-            "2",
-            "720.77",
-            "MSFT",
-            "1",
-            "51.99"
-        ],
-        svec![
-            "2016-01-01 12:48",
-            "GOOG",
-            "2",
-            "720.92",
-            "MSFT",
-            "1",
-            "51.99"
-        ],
-        svec![
-            "2016-01-01 12:48",
-            "AAPL",
-            "3",
-            "98.0",
-            "MSFT",
-            "1",
-            "51.99"
-        ],
+        svec!["2016-01-01 12:23", "MSFT", "1", "51.95", "", ""],
+        svec!["2016-01-01 12:38", "MSFT", "1", "51.95", "1", "51.97"],
+        svec!["2016-01-01 12:48", "GOOG", "2", "720.77", "2", "720.5"],
+        svec!["2016-01-01 12:48", "GOOG", "2", "720.92", "2", "720.5"],
+        svec!["2016-01-01 12:48", "AAPL", "3", "98.0", "", ""],
     ];
     assert_eq!(got, expected);
 }
@@ -1050,18 +1017,13 @@ fn joinp_asofby_left_place_date() {
     let mut cmd = wrk.command("joinp");
     cmd.arg("--asof")
         .args(["date", "population.csv", "date", "gdp.csv"])
-        .args(["--left_by", "place"]);
+        .args(["--left-by", "place"]);
 
-    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
-    let expected = vec![
-        svec!["date", "population", "place", "gdp", "place_right"],
-        svec!["2016-05-12", "82.19", "US", "4164", "US"],
-        svec!["2017-05-12", "82.66", "US", "4411", "US"],
-        svec!["2018-05-12", "83.12", "Asia", "4566", "Asia"],
-        svec!["2018-05-12", "84.12", "Asia", "4566", "Asia"],
-        svec!["2019-05-12", "83.52", "EU", "4696", "EU"],
-    ];
-    assert_eq!(got, expected);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("--left-by and --right-by must be used together"),
+        "{got}"
+    );
 }
 
 #[test]
@@ -1092,18 +1054,13 @@ fn joinp_asofby_right_place_date() {
     let mut cmd = wrk.command("joinp");
     cmd.arg("--asof")
         .args(["date", "population.csv", "date", "gdp.csv"])
-        .args(["--right_by", "place"]);
+        .args(["--right-by", "place"]);
 
-    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
-    let expected = vec![
-        svec!["date", "population", "place", "gdp", "place_right"],
-        svec!["2016-05-12", "82.19", "US", "4164", "US"],
-        svec!["2017-05-12", "82.66", "US", "4411", "US"],
-        svec!["2018-05-12", "83.12", "Asia", "4566", "Asia"],
-        svec!["2018-05-12", "84.12", "Asia", "4566", "Asia"],
-        svec!["2019-05-12", "83.52", "EU", "4696", "EU"],
-    ];
-    assert_eq!(got, expected);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(
+        got.contains("--left-by and --right-by must be used together"),
+        "{got}"
+    );
 }
 
 #[test]
@@ -1134,19 +1091,93 @@ fn joinp_asofby_leftright_place_date() {
     let mut cmd = wrk.command("joinp");
     cmd.arg("--asof")
         .args(["date", "population.csv", "date", "gdp.csv"])
-        .args(["--left_by", "place"])
-        .args(["--right_by", "other_place"]);
+        .args(["--left-by", "other_place"])
+        .args(["--right-by", "place"]);
 
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
     let expected = vec![
-        svec!["date", "population", "other_place", "gdp", "place"],
-        svec!["2016-05-12", "82.19", "US", "4164", "US"],
-        svec!["2017-05-12", "82.66", "US", "4411", "US"],
-        svec!["2018-05-12", "83.12", "Asia", "4566", "Asia"],
-        svec!["2018-05-12", "84.12", "Asia", "4566", "Asia"],
-        svec!["2019-05-12", "83.52", "EU", "4696", "EU"],
+        svec!["date", "population", "other_place", "gdp"],
+        svec!["2016-05-12", "82.19", "US", "4164"],
+        svec!["2017-05-12", "82.66", "US", "4411"],
+        svec!["2018-05-12", "83.12", "Asia", "4566"],
+        svec!["2018-05-12", "84.12", "Asia", "4566"],
+        svec!["2019-05-12", "83.52", "EU", "4696"],
     ];
     assert_eq!(got, expected);
+}
+
+#[test]
+fn joinp_asofby_multiple_columns() {
+    let wrk = Workdir::new("joinp_asofby_multiple_columns");
+    wrk.create(
+        "trades.csv",
+        vec![
+            svec!["day", "ticker", "venue"],
+            svec!["9", "A", "X"],
+            svec!["9", "B", "Y"],
+        ],
+    );
+    wrk.create(
+        "quotes.csv",
+        vec![
+            svec!["day", "market", "symbol", "price"],
+            svec!["1", "X", "A", "10"],
+            svec!["2", "Y", "A", "20"],
+            svec!["3", "X", "B", "30"],
+        ],
+    );
+
+    let mut cmd = wrk.command("joinp");
+    cmd.arg("--asof")
+        .args(["day", "trades.csv", "day", "quotes.csv"])
+        .args(["--left-by", "ticker,venue"])
+        .args(["--right-by", "symbol,market"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    // the later A/Y and B/X quotes only match one of the two columns
+    let expected = vec![
+        svec!["day", "ticker", "venue", "price"],
+        svec!["9", "A", "X", "10"],
+        svec!["9", "B", "Y", ""],
+    ];
+    assert_eq!(got, expected);
+}
+
+// Up to 30.0.0, these options were spelled with an underscore, and their values were ignored.
+#[test]
+fn joinp_asofby_underscore_spelling() {
+    let wrk = Workdir::new("joinp_asofby_underscore_spelling");
+    wrk.create(
+        "trades.csv",
+        vec![svec!["day", "ticker"], svec!["5", "A"], svec!["6", "B"]],
+    );
+    wrk.create(
+        "quotes.csv",
+        vec![
+            svec!["day", "symbol", "price"],
+            svec!["1", "A", "10"],
+            svec!["2", "B", "20"],
+            svec!["3", "C", "30"],
+        ],
+    );
+    let expected = vec![
+        svec!["day", "ticker", "price"],
+        svec!["5", "A", "10"],
+        svec!["6", "B", "20"],
+    ];
+
+    for by_args in [
+        vec!["--left-by", "ticker", "--right-by", "symbol"],
+        vec!["--left_by", "ticker", "--right_by", "symbol"],
+        vec!["--left_by=ticker", "--right_by=symbol"],
+    ] {
+        let mut cmd = wrk.command("joinp");
+        cmd.arg("--asof")
+            .args(&by_args)
+            .args(["day", "trades.csv", "day", "quotes.csv"]);
+        let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+        assert_eq!(got, expected, "{by_args:?}");
+    }
 }
 
 #[test]

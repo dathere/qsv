@@ -25568,6 +25568,7 @@ const DATA_DRAWER_SCRIPT: &str = r##"<style>
   function show(drawer) {
     // covers a load-time ask that went unheard, and picks up any change since the last open
     askViewport();
+    drawer.inert = false;
     drawer.classList.add("open");
     document.body.classList.add("qsv-data-open");
     window.dispatchEvent(new Event("resize"));
@@ -25598,6 +25599,7 @@ const DATA_DRAWER_SCRIPT: &str = r##"<style>
       var cols = JSON.parse(colsEl.textContent);
       var drawer = document.createElement("aside");
       drawer.id = "qsv-data-drawer";
+      drawer.inert = true;
       drawer.setAttribute("tabindex", "-1");
       // resize grip on the top edge: drag to make the drawer taller/shorter. The height rides
       // the --qsv-data-h CSS var so the body margin and the fixed logo/theme widgets follow.
@@ -26038,7 +26040,11 @@ const DATA_DRAWER_SCRIPT: &str = r##"<style>
   };
   window.qsvCloseData = function () {
     var drawer = document.getElementById("qsv-data-drawer");
-    if (drawer) drawer.classList.remove("open");
+    if (drawer) {
+      // Sliding offscreen alone leaves the controls in the tab order and accessibility tree.
+      drawer.inert = true;
+      drawer.classList.remove("open");
+    }
     document.body.classList.remove("qsv-data-open");
     window.dispatchEvent(new Event("resize"));
     // return focus to the Explore/Preview link in the metadata table — the top of the

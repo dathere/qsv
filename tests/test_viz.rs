@@ -3705,8 +3705,8 @@ impl ChromeDriver {
 //
 // Scope, stated plainly: one panel, one browser, one page, and it runs only in
 // .github/workflows/rust-viz-static.yml (pushes/PRs touching viz.rs or test_viz.rs, plus weekly).
-// rust.yml and rust-macos.yml build it on every PR without `--ignored`, so it is at least
-// compile-checked everywhere.
+// rust.yml builds it on every PR without `--ignored`, and rust-macos.yml does so when started
+// manually, so it is at least compile-checked on both.
 #[cfg(feature = "viz_static")]
 #[test]
 #[ignore = "requires a browser/webdriver for plotly static export"]

@@ -40,8 +40,8 @@ jobs:
             os-name: macos
             target: aarch64-apple-darwin
             architecture: aarch64
-            # rust-macos.yml exercises `python` + base `viz` together on macos-26 (Apple
-            # Silicon, same arch as this target) on every PR. `viz_static` adds the
+            # rust-macos.yml exercises `python` + base `viz` together on this same self-hosted
+            # runner, but only when started manually. `viz_static` adds the
             # headless-browser export tier; no workflow runs it on macOS, so its runtime
             # path (Chrome + matching-major chromedriver) is unverified by CI.
             addl-build-args: --features=apply,fetch,foreach,self_update,luau,polars,readstat,to,geocode,python,lens,magika,color,viz,viz_static,profile,synthesize

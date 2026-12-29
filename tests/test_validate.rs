@@ -5754,6 +5754,11 @@ fn validate_lists_coded_values_with_their_titles() {
             "9",
             "9 is not one of 1 (Active) or 2",
         ),
+        (
+            r#"{"anyOf":[{"enum":[1],"title":"Tab\tand\nnewline"},{"type":"null","title":"Missing"}]}"#,
+            "9",
+            "9 is not one of 1 (Tab and newline) or null (Missing)",
+        ),
         // a branch that isn't a list of values: only jsonschema's own message is true
         (
             r#"{"oneOf":[{"const":1,"title":"Active"},{"type":"integer","minimum":100}]}"#,
@@ -5779,6 +5784,30 @@ fn validate_coded_value_titles_come_from_the_right_schema() {
         validation_errors(&wrk, "a,b\n9,8\n", schema),
         ["1\ta\t9 is not one of 1 (Root)", "1\tb\t8 is not one of 1"]
     );
+}
+
+#[test]
+fn validate_row_level_any_of_lists_no_codes() {
+    // each branch's code belongs to a different column, so they are no list for the row
+    let wrk = Workdir::new("validate_row_level_any_of_lists_no_codes");
+    let schema = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"anyOf":[{"properties":{"a":{"const":1}}},{"properties":{"b":{"const":2}}}]}"#;
+    let errors = validation_errors(&wrk, "a,b\n8,9\n", schema);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].ends_with("is not valid under any of the schemas listed in the 'anyOf' keyword"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn validate_repeated_ref_to_a_typed_definition() {
+    // the definition's `type` decides each branch that refers to it, not only the first
+    let wrk = Workdir::new("validate_repeated_ref_to_a_typed_definition");
+    let schema = schema_with(
+        r##"{"c":{"anyOf":[{"$ref":"#/$defs/s"},{"$ref":"#/$defs/s","enum":["NA",0]}]}}"##,
+        r#"{"s":{"type":"string"}}"#,
+    );
+    assert!(validation_errors(&wrk, "c\n42\n", &schema).is_empty());
 }
 
 #[test]

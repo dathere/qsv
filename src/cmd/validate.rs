@@ -4136,9 +4136,6 @@ impl<'s> InferredTypes<'s> {
     /// is relative to the schema resource it appears in: `resource`, or the nearest subschema
     /// with its own `$id`.
     fn add(&mut self, mut resource: &'s Value, def: &'s Value) -> bool {
-        if !self.seen.insert(std::ptr::from_ref(def)) {
-            return false;
-        }
         if declares_id(def) {
             resource = def;
         }
@@ -4151,6 +4148,9 @@ impl<'s> InferredTypes<'s> {
         if let Some(type_def) = def.get("type") {
             self.types.allow_type_def(type_def);
             return true;
+        }
+        if !self.seen.insert(std::ptr::from_ref(def)) {
+            return false;
         }
         if let Some(target) = def
             .get("$ref")
@@ -4211,36 +4211,29 @@ fn coded_values_message(e: &ValidationError, message: &str, schema: &Value) -> O
 
     let mut listed: Vec<String> = Vec::with_capacity(context.len());
     for (i, branch_errors) in context.iter().enumerate() {
-        let codes = branch_errors.iter().find_map(|error| match error.kind() {
-            ValidationErrorKind::Constant { expected_value } => {
-                Some(std::slice::from_ref(&**expected_value))
-            },
-            ValidationErrorKind::Enum { options } => options.as_array().map(Vec::as_slice),
-            _ => None,
-        });
-        match codes {
-            Some([code]) => {
-                let title = branches
-                    .and_then(|branches| branches.get(i))
-                    .filter(|branch| branch.get("const") == Some(code))
-                    .and_then(|branch| branch.get("title"))
-                    .and_then(Value::as_str);
-                listed.push(
-                    title.map_or_else(|| code.to_string(), |title| format!("{code} ({title})")),
-                );
-            },
-            Some(codes) => listed.extend(codes.iter().map(Value::to_string)),
-            None if matches!(
-                branch_errors.as_slice(),
-                [error] if matches!(
-                    error.kind(),
-                    ValidationErrorKind::Type { kind: TypeKind::Single(JsonType::Null) }
-                )
-            ) =>
-            {
-                listed.push("null".to_string());
-            },
-            None => return None,
+        let codes = branch_errors
+            .iter()
+            // in a row-level `anyOf`, a branch's codes are those of one column, not of the row
+            .filter(|error| error.instance_path() == e.instance_path())
+            .find_map(|error| match error.kind() {
+                ValidationErrorKind::Constant { expected_value } => {
+                    Some(std::slice::from_ref(&**expected_value))
+                },
+                ValidationErrorKind::Enum { options } => options.as_array().map(Vec::as_slice),
+                ValidationErrorKind::Type {
+                    kind: TypeKind::Single(JsonType::Null),
+                } => Some(&[Value::Null]),
+                _ => None,
+            })?;
+        if let [code] = codes {
+            let title = branches
+                .and_then(|branches| branches.get(i)?.get("title")?.as_str())
+                // a tab or newline would break the row of the TSV error report
+                .map(|title| title.split_whitespace().collect::<Vec<_>>().join(" "));
+            listed
+                .push(title.map_or_else(|| code.to_string(), |title| format!("{code} ({title})")));
+        } else {
+            listed.extend(codes.iter().map(Value::to_string));
         }
     }
 

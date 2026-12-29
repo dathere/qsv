@@ -432,13 +432,7 @@ fn foreach_dollar_value_not_expanded() {
     // references. Wrapping the value in NoExpand keeps the substitution
     // byte-for-byte literal.
     //
-    // For a value of "price-$1" the observable difference is:
-    //   - WITHOUT NoExpand: `$1` expands to "" (no capture group 1), so replace_all produces "echo
-    //     price-" → echo prints "price-".
-    //   - WITH NoExpand: replace_all produces "echo price-$1", which the splitter then tokenises as
-    //     [echo, price-, 1] (because `$` is not in the splitter's character class), so echo prints
-    //     "price- 1".
-    // Asserting on the second result detects the regression.
+    // Without NoExpand, `$1` expands to "" (no capture group 1) and echo prints "price-".
     let wrk = Workdir::new("foreach_dollar_value_not_expanded");
     wrk.create("data.csv", vec![svec!["v"], svec!["price-$1"]]);
     let mut cmd = wrk.command("foreach");
@@ -448,7 +442,7 @@ fn foreach_dollar_value_not_expanded() {
         .args(["--dry-run", "false"]);
 
     let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
-    let expected = vec![svec!["price- 1"]];
+    let expected = vec![svec!["price-$1"]];
     assert_eq!(got, expected);
 }
 
@@ -466,4 +460,106 @@ fn foreach_dry_run_quoted_program_token() {
 
     let got: String = wrk.stdout(&mut cmd);
     assert_eq!(got, "echo alice");
+}
+
+// `rm {}` is the first example in the help. The value used to be split after substitution, so
+// "my file.txt" became `rm my file.txt`: two other files were deleted and the listed one wasn't.
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_value_with_spaces_is_one_argument() {
+    let wrk = Workdir::new("foreach_value_with_spaces_is_one_argument");
+    wrk.create("data.csv", vec![svec!["filename"], svec!["my file.txt"]]);
+    for file in ["my file.txt", "my", "file.txt"] {
+        wrk.create_from_string(file, "x");
+    }
+
+    let mut cmd = wrk.command("foreach");
+    cmd.arg("filename")
+        .arg("rm {}")
+        .arg("data.csv")
+        .args(["--dry-run", "false"]);
+    wrk.assert_success(&mut cmd);
+
+    assert!(!wrk.path("my file.txt").exists());
+    assert!(wrk.path("my").exists());
+    assert!(wrk.path("file.txt").exists());
+}
+
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_value_passed_unchanged() {
+    let values = [
+        "12:30",
+        "a=b",
+        "caf\u{e9}",
+        "x@y.com",
+        "it's",
+        "say \"hi\" now",
+        "' -rf '",
+        "a;b|c&d",
+        "{}",
+    ];
+    let wrk = Workdir::new("foreach_value_passed_unchanged");
+    let mut rows = vec![svec!["v"]];
+    rows.extend(values.iter().map(|v| svec![*v]));
+    wrk.create("data.csv", rows);
+    // one line per argument
+    wrk.create_from_string("args.sh", "for arg in \"$@\"; do echo \"[$arg]\"; done\n");
+
+    for template in ["sh args.sh {} end", "sh args.sh '{}' end"] {
+        let mut cmd = wrk.command("foreach");
+        cmd.arg("v")
+            .arg(template)
+            .arg("data.csv")
+            .args(["--dry-run", "false"]);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        let expected = values
+            .iter()
+            .map(|v| format!("[{v}]\n[end]"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(got, expected, "template: {template}");
+    }
+}
+
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_empty_program_does_not_run_next_argument() {
+    let wrk = Workdir::new("foreach_empty_program_does_not_run_next_argument");
+    wrk.create("data.csv", vec![svec!["v", "n"], svec!["", "1"]]);
+    let mut cmd = wrk.command("foreach");
+    cmd.arg("v")
+        .arg("{} touch ran.txt")
+        .arg("data.csv")
+        .args(["--dry-run", "false"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("empty after substitution"), "{stderr}");
+    assert!(!wrk.path("ran.txt").exists());
+}
+
+// When the whole command is `{}`, the column holds command lines, which are still split.
+#[test]
+fn foreach_value_is_the_command() {
+    let wrk = Workdir::new("foreach_value_is_the_command");
+    wrk.create("data.csv", vec![svec!["cmd"], svec!["echo 'a b' c"]]);
+    let mut cmd = wrk.command("foreach");
+    cmd.arg("cmd").arg("{}").arg("data.csv");
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(got, "echo a b c");
+}
+
+// The empty value used to be left out, so "last" became the first argument.
+#[test]
+#[cfg(target_family = "unix")]
+fn foreach_empty_value_is_an_empty_argument() {
+    let wrk = Workdir::new("foreach_empty_value_is_an_empty_argument");
+    wrk.create("data.csv", vec![svec!["v", "n"], svec!["", "1"]]);
+
+    let mut cmd = wrk.command("foreach");
+    cmd.arg("v")
+        .arg("printf '[%s]' {} last")
+        .arg("data.csv")
+        .args(["--dry-run", "false"]);
+    let got: String = wrk.stdout(&mut cmd);
+    assert_eq!(got, "[][last]");
 }

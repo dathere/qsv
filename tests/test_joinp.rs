@@ -1106,6 +1106,43 @@ fn joinp_asofby_leftright_place_date() {
     assert_eq!(got, expected);
 }
 
+#[test]
+fn joinp_asofby_multiple_columns() {
+    let wrk = Workdir::new("joinp_asofby_multiple_columns");
+    wrk.create(
+        "trades.csv",
+        vec![
+            svec!["day", "ticker", "venue"],
+            svec!["9", "A", "X"],
+            svec!["9", "B", "Y"],
+        ],
+    );
+    wrk.create(
+        "quotes.csv",
+        vec![
+            svec!["day", "market", "symbol", "price"],
+            svec!["1", "X", "A", "10"],
+            svec!["2", "Y", "A", "20"],
+            svec!["3", "X", "B", "30"],
+        ],
+    );
+
+    let mut cmd = wrk.command("joinp");
+    cmd.arg("--asof")
+        .args(["day", "trades.csv", "day", "quotes.csv"])
+        .args(["--left-by", "ticker,venue"])
+        .args(["--right-by", "symbol,market"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    // the later A/Y and B/X quotes only match one of the two columns
+    let expected = vec![
+        svec!["day", "ticker", "venue", "price"],
+        svec!["9", "A", "X", "10"],
+        svec!["9", "B", "Y", ""],
+    ];
+    assert_eq!(got, expected);
+}
+
 // Up to 30.0.0, these options were spelled with an underscore, and their values were ignored.
 #[test]
 fn joinp_asofby_underscore_spelling() {

@@ -71,6 +71,8 @@ foreach options:
                                combination will not truncate an existing file.
                                Arguments with spaces or other special characters are quoted
                                for a POSIX shell (sh), so the file can be run as a script.
+                               On Windows, Git's sh may rewrite arguments that look like
+                               Unix paths. See the wiki link above.
                                Only if set to false will the commands be actually executed.
                                [default: true]
 

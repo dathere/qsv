@@ -3677,6 +3677,29 @@ impl ChromeDriver {
             .expect("navigation failed");
     }
 
+    // Ask the browser for the accessible name or role of an element returned by execute/sync.
+    fn computed(&self, element: &serde_json::Value, property: &str) -> String {
+        let sid = self.sid.as_ref().unwrap();
+        // The W3C WebDriver web element identifier.
+        let id = element["element-6066-11e4-a52e-4f735466cecf"]
+            .as_str()
+            .expect("expected a WebDriver element");
+        let result: serde_json::Value = self
+            .http
+            .get(format!(
+                "{}/session/{sid}/element/{id}/{property}",
+                self.base
+            ))
+            .send()
+            .expect("WebDriver accessibility query failed")
+            .json()
+            .expect("WebDriver accessibility query returned non-JSON");
+        result["value"]
+            .as_str()
+            .expect("expected a name or role")
+            .to_owned()
+    }
+
     // W3C `execute/sync` requires the script body to `return` explicitly.
     fn exec(&self, script: &str) -> serde_json::Value {
         let sid = self.sid.as_ref().unwrap();
@@ -18876,6 +18899,61 @@ fn viz_static_drawer_csv_export_drops_the_columncontrol_search_row() {
     );
     assert_eq!(res["header"][0], "name", "{res}");
     assert_eq!(res["firstBody"][0], "alpha", "{res}");
+}
+
+/// The drawer and the table containing the rows must carry the localized title.
+/// The scroll wrapper and its header and footer copies must not become extra tables.
+#[cfg(feature = "viz_static")]
+#[test]
+#[ignore = "requires a browser/webdriver"]
+fn viz_static_drawer_and_table_share_the_localized_title() {
+    let wrk = Workdir::new("viz_static_drawer_and_table_share_the_localized_title");
+    data_viewer_csv(&wrk);
+    let out_html = wrk.path("dash.html");
+    let mut cmd = wrk.command("viz");
+    cmd.env("QSV_VIZ_NO_COMPRESS", "1")
+        .args([
+            "smart",
+            "dv.csv",
+            "--language",
+            "es",
+            "--tour-steps",
+            "0",
+            "-o",
+        ])
+        .arg(&out_html);
+    wrk.assert_success(&mut cmd);
+
+    let drv = ChromeDriver::start();
+    drawer_ready(&drv, &out_html);
+    let res = drv.exec(
+        r#"
+        const drawer = document.getElementById('qsv-data-drawer');
+        const table = document.getElementById('qsv-data-table');
+        const dt = new DataTable(table);
+        dt.order([1, 'desc']).draw();
+        dt.columns.adjust();
+        return {
+          drawer,
+          table,
+          others: Array.from(drawer.querySelectorAll('table, [role="table"]')).filter(el => el !== table),
+          sort: table.tHead.rows[0].cells[1].getAttribute('aria-sort'),
+          visibleSort: dt.column(1).header().hasAttribute('aria-sort'),
+          title: drawer.querySelector('.qsv-data-drawer-bar > span').textContent
+        };
+        "#,
+    );
+    let title = "Datos — 5 filas en total";
+    assert_eq!(res["title"], title);
+    assert_eq!(drv.computed(&res["drawer"], "computedlabel"), title);
+    assert_eq!(drv.computed(&res["table"], "computedrole"), "table");
+    assert_eq!(drv.computed(&res["table"], "computedlabel"), title);
+    // "others" contains the WebDriver references returned by the script above.
+    for other in res["others"].as_array().expect("expected table elements") {
+        assert_ne!(drv.computed(other, "computedrole"), "table");
+    }
+    assert_eq!(res["sort"], "descending");
+    assert_eq!(res["visibleSort"], false);
 }
 
 /// DataTables copies the header to size the scrolling table. Only the displayed controls

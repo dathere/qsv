@@ -1877,7 +1877,9 @@ document.addEventListener("keydown", function (e) {
       var bar = document.createElement("div");
       bar.className = "qsv-data-drawer-bar";
       var title = document.createElement("span");
+      title.id = "qsv-data-title";
       title.textContent = "Data — first 500 of 279,464 rows (preview)";
+      drawer.setAttribute("aria-labelledby", title.id);
       var close = document.createElement("a");
       close.href = "#";
       close.textContent = "✕";
@@ -2145,6 +2147,37 @@ document.addEventListener("keydown", function (e) {
           }
         }] }] }
       });
+      // With scrollX, DataTables makes the wrapper a table and its three tables
+      // presentational. Firefox exposes the wrapper as a 0-row table. Name the
+      // native table with the rows instead. Its sizing header has the column titles.
+      var scroller = table.closest('.dt-scroll[role="table"]');
+      if (scroller) {
+        scroller.removeAttribute("role");
+        table.removeAttribute("role");
+        // The copied page-range description makes the header and footer tables
+        // show up in screen readers too. Keep it only on the data table.
+        var info = scroller.getAttribute("aria-describedby");
+        if (info) {
+          scroller.removeAttribute("aria-describedby");
+          table.setAttribute("aria-describedby", info);
+          scroller.querySelectorAll('table[role="none"][aria-describedby]').forEach(function (copy) {
+            if (copy.getAttribute("aria-describedby") === info) copy.removeAttribute("aria-describedby");
+          });
+        }
+        // ColumnControl sorts from the visible header. Keep aria-sort on its
+        // counterpart in the data table, which DataTables replaces on resize.
+        dt.on("draw column-sizing", function () {
+          var order = dt.order()[0];
+          var row = table.tHead && table.tHead.rows[0];
+          if (!order || !row) return;
+          var visible = dt.column(order[0]).header();
+          var copy = visible && row.cells[visible.cellIndex];
+          if (!copy || copy === visible) return;
+          visible.removeAttribute("aria-sort");
+          copy.setAttribute("aria-sort", order[1] === "asc" ? "ascending" : "descending");
+        });
+      }
+      table.setAttribute("aria-labelledby", title.id);
       // Row selection, "os" idiom: plain click replaces the selection (and clicking the only
       // selected row clears it), ctrl/cmd-click toggles one row, shift-click extends a range.
       // Delegated from the table so it keeps working as deferRender recycles row nodes, and

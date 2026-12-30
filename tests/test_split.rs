@@ -1981,3 +1981,57 @@ fn split_chunks_dash_piped_stdin() {
         assert!(rows[0].starts_with(&format!("{start},")), "{}", rows[0]);
     }
 }
+
+// Chunks are named after their first row, so the first one is 0.csv. If that was the input, it was
+// truncated and ended up with only the first chunk, with exit code 0.
+#[test]
+fn split_refuses_to_overwrite_input() {
+    let wrk = Workdir::new("split_refuses_to_overwrite_input");
+    let data = "n\n0\n1\n2\n3\n4\n5\n";
+    wrk.create_from_string("0.csv", data);
+
+    for indexed in [false, true] {
+        if indexed {
+            let mut cmd = wrk.command("index");
+            cmd.arg("0.csv");
+            wrk.assert_success(&mut cmd);
+        }
+        let mut cmd = wrk.command("split");
+        cmd.args(["--size", "2", ".", "0.csv"]);
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("is also the input file"), "{stderr}");
+        assert_eq!(
+            std::fs::read_to_string(wrk.path("0.csv")).unwrap(),
+            data,
+            "indexed: {indexed}"
+        );
+    }
+
+    let mut cmd = wrk.command("split");
+    cmd.args(["--size", "2", "out", "0.csv"]);
+    wrk.assert_success(&mut cmd);
+}
+
+// Stdin is saved to a temp file first, so the input's path alone doesn't show that it is 0.csv.
+#[test]
+fn split_refuses_to_overwrite_redirected_stdin() {
+    let wrk = Workdir::new("split_refuses_to_overwrite_redirected_stdin");
+    let data = "n\n0\n1\n2\n3\n4\n5\n";
+    wrk.create_from_string("0.csv", data);
+
+    for dash in [false, true] {
+        let mut cmd = wrk.command("split");
+        cmd.args(["--size", "2", "."]);
+        if dash {
+            cmd.arg("-");
+        }
+        cmd.stdin(std::fs::File::open(wrk.path("0.csv")).unwrap());
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("is also the input file"), "{stderr}");
+        assert_eq!(
+            std::fs::read_to_string(wrk.path("0.csv")).unwrap(),
+            data,
+            "dash: {dash}"
+        );
+    }
+}

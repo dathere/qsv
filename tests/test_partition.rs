@@ -722,3 +722,57 @@ fn partition_dash_piped_stdin() {
     }
     assert_eq!(total_rows, crate::workdir::PIPED_STDIN_ROWS);
 }
+
+// A key value can name the input file: "sales" writes sales.csv. The input was truncated and
+// ended up with only the "sales" rows, with exit code 0.
+#[test]
+fn partition_refuses_to_overwrite_input() {
+    let wrk = Workdir::new("partition_refuses_to_overwrite_input");
+    let data = "dept,n\nhr,1\nsales,2\nit,3\n";
+    wrk.create_from_string("sales.csv", data);
+
+    for indexed in [false, true] {
+        if indexed {
+            let mut cmd = wrk.command("index");
+            cmd.arg("sales.csv");
+            wrk.assert_success(&mut cmd);
+        }
+        let mut cmd = wrk.command("partition");
+        cmd.args(["dept", ".", "sales.csv"]);
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("is also the input file"), "{stderr}");
+        assert_eq!(
+            std::fs::read_to_string(wrk.path("sales.csv")).unwrap(),
+            data,
+            "indexed: {indexed}"
+        );
+    }
+
+    let mut cmd = wrk.command("partition");
+    cmd.args(["dept", "out", "sales.csv"]);
+    wrk.assert_success(&mut cmd);
+}
+
+// Stdin is saved to a temp file first, so the input's path alone doesn't show that it is sales.csv.
+#[test]
+fn partition_refuses_to_overwrite_redirected_stdin() {
+    let wrk = Workdir::new("partition_refuses_to_overwrite_redirected_stdin");
+    let data = "dept,n\nhr,1\nsales,2\nit,3\n";
+    wrk.create_from_string("sales.csv", data);
+
+    for dash in [false, true] {
+        let mut cmd = wrk.command("partition");
+        cmd.args(["dept", "."]);
+        if dash {
+            cmd.arg("-");
+        }
+        cmd.stdin(std::fs::File::open(wrk.path("sales.csv")).unwrap());
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("is also the input file"), "{stderr}");
+        assert_eq!(
+            std::fs::read_to_string(wrk.path("sales.csv")).unwrap(),
+            data,
+            "dash: {dash}"
+        );
+    }
+}

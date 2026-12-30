@@ -16,12 +16,18 @@ other character, such as an accented letter or a line break, is an error.
 The variable metadata comes from a JSON Schema data dictionary (--dictionary).
 One written by 'qsv readstat --dictionary' brings a converted file back with its
 variable labels, value labels, missing values & display settings; one written
-by 'qsv describegpt --dictionary' gives its labels as variable labels. Without
-a dictionary, the column types are inferred from the CSV: numbers from its stats
-cache (created beside it if missing, so later runs are faster), and dates, times
-& true/false values as Polars recognises them. Set QSV_STATSCACHE_MODE to none
-to have Polars infer every type itself instead, reading the whole file on a
-single thread, which is much slower.
+by 'qsv describegpt --dictionary' gives its labels as variable labels. In any
+other JSON Schema, a column's "title" is its variable label, and the codes it
+lists in a "oneOf" or "anyOf", each a "const" with a "title", are its value
+labels, whether in the column itself or in the "$defs" entry its "$ref" names.
+Its columns that allow only numbers are written as numbers, "date" ones as
+dates, and all others as text.
+
+Without a dictionary, the column types are inferred from the CSV: numbers from
+its stats cache (created beside it if missing, so later runs are faster), and
+dates, times & true/false values as Polars recognises them. Set
+QSV_STATSCACHE_MODE to none to have Polars infer every type itself instead,
+reading the whole file on a single thread, which is much slower.
 
 The dictionary also says how readstat wrote the CSV, and that is undone: the
 values decoded by the option --value-labels go back to their codes, and the
@@ -94,7 +100,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    CliError, CliResult, cmd::readstat::dictionary::parse_spss_format, config::Delimiter, util,
+    CliError, CliResult,
+    cmd::{
+        coded_values::{branches, coded_values, definitions},
+        readstat::dictionary::parse_spss_format,
+    },
+    config::Delimiter,
+    util,
 };
 
 #[derive(Deserialize)]
@@ -281,6 +293,66 @@ fn text(value: &Value) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// Add the JSON types `prop` allows: those of its `type`, else of the values
+/// it lists, else of its branches. "any" if nothing limits them. `path`
+/// holds the branches being followed, as `$ref`s can form a cycle.
+fn add_json_types<'a>(
+    doc: &'a Value,
+    prop: &'a Value,
+    path: &mut Vec<&'a Value>,
+    types: &mut Vec<&'a str>,
+) {
+    if path.iter().any(|p| std::ptr::eq(*p, prop)) {
+        types.push("any");
+        return;
+    }
+    let defs = definitions(doc, prop);
+    if let Some(def) = defs.iter().find_map(|def| def.get("type")) {
+        match def {
+            Value::Array(list) => types.extend(list.iter().filter_map(Value::as_str)),
+            def => types.extend(def.as_str()),
+        }
+        return;
+    }
+    let values = defs.iter().find_map(|def| {
+        def.get("const")
+            .map(std::slice::from_ref)
+            .or_else(|| def["enum"].as_array().map(Vec::as_slice))
+    });
+    if let Some(values) = values {
+        types.extend(values.iter().map(|value| match value {
+            Value::Null => "null",
+            Value::Number(n) if n.is_f64() => "number",
+            Value::Number(_) => "integer",
+            _ => "any",
+        }));
+        return;
+    }
+    let mut branches = branches(&defs).peekable();
+    if branches.peek().is_none() {
+        types.push("any");
+    }
+    path.push(prop);
+    for branch in branches {
+        add_json_types(doc, branch, path, types);
+    }
+    path.pop();
+}
+
+/// The qsv type of a property that allows only numbers (& null).
+fn numeric_type(doc: &Value, prop: &Value) -> Option<String> {
+    let mut types = Vec::new();
+    add_json_types(doc, prop, &mut Vec::new(), &mut types);
+    types.retain(|name| *name != "null");
+    if types.is_empty() || types.iter().any(|t| !matches!(*t, "integer" | "number")) {
+        None
+    } else if types.contains(&"number") {
+        Some("Float".to_string())
+    } else {
+        Some("Integer".to_string())
+    }
+}
+
 impl Dictionary {
     fn load(path: &str) -> CliResult<Self> {
         let raw = std::fs::read_to_string(path)
@@ -321,18 +393,22 @@ impl Dictionary {
         };
         for (name, prop) in properties {
             let x = &prop["x-qsv"];
-            let value_labels = x["value_labels"]
-                .as_array()
+            let defs = definitions(&doc, prop);
+            let value_labels = coded_values(&doc, prop)
                 .into_iter()
-                .flatten()
-                .filter_map(|e| Some((e["value"].clone(), e["label"].as_str()?.to_string())))
+                .filter_map(|(code, label)| Some((code, label?)))
                 .collect();
+            // a standard JSON Schema has no x-qsv
+            let qsv_type = defs
+                .iter()
+                .find_map(|def| text(&def["x-qsv"]["qsv_type"]))
+                .or_else(|| numeric_type(&doc, prop));
             dict.order.push(name.clone());
             dict.columns.insert(
                 name.clone(),
                 Column {
                     title: text(&prop["title"]),
-                    qsv_type: text(&x["qsv_type"]),
+                    qsv_type,
                     json_format: text(&prop["format"]),
                     value_labels,
                     missing: x.get("missing_values").filter(|m| !m.is_null()).cloned(),
@@ -1207,6 +1283,14 @@ impl Metadata {
                 .collect();
             if !numbers.is_empty() {
                 match format {
+                    Format::Sav | Format::Dta
+                        if df.column(name).is_ok_and(|c| c.dtype().is_string()) =>
+                    {
+                        losses.add(format!(
+                            "the value labels of \"{name}\": its codes are numbers, but the \
+                             dictionary doesn't type the column as one"
+                        ));
+                    },
                     Format::Sav => {
                         meta.numeric_labels.insert(name.to_string(), numbers);
                     },
@@ -1226,6 +1310,13 @@ impl Metadata {
             if col.text_labels().next().is_some() {
                 losses.add(format!(
                     "the value labels of \"{name}\": its codes are text, which {} can't label",
+                    format.name()
+                ));
+            }
+            if col.value_labels.iter().any(|(code, _)| code.is_boolean()) {
+                losses.add(format!(
+                    "the value labels of \"{name}\": its codes are true & false, which {} can't \
+                     label",
                     format.name()
                 ));
             }

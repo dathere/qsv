@@ -26646,8 +26646,8 @@ fn render_dict_page_html(
     use serde_json::Value;
 
     // compact human rendering of a JSON scalar/array meta value
+    const MAX_LIST: usize = 12;
     fn disp(v: &Value) -> String {
-        const MAX_LIST: usize = 12;
         match v {
             Value::String(s) => s.clone(),
             Value::Array(a) => {
@@ -26660,6 +26660,25 @@ fn render_dict_page_html(
             Value::Null => String::new(),
             other => other.to_string(),
         }
+    }
+
+    // coded values as "1 (Active), 2 (Offline), 3"
+    fn disp_codes(codes: &[(Value, Option<String>)]) -> String {
+        let mut parts: Vec<String> = codes
+            .iter()
+            .take(MAX_LIST)
+            .map(|(code, label)| {
+                let code = disp(code);
+                match label {
+                    Some(label) if *label != code => format!("{code} ({label})"),
+                    _ => code,
+                }
+            })
+            .collect();
+        if codes.len() > MAX_LIST {
+            parts.push(format!("… ({} total)", codes.len()));
+        }
+        parts.join(", ")
     }
 
     // like `disp`, but comma-groups JSON numbers so stats read as 12,345; anything
@@ -26881,7 +26900,10 @@ fn render_dict_page_html(
         if let Some(v) = get_xq("null_count").or_else(|| get(&["null_count"])) {
             meta.push((&lbl_null_count, disp_num(v)));
         }
-        if let Some(v) = get(&["enum", "enumeration"]) {
+        let codes = crate::cmd::coded_values::coded_values(dict_json, entry);
+        if !codes.is_empty() {
+            meta.push((&lbl_values, disp_codes(&codes)));
+        } else if let Some(v) = get(&["enumeration"]) {
             meta.push((&lbl_values, disp(v)));
         }
         if let Some(v) = get(&["examples"]) {

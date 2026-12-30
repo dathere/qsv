@@ -12,6 +12,11 @@ pub mod cat;
 pub mod clean;
 #[cfg(feature = "clipboard")]
 pub mod clipboard;
+#[cfg(all(
+    any(feature = "readstat", feature = "viz"),
+    feature = "feature_capable"
+))]
+pub mod coded_values;
 #[cfg(feature = "color")]
 pub mod color;
 pub mod count;

@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `foreach --dry-run` quotes arguments that have spaces or other special characters, so the preview shows where each argument ends. It printed `rm my file.txt` for a file named `my file.txt`, and a saved dry run used as a script deleted `my` and `file.txt`. It now prints `rm 'my file.txt'`. The quoting is for a POSIX shell (`sh`), also on Windows. Arguments that need no quotes are printed as before. ([#5281](https://github.com/dathere/qsv/pull/5281))
 - `validate` lists the allowed values, with their `title`s, when a cell matches none of the coded values in a `oneOf` or `anyOf`: `9 is not one of 1 (Active), 2 (Offline) or null` instead of `9 is not valid under any of the schemas listed in the 'oneOf' keyword`. Scripts that match the old text need updating ([#5280](https://github.com/dathere/qsv/pull/5280), part of [#5269](https://github.com/dathere/qsv/issues/5269)).
 - `diff` now uses [`qsv-diff`](https://crates.io/crates/qsv-diff) 0.2, our fork of `csv-diff`, which has the speedup and several of the `diff` fixes in this release ([#5244](https://github.com/dathere/qsv/pull/5244)).
 - `diff` compares CSVs faster, because `qsv-diff` passes rows between threads in batches of 256. In its own benchmarks, comparing two 1M-row, 9-column CSVs took 13 to 29% less time, with the same peak memory. Output is unchanged ([qsv-diff#13](https://github.com/dathere/qsv-diff/pull/13), [#5243](https://github.com/dathere/qsv/pull/5243)).

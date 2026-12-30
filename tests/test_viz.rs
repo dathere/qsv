@@ -3677,8 +3677,8 @@ impl ChromeDriver {
             .expect("navigation failed");
     }
 
-    // Ask the browser for the accessible name of an element returned by execute/sync.
-    fn computed_label(&self, element: &serde_json::Value) -> String {
+    // Ask the browser for the accessible name or role of an element returned by execute/sync.
+    fn computed(&self, element: &serde_json::Value, property: &str) -> String {
         let sid = self.sid.as_ref().unwrap();
         // The W3C WebDriver web element identifier.
         let id = element["element-6066-11e4-a52e-4f735466cecf"]
@@ -3687,16 +3687,16 @@ impl ChromeDriver {
         let result: serde_json::Value = self
             .http
             .get(format!(
-                "{}/session/{sid}/element/{id}/computedlabel",
+                "{}/session/{sid}/element/{id}/{property}",
                 self.base
             ))
             .send()
-            .expect("computedlabel failed")
+            .expect("WebDriver accessibility query failed")
             .json()
-            .expect("computedlabel returned non-JSON");
+            .expect("WebDriver accessibility query returned non-JSON");
         result["value"]
             .as_str()
-            .expect("expected a label")
+            .expect("expected a name or role")
             .to_owned()
     }
 
@@ -18837,8 +18837,8 @@ fn viz_static_drawer_csv_export_drops_the_columncontrol_search_row() {
     assert_eq!(res["firstBody"][0], "alpha", "{res}");
 }
 
-/// The drawer and the table that DataTables exposes must carry the visible, localized title.
-/// In scroll mode the physical tables have role="none", so check the wrapper's computed name.
+/// The drawer and the table containing the rows must carry the localized title.
+/// The scroll wrapper and its header and footer copies must not become extra tables.
 #[cfg(feature = "viz_static")]
 #[test]
 #[ignore = "requires a browser/webdriver"]
@@ -18865,17 +18865,31 @@ fn viz_static_drawer_and_table_share_the_localized_title() {
     let res = drv.exec(
         r#"
         const drawer = document.getElementById('qsv-data-drawer');
+        const table = document.getElementById('qsv-data-table');
+        const dt = new DataTable(table);
+        dt.order([1, 'desc']).draw();
+        dt.columns.adjust();
         return {
           drawer,
-          table: drawer.querySelector('[role="table"]'),
+          table,
+          others: Array.from(drawer.querySelectorAll('table, [role="table"]')).filter(el => el !== table),
+          sort: table.tHead.rows[0].cells[1].getAttribute('aria-sort'),
+          visibleSort: dt.column(1).header().hasAttribute('aria-sort'),
           title: drawer.querySelector('.qsv-data-drawer-bar > span').textContent
         };
         "#,
     );
     let title = "Datos — 5 filas en total";
     assert_eq!(res["title"], title);
-    assert_eq!(drv.computed_label(&res["drawer"]), title);
-    assert_eq!(drv.computed_label(&res["table"]), title);
+    assert_eq!(drv.computed(&res["drawer"], "computedlabel"), title);
+    assert_eq!(drv.computed(&res["table"], "computedrole"), "table");
+    assert_eq!(drv.computed(&res["table"], "computedlabel"), title);
+    // "others" contains the WebDriver references returned by the script above.
+    for other in res["others"].as_array().expect("expected table elements") {
+        assert_ne!(drv.computed(other, "computedrole"), "table");
+    }
+    assert_eq!(res["sort"], "descending");
+    assert_eq!(res["visibleSort"], false);
 }
 
 /// DataTables copies the header to size the scrolling table. Only the displayed controls

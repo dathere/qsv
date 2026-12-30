@@ -18791,14 +18791,17 @@ fn drawer_ready(drv: &ChromeDriver, path: &std::path::Path) {
     assert!(opened, "qsvOpenData never became available");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
-        let ready =
-            drv.exec("return !!(window.DataTable && DataTable.isDataTable('#qsv-data-table'));");
+        // DataTables can be ready a frame before the drawer opens and accepts focus.
+        let ready = drv.exec(
+            "return !!(document.querySelector('#qsv-data-drawer.open') && window.DataTable && \
+             DataTable.isDataTable('#qsv-data-table'));",
+        );
         if ready == serde_json::Value::Bool(true) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    panic!("DataTables never initialised on #qsv-data-table");
+    panic!("The data drawer never opened with DataTables ready");
 }
 
 /// The CSV export must not carry ColumnControl's search row into the file.
@@ -18918,6 +18921,48 @@ fn viz_static_drawer_sizing_header_controls_are_hidden() {
         serde_json::json!(["name", "amt", "when", "grade"]),
         "{res}"
     );
+}
+
+/// A closed drawer slides offscreen but stays in the DOM. Its close link should accept
+/// focus only while the drawer is open, including after reopening it (#5285).
+#[cfg(feature = "viz_static")]
+#[test]
+#[ignore = "requires a browser/webdriver"]
+fn viz_static_closed_drawer_keeps_focus_out() {
+    let wrk = Workdir::new("viz_static_closed_drawer_keeps_focus_out");
+    data_viewer_csv(&wrk);
+    let out_html = wrk.path("dash.html");
+    let mut cmd = wrk.command("viz");
+    cmd.env("QSV_VIZ_NO_COMPRESS", "1")
+        .args(["smart", "dv.csv", "--tour-steps", "0", "-o"])
+        .arg(&out_html);
+    wrk.assert_success(&mut cmd);
+
+    let drv = ChromeDriver::start();
+    drawer_ready(&drv, &out_html);
+    let res = drv.exec(
+        r#"
+        const drawer = document.getElementById('qsv-data-drawer');
+        const close = drawer.querySelector('.qsv-data-drawer-bar a');
+        const trigger = document.querySelector('a.qsv-data-link');
+        function focusClose() {
+          close.focus();
+          return document.activeElement === close;
+        }
+        const before = focusClose();
+        close.click();
+        const returned = document.activeElement === trigger;
+        const closed = focusClose();
+        trigger.click();
+        const reopened = document.activeElement === drawer;
+        return {before, returned, closed, reopened, after: focusClose()};
+        "#,
+    );
+    assert_eq!(res["before"], true, "{res}");
+    assert_eq!(res["returned"], true, "{res}");
+    assert_eq!(res["closed"], false, "{res}");
+    assert_eq!(res["reopened"], true, "{res}");
+    assert_eq!(res["after"], true, "{res}");
 }
 
 /// Every drawer step of the guided tour must point at something.

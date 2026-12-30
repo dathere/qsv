@@ -9631,3 +9631,48 @@ fn frequency_jsonl_in_read_only_input_directory_is_an_error() {
     assert!(!output.status.success());
     assert_eq!(leftovers, ["data.csv"]);
 }
+
+#[test]
+fn frequency_indexed_no_data_rows() {
+    // regression: with an index, a CSV with only a header row lost every column, unlike the
+    // same run without an index
+    let wrk = Workdir::new("frequency_indexed_no_data_rows");
+    wrk.create("in.csv", vec![svec!["h1", "h2"]]);
+
+    let run = |extra: &[&str]| {
+        let mut cmd = wrk.command("frequency");
+        cmd.args(["in.csv", "--jobs", "4"]).args(extra);
+        let o = wrk.output(&mut cmd);
+        assert_eq!(o.status.code(), Some(0));
+        String::from_utf8(o.stdout).unwrap()
+    };
+
+    for indexed in [false, true] {
+        if indexed {
+            let mut cmd = wrk.command("index");
+            cmd.arg("in.csv");
+            wrk.assert_success(&mut cmd);
+        }
+
+        assert_eq!(
+            run(&[]),
+            "field,value,count,percentage,rank\nh1,<ALL_UNIQUE>,0,100,0\nh2,<ALL_UNIQUE>,0,100,0\n",
+            "indexed: {indexed}"
+        );
+        // the weight column itself is left out
+        assert_eq!(
+            run(&["--weight", "h2"]),
+            "field,value,count,percentage,rank\nh1,<ALL_UNIQUE>,0,100,0\n",
+            "indexed: {indexed}"
+        );
+
+        let json: serde_json::Value = serde_json::from_str(&run(&["--json"])).unwrap();
+        assert_eq!(json["fieldcount"], 2, "indexed: {indexed}");
+        let fields = json["fields"].as_array().unwrap();
+        let names: Vec<_> = fields
+            .iter()
+            .map(|f| f["field"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["h1", "h2"], "indexed: {indexed}");
+    }
+}

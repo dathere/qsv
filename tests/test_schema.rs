@@ -1445,3 +1445,43 @@ fn schema_read_only_input_directory() {
     assert!(!file_output.status.success());
     assert_eq!(leftovers, ["data.csv"]);
 }
+
+#[test]
+fn schema_statscache_mode_none() {
+    // QSV_STATSCACHE_MODE=none wrote a schema without any columns
+    let wrk = Workdir::new("schema_statscache_mode_none");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["id", "name", "date"],
+            svec!["1", "Ann", "2024-01-31"],
+            svec!["2", "", "2024-02-29"],
+        ],
+    );
+    let schema = |mode: &str| -> String {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["--stdout", "in.csv"]);
+        wrk.stdout_on_success(&mut cmd)
+    };
+
+    let without_cache = schema("none");
+    // no stats cache is left beside the input
+    for artifact in [
+        "in.stats.csv",
+        "in.stats.csv.json",
+        "in.stats.csv.data.jsonl",
+    ] {
+        assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+    }
+    assert_eq!(without_cache, schema("auto"));
+
+    // an existing cache is neither used, changed nor removed
+    let jsonl = wrk.path("in.stats.csv.data.jsonl");
+    std::fs::write(&jsonl, "not a stats cache").unwrap();
+    assert_eq!(without_cache, schema("none"));
+    assert_eq!(
+        std::fs::read_to_string(&jsonl).unwrap(),
+        "not a stats cache"
+    );
+}

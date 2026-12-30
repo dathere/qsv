@@ -3427,14 +3427,14 @@ impl Args {
         idx: &Indexed<fs::File, fs::File>,
         rconfig: &Config,
     ) -> CliResult<(Headers, FTables, Option<WeightedFTables>)> {
-        let mut rdr = rconfig.reader()?;
-        let (headers, sel, weight_col_idx, candidates) = self.sel_headers(&mut rdr)?;
-
         let idx_count = idx.count() as usize;
         if idx_count == 0 {
-            finalize_unique_columns(&candidates, &[])?;
-            return Ok((headers, vec![], None));
+            // no rows to split into chunks, but every column still needs a table
+            return self.sequential_ftables();
         }
+
+        let mut rdr = rconfig.reader()?;
+        let (headers, sel, weight_col_idx, candidates) = self.sel_headers(&mut rdr)?;
 
         let njobs = util::njobs(self.flag_jobs);
 

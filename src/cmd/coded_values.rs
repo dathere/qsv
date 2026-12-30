@@ -51,10 +51,15 @@ pub fn coded_values(doc: &Value, prop: &Value) -> Vec<(Value, Option<String>)> {
         .iter()
         .filter_map(|e| Some((e["value"].clone(), Some(e["label"].as_str()?.to_string()))))
         .collect();
-    // readstat --value-labels lists the labels it wrote, not their codes
+    // readstat may have written labels for the codes, which `enum` then lists
+    let flags = &doc["x-qsv"]["readstat_flags"];
+    let decoded = flags["value_labels"] == true || flags["sentinels_as"] == "label";
     let known: HashSet<String> = codes
         .iter()
-        .flat_map(|(code, label)| [Some(key(code)), label.clone().map(|l| key(&l.into()))])
+        .flat_map(|(code, label)| {
+            let label = label.clone().filter(|_| decoded);
+            [Some(key(code)), label.map(|l| key(&l.into()))]
+        })
         .flatten()
         .collect();
     codes.extend(
@@ -183,15 +188,26 @@ mod tests {
     #[test]
     fn coded_values_of_readstat_dictionaries() {
         let labels = json!([{"value": 1, "label": "Male"}, {"value": 2, "label": "Female"}]);
-        let doc = json!({"properties": {
-            "codes": {"enum": [1, 2, 9, null], "x-qsv": {"value_labels": labels}},
-            "decoded": {"enum": ["Male", "Female", "9", null], "x-qsv": {"value_labels": labels}},
+        let mut doc = json!({"properties": {
+            "codes": {"enum": [1, 9, null], "x-qsv": {"value_labels": labels}},
+            "labels": {"enum": ["Male", "Female", "9", null], "x-qsv": {"value_labels": labels}},
             "both": {"oneOf": [{"const": 1, "title": "Standard"}, {"const": 3, "title": "Third"}],
                      "x-qsv": {"value_labels": labels}}
         }});
         assert_eq!(codes(&doc, "codes"), ["1=Male", "2=Female", "9"]);
-        assert_eq!(codes(&doc, "decoded"), ["1=Male", "2=Female", "\"9\""]);
         assert_eq!(codes(&doc, "both"), ["1=Male", "2=Female", "3"]);
+        // values of the data, unless readstat wrote them for the codes
+        assert_eq!(
+            codes(&doc, "labels"),
+            ["1=Male", "2=Female", "\"Male\"", "\"Female\"", "\"9\""]
+        );
+        for flags in [
+            json!({"value_labels": true}),
+            json!({"sentinels_as": "label"}),
+        ] {
+            doc["x-qsv"] = json!({"readstat_flags": flags});
+            assert_eq!(codes(&doc, "labels"), ["1=Male", "2=Female", "\"9\""]);
+        }
     }
 
     // each definition refers to the next one twice

@@ -5631,6 +5631,222 @@ fn validate_ref_beside_a_definition_named_id() {
     );
 }
 
+/// A schema whose columns are `properties`, a JSON object, with `defs` as its `$defs`.
+fn schema_with(properties: &str, defs: &str) -> String {
+    format!(
+        r#"{{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","$defs":{defs},"properties":{properties}}}"#
+    )
+}
+
+#[test]
+fn validate_infers_cell_types_from_coded_values() {
+    // without a `type`, every cell was read as a string, so the numbers and booleans listed by
+    // enum, const, oneOf and anyOf never matched (#5269)
+    let wrk = Workdir::new("validate_infers_cell_types_from_coded_values");
+    for (def, valid, invalid) in [
+        (
+            r#"{"oneOf":[{"const":1,"title":"A"},{"const":2},{"type":"null"}]}"#,
+            "1,2,",
+            "3",
+        ),
+        (r#"{"anyOf":[{"const":1},{"const":2}]}"#, "1,2", "3"),
+        (r#"{"oneOf":[{"const":1.5},{"const":2}]}"#, "1.5,2", "2.5"),
+        (
+            r#"{"oneOf":[{"const":true},{"const":null}]}"#,
+            "true,1,",
+            "false",
+        ),
+        (r#"{"oneOf":[{"const":"01"},{"const":"x"}]}"#, "01,x", "1"),
+        (
+            r#"{"oneOf":[{"type":"integer","minimum":5},{"const":"NA"}]}"#,
+            "5,NA",
+            "4",
+        ),
+        (r#"{"enum":[1,2,null]}"#, "1,2,", "3"),
+        (r#"{"const":7}"#, "7", "8"),
+        // codes behind a $ref, as the property and as a branch
+        (r##"{"$ref":"#/$defs/codes"}"##, "1,2", "3"),
+        (
+            r##"{"anyOf":[{"$ref":"#/$defs/codes"},{"type":"null"}]}"##,
+            "1,2,",
+            "3",
+        ),
+        // an explicit type still works, and still decides
+        (
+            r#"{"type":["integer","null"],"oneOf":[{"const":1},{"type":"null"}]}"#,
+            "1,",
+            "2",
+        ),
+        (
+            r#"{"type":"string","anyOf":[{"type":"integer"},{"minLength":1}]}"#,
+            "1,x",
+            "",
+        ),
+    ] {
+        let schema = schema_with(
+            &format!(r#"{{"c":{def},"x":{{"type":"string"}}}}"#),
+            r#"{"codes":{"oneOf":[{"const":1},{"const":2}]}}"#,
+        );
+        for cell in valid.split(',') {
+            let errors = validation_errors(&wrk, &format!("c,x\n{cell},a\n"), &schema);
+            assert!(errors.is_empty(), "{def} rejected {cell:?}: {errors:?}");
+        }
+        let errors = validation_errors(&wrk, &format!("c,x\n{invalid},a\n"), &schema);
+        assert!(!errors.is_empty(), "{def} accepted {invalid:?}");
+    }
+}
+
+#[test]
+fn validate_keeps_reading_strings_that_look_like_other_types() {
+    // read as a number, the cell `1` could no longer match the listed string "1"
+    let wrk = Workdir::new("validate_keeps_reading_strings_that_look_like_other_types");
+    for def in [
+        r#"{"enum":["1",2]}"#,
+        r#"{"oneOf":[{"type":"string","const":"1"},{"type":"integer","minimum":100}]}"#,
+    ] {
+        let schema = schema_with(&format!(r#"{{"c":{def}}}"#), "{}");
+        assert!(
+            validation_errors(&wrk, "c\n1\n", &schema).is_empty(),
+            "{def}"
+        );
+    }
+}
+
+#[test]
+fn validate_reads_numbers_first_with_or_without_a_type() {
+    // a `pattern` lists no strings to check, so an inferred string-or-integer column reads
+    // cells the way a declared one does
+    let wrk = Workdir::new("validate_reads_numbers_first_with_or_without_a_type");
+    let branches = r#""anyOf":[{"type":"string","pattern":"^([0-9]{5}|NA)$"},{"type":"integer","maximum":100}]"#;
+    for def in [
+        format!("{{{branches}}}"),
+        format!(r#"{{"type":["string","integer"],{branches}}}"#),
+    ] {
+        let schema = schema_with(&format!(r#"{{"c":{def}}}"#), "{}");
+        assert_eq!(
+            validation_errors(&wrk, "c\n50\nNA\n12345\n", &schema),
+            ["3\tc\t12345 is not valid under any of the schemas listed in the 'anyOf' keyword"],
+            "{def}"
+        );
+    }
+}
+
+#[test]
+fn validate_infers_types_through_a_ref_cycle() {
+    let wrk = Workdir::new("validate_infers_types_through_a_ref_cycle");
+    // two branches back to the same definition: without a visited set, 2^depth lookups. The
+    // validator treats the cycle itself as it sees fit; reading the types must just end.
+    let schema = schema_with(
+        r##"{"c":{"$ref":"#/$defs/a"}}"##,
+        r##"{"a":{"anyOf":[{"const":1},{"$ref":"#/$defs/b"},{"$ref":"#/$defs/b"}]},"b":{"anyOf":[{"const":2},{"$ref":"#/$defs/a"},{"$ref":"#/$defs/a"}]}}"##,
+    );
+    assert!(validation_errors(&wrk, "c\n1\n2\n", &schema).is_empty());
+}
+
+#[test]
+fn validate_lists_coded_values_with_their_titles() {
+    let wrk = Workdir::new("validate_lists_coded_values_with_their_titles");
+    let defs = r#"{"codes":{"oneOf":[{"const":1,"title":"Active"},{"const":2}]}}"#;
+    for (def, cell, message) in [
+        (
+            r#"{"oneOf":[{"const":1,"title":"Active"},{"const":2,"title":"Offline"},{"type":"null"}]}"#,
+            "9",
+            "9 is not one of 1 (Active), 2 (Offline) or null",
+        ),
+        (
+            r#"{"anyOf":[{"type":"string","const":"a","title":"Alpha"}]}"#,
+            "b",
+            r#""b" is not one of "a" (Alpha)"#,
+        ),
+        (
+            r#"{"oneOf":[{"const":1,"title":"A"},{"const":2},{"const":3},{"const":4}]}"#,
+            "9",
+            "9 is not one of 1 (A), 2 or 2 other candidates",
+        ),
+        (
+            r#"{"type":["integer","string"],"oneOf":[{"enum":[1,2],"title":"Low"},{"const":3,"title":"High"}]}"#,
+            "9",
+            "9 is not one of 1, 2 or 3 (High)",
+        ),
+        (
+            r##"{"$ref":"#/$defs/codes"}"##,
+            "9",
+            "9 is not one of 1 (Active) or 2",
+        ),
+        (
+            r#"{"anyOf":[{"enum":[1],"title":"Tab\tand\nnewline"},{"type":"null","title":"Missing"}]}"#,
+            "9",
+            "9 is not one of 1 (Tab and newline) or null (Missing)",
+        ),
+        // a branch that isn't a list of values: only jsonschema's own message is true
+        (
+            r#"{"oneOf":[{"const":1,"title":"Active"},{"type":"integer","minimum":100}]}"#,
+            "9",
+            "9 is not valid under any of the schemas listed in the 'oneOf' keyword",
+        ),
+    ] {
+        let schema = schema_with(&format!(r#"{{"c":{def}}}"#), defs);
+        assert_eq!(
+            validation_errors(&wrk, &format!("c\n{cell}\n"), &schema),
+            [format!("1\tc\t{message}")],
+            "{def}"
+        );
+    }
+}
+
+#[test]
+fn validate_coded_value_titles_come_from_the_right_schema() {
+    // the embedded schema's codes are at a path that also exists in the root schema
+    let wrk = Workdir::new("validate_coded_value_titles_come_from_the_right_schema");
+    let schema = r##"{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://example.com/root","type":"object","$defs":{"codes":{"oneOf":[{"const":1,"title":"Root"}]}},"properties":{"a":{"$ref":"#/$defs/codes"},"b":{"$id":"https://example.com/b","$defs":{"codes":{"oneOf":[{"const":1,"title":"Embedded"}]}},"$ref":"#/$defs/codes"}}}"##;
+    assert_eq!(
+        validation_errors(&wrk, "a,b\n9,8\n", schema),
+        ["1\ta\t9 is not one of 1 (Root)", "1\tb\t8 is not one of 1"]
+    );
+}
+
+#[test]
+fn validate_row_level_any_of_lists_no_codes() {
+    // each branch's code belongs to a different column, so they are no list for the row
+    let wrk = Workdir::new("validate_row_level_any_of_lists_no_codes");
+    let schema = r#"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"anyOf":[{"properties":{"a":{"const":1}}},{"properties":{"b":{"const":2}}}]}"#;
+    let errors = validation_errors(&wrk, "a,b\n8,9\n", schema);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].ends_with("is not valid under any of the schemas listed in the 'anyOf' keyword"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn validate_repeated_ref_to_a_typed_definition() {
+    // the definition's `type` decides each branch that refers to it, not only the first
+    let wrk = Workdir::new("validate_repeated_ref_to_a_typed_definition");
+    let schema = schema_with(
+        r##"{"c":{"anyOf":[{"$ref":"#/$defs/s"},{"$ref":"#/$defs/s","enum":["NA",0]}]}}"##,
+        r#"{"s":{"type":"string"}}"#,
+    );
+    assert!(validation_errors(&wrk, "c\n42\n", &schema).is_empty());
+}
+
+#[test]
+fn validate_masks_values_beside_coded_values() {
+    let wrk = Workdir::new("validate_masks_values_beside_coded_values");
+    wrk.create_from_string("data.csv", "c\n987\n");
+    wrk.create_from_string(
+        "schema.json",
+        &schema_with(r#"{"c":{"oneOf":[{"const":1,"title":"Active"}]}}"#, "{}"),
+    );
+    let mut cmd = wrk.command("validate");
+    cmd.args(["--mask-values", "data.csv", "schema.json"]);
+    wrk.assert_err(&mut cmd);
+    let report = std::fs::read_to_string(wrk.path("data.csv.validation-errors.tsv")).unwrap();
+    assert!(
+        report.contains("1\tc\tvalue is not one of 1 (Active)"),
+        "{report}"
+    );
+}
+
 /// Run `validate data.csv schema.json`, expecting it to fail, and return its stderr.
 fn validate_stderr(wrk: &Workdir, csv: &str, schema: &str) -> String {
     wrk.create_from_string("data.csv", csv);

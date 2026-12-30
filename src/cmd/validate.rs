@@ -22,6 +22,12 @@ It uses the JSON Schema Validation Specification (draft 2020-12) to validate the
 It validates the structure of the file, as well as the data types and domain/range of the fields.
 See https://json-schema.org/draft/2020-12/json-schema-validation.html
 
+A cell is read as the JSON type its column's `type` allows. Without a `type`, it is taken from the
+column's `enum` or `const` values, or from its `oneOf`/`anyOf` subschemas. Coded values can have
+labels, which the error messages then show:
+
+    "status": { "oneOf": [ { "const": 1, "title": "Active" }, { "const": 2, "title": "Offline" } ] }
+
 qsv supports a custom format - `currency`. This format will only accept a valid currency, defined as:
 
  1. ISO Currency Symbol (optional): This is the ISO 4217 three-character code or currency symbol
@@ -408,9 +414,10 @@ use indicatif::HumanCount;
 #[cfg(any(feature = "feature_capable", feature = "lite"))]
 use indicatif::{ProgressBar, ProgressDrawTarget};
 use jsonschema::{
-    EmailOptions, FancyRegex, Keyword, PatternOptions, Regex, Retrieve, ValidationError,
+    EmailOptions, FancyRegex, JsonType, Keyword, PatternOptions, Regex, Retrieve, ValidationError,
     ValidationOptions, Validator,
     canonical::{self, UnsatisfiableReason},
+    error::{TypeKind, ValidationErrorKind},
     json::{Json, JsonNumber, Node, Object, SerdeJson},
     paths::Location,
 };
@@ -524,7 +531,8 @@ impl Args {
     }
 }
 
-/// The non-string JSON types a column's schema allows (its `type`, ignoring "null"). A cell
+/// The non-string JSON types a column's schema allows (its `type`, or else those its `enum`,
+/// `const`, `oneOf` and `anyOf` imply, ignoring "null"). A cell
 /// reads as a number when numbers are allowed and it parses as one, else as a boolean when
 /// booleans are, else as a string; so `["boolean", "integer"]` and `["integer", "boolean"]`
 /// read alike. No flags (a "string" column, or no usable `type`) reads every cell as a string.
@@ -543,6 +551,19 @@ impl JSONtypes {
             "integer" => self.integer = true,
             "number" => self.number = true,
             "boolean" => self.boolean = true,
+            _ => {},
+        }
+    }
+
+    /// Fold in a `type` keyword: one name, or an array of them.
+    fn allow_type_def(&mut self, type_def: &Value) {
+        match type_def {
+            Value::String(type_name) => self.allow(type_name),
+            Value::Array(type_names) => {
+                for type_name in type_names.iter().filter_map(Value::as_str) {
+                    self.allow(type_name);
+                }
+            },
             _ => {},
         }
     }
@@ -759,7 +780,7 @@ mod csv_json {
     }
 
     impl<'a> Kind<'a> {
-        fn resolve(text: &'a str, declared: JSONtypes) -> Self {
+        pub fn resolve(text: &'a str, declared: JSONtypes) -> Self {
             if text.is_empty() {
                 return Kind::Null;
             }
@@ -2681,14 +2702,18 @@ Try running `qsv validate schema {}` to check the JSON Schema file.", json_schem
             Some(
                 errors
                     .iter()
-                    .map(|e| FieldError {
-                        field:   instance_field(e.instance_path()),
-                        rule:    sarif_rule_for_keyword(e.kind().keyword()),
-                        message: if mask_values {
+                    .map(|e| {
+                        let message = if mask_values {
                             e.masked_with(MASK_PLACEHOLDER).to_string()
                         } else {
                             e.to_string()
-                        },
+                        };
+                        FieldError {
+                            field:   instance_field(e.instance_path()),
+                            rule:    sarif_rule_for_keyword(e.kind().keyword()),
+                            message: coded_values_message(e, &message, &schema_json)
+                                .unwrap_or(message),
+                        }
                     })
                     .collect(),
             )
@@ -4068,43 +4093,162 @@ fn get_json_types(headers: &ByteRecord, schema: &Value) -> CliResult<Vec<(String
             return fail_encoding_clierror!("CSV header is not valid UTF-8: {s}");
         };
 
-        let mut json_type = JSONtypes::default();
-        match schema_properties
+        let json_type = schema_properties
             .get(key)
-            .and_then(|field_def| field_type_def(schema, field_def))
-        {
-            Some(Value::String(type_name)) => json_type.allow(type_name),
-            Some(Value::Array(type_names)) => {
-                for type_name in type_names.iter().filter_map(Value::as_str) {
-                    json_type.allow(type_name);
-                }
-            },
-            _ => {},
-        }
-
+            .map_or_default(|field_def| column_types(schema, field_def));
         header_types.push((key.to_owned(), json_type));
     }
     Ok(header_types)
 }
 
-/// A property's `type`: its own, or else the one its local `$ref` (`#/...`) chain points to.
-/// A remote `$ref`, or none at all, leaves the column read as strings.
-fn field_type_def<'s>(schema: &'s Value, mut field_def: &'s Value) -> Option<&'s Value> {
-    // A `#/...` pointer is relative to the schema resource it appears in: the root, or the
-    // nearest subschema with its own `$id`.
-    let mut resource = schema;
-    // bounds a `$ref` cycle, which the validator rejects anyway
-    for _ in 0..32 {
-        if declares_id(field_def) {
-            resource = field_def;
-        }
-        if let Some(type_def) = field_def.get("type") {
-            return Some(type_def);
-        }
-        let pointer = field_def.get("$ref")?.as_str()?.strip_prefix('#')?;
-        field_def = resolve_in_resource(resource, pointer)?;
+/// The JSON types a property allows: from its `type`, or else the one its local `$ref`
+/// (`#/...`) chain points to. Without either, they come from its `enum`, its `const` and its
+/// `oneOf`/`anyOf` branches. A remote `$ref`, or none of these, leaves the column read as
+/// strings.
+fn column_types(schema: &Value, field_def: &Value) -> JSONtypes {
+    let mut inferred = InferredTypes::default();
+    if !inferred.add(schema, field_def)
+        // Codes that mix strings with other types, e.g. ["1", 2]: read as a number, the cell `1`
+        // could never match the string "1".
+        && inferred.strings.iter().any(|text| {
+            matches!(
+                csv_json::Kind::resolve(text, inferred.types),
+                csv_json::Kind::Number(_) | csv_json::Kind::Boolean(_)
+            )
+        })
+    {
+        return JSONtypes::default();
     }
-    None
+    inferred.types
+}
+
+#[derive(Default)]
+struct InferredTypes<'s> {
+    types:   JSONtypes,
+    /// the string values listed by `enum` and `const`
+    strings: Vec<&'s str>,
+    /// subschemas already folded in, by address, as `$ref`s can form a cycle
+    seen:    HashSet<*const Value>,
+}
+
+impl<'s> InferredTypes<'s> {
+    /// Fold in the types `def` allows. Returns whether a `type` decided them. A `#/...` pointer
+    /// is relative to the schema resource it appears in: `resource`, or the nearest subschema
+    /// with its own `$id`.
+    fn add(&mut self, mut resource: &'s Value, def: &'s Value) -> bool {
+        if declares_id(def) {
+            resource = def;
+        }
+
+        let listed = def.get("enum").and_then(Value::as_array);
+        let values = listed.into_iter().flatten().chain(def.get("const"));
+        self.strings
+            .extend(values.clone().filter_map(Value::as_str));
+
+        if let Some(type_def) = def.get("type") {
+            self.types.allow_type_def(type_def);
+            return true;
+        }
+        if !self.seen.insert(std::ptr::from_ref(def)) {
+            return false;
+        }
+        if let Some(target) = def
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|uri| uri.strip_prefix('#'))
+            .and_then(|pointer| resolve_in_resource(resource, pointer))
+            && self.add(resource, target)
+        {
+            return true;
+        }
+
+        for value in values {
+            match value {
+                Value::Bool(_) => self.types.allow("boolean"),
+                Value::Number(n) if n.is_f64() => self.types.allow("number"),
+                Value::Number(_) => self.types.allow("integer"),
+                _ => {},
+            }
+        }
+        for keyword in ["oneOf", "anyOf"] {
+            for branch in def
+                .get(keyword)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                self.add(resource, branch);
+            }
+        }
+        false
+    }
+}
+
+/// An `enum`-style message for a value that is in none of the coded values a `oneOf` or `anyOf`
+/// lists, with their titles: `9 is not one of 1 (Active), 2 (Offline) or null`. jsonschema only
+/// says that no subschema matched. None if a branch is anything but a coded value or null.
+fn coded_values_message(e: &ValidationError, message: &str, schema: &Value) -> Option<String> {
+    // as many as jsonschema lists for `enum`
+    const MAX_LISTED: usize = 3;
+
+    let (ValidationErrorKind::OneOfNotValid { context } | ValidationErrorKind::AnyOf { context }) =
+        e.kind()
+    else {
+        return None;
+    };
+    // the value as jsonschema quotes it, or the --mask-values placeholder
+    let (value, _) = message.rsplit_once(" is not valid under any of the schemas listed in ")?;
+
+    // The schema path is relative to the schema document that holds the keyword, so it only
+    // leads to the titles in our own one.
+    let in_schema = e.absolute_keyword_location().is_none_or(|location| {
+        let root_id = schema.get("$id").and_then(Value::as_str);
+        location.as_str().split('#').next() == root_id.map(|id| id.trim_end_matches('#'))
+    });
+    let branches = in_schema
+        .then(|| schema.pointer(e.schema_path().as_str()))
+        .flatten();
+
+    let mut listed: Vec<String> = Vec::with_capacity(context.len());
+    for (i, branch_errors) in context.iter().enumerate() {
+        let codes = branch_errors
+            .iter()
+            // in a row-level `anyOf`, a branch's codes are those of one column, not of the row
+            .filter(|error| error.instance_path() == e.instance_path())
+            .find_map(|error| match error.kind() {
+                ValidationErrorKind::Constant { expected_value } => {
+                    Some(std::slice::from_ref(&**expected_value))
+                },
+                ValidationErrorKind::Enum { options } => options.as_array().map(Vec::as_slice),
+                ValidationErrorKind::Type {
+                    kind: TypeKind::Single(JsonType::Null),
+                } => Some(&[Value::Null]),
+                _ => None,
+            })?;
+        if let [code] = codes {
+            let title = branches
+                .and_then(|branches| branches.get(i)?.get("title")?.as_str())
+                // a tab or newline would break the row of the TSV error report
+                .map(|title| title.split_whitespace().collect::<Vec<_>>().join(" "));
+            listed
+                .push(title.map_or_else(|| code.to_string(), |title| format!("{code} ({title})")));
+        } else {
+            listed.extend(codes.iter().map(Value::to_string));
+        }
+    }
+
+    let last = if listed.len() > MAX_LISTED {
+        let others = listed.len() - (MAX_LISTED - 1);
+        listed.truncate(MAX_LISTED - 1);
+        format!("{others} other candidates")
+    } else {
+        listed.pop()?
+    };
+    Some(if listed.is_empty() {
+        format!("{value} is not one of {last}")
+    } else {
+        format!("{value} is not one of {} or {last}", listed.join(", "))
+    })
 }
 
 /// Resolve a JSON Pointer within one schema resource. A pointer that passes through another

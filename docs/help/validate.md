@@ -33,6 +33,12 @@ It uses the JSON Schema Validation Specification (draft 2020-12) to validate the
 It validates the structure of the file, as well as the data types and domain/range of the fields.
 See <https://json-schema.org/draft/2020-12/json-schema-validation.html>
 
+A cell is read as the JSON type its column's `type` allows. Without a `type`, it is taken from the
+column's `enum` or `const` values, or from its `oneOf`/`anyOf` subschemas. Coded values can have
+labels, which the error messages then show:  
+
+"status": { "oneOf": [ { "const": 1, "title": "Active" }, { "const": 2, "title": "Offline" } ] }
+
 qsv supports a custom format - `currency`. This format will only accept a valid currency, defined as:  
 
 1. ISO Currency Symbol (optional): This is the ISO 4217 three-character code or currency symbol

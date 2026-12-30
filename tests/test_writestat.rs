@@ -1344,3 +1344,232 @@ fn writestat_toggle_headers_skips_stats() {
     wrk.assert_success(&mut cmd);
     assert_eq!(var(&metadata(&wrk, "out.sav"), "n")["type"], "Numeric");
 }
+
+/// Write `csv` by a dictionary of `properties` (& the rest of the schema).
+fn write_schema(name: &str, schema: &str, csv: &str, out: &str) -> (Workdir, Value) {
+    let wrk = Workdir::new(name);
+    wrk.create_from_string("dict.json", schema);
+    wrk.create_from_string("orig.csv", csv);
+    writestat(&wrk, out, &[]);
+    let meta = metadata(&wrk, out);
+    (wrk, meta)
+}
+
+/// The error of writing `csv` by `schema` to `out`, which isn't created.
+fn schema_refused(wrk: &Workdir, schema: &str, csv: &str, out: &str) -> String {
+    wrk.create_from_string("dict.json", schema);
+    wrk.create_from_string("orig.csv", csv);
+    let mut cmd = wrk.command("writestat");
+    cmd.args(["--dictionary", "dict.json", "orig.csv", "-o", out]);
+    let err = wrk.stderr_on_error(&mut cmd);
+    assert!(!wrk.path(out).exists(), "{out} was created");
+    err
+}
+
+// A standard JSON Schema: coded values in a oneOf, no x-qsv
+const ONE_OF_SCHEMA: &str = r#"{
+  "type": "object",
+  "properties": {
+    "station": {"type": "string"},
+    "status": {
+      "title": "Operational status",
+      "type": ["integer", "null"],
+      "oneOf": [
+        {"const": 1, "title": "Active"},
+        {"const": 2, "title": "Offline"},
+        {"const": 2.0, "title": "Offline again"},
+        {"const": 3},
+        {"const": null, "title": "Not reported"},
+        {"type": "null"}
+      ]
+    }
+  }
+}"#;
+
+const ONE_OF_CSV: &str = "station,status\nA,1\nB,2\nC,\n";
+
+#[test]
+fn writestat_one_of_value_labels() {
+    for (out, number) in [("out.sav", "Numeric"), ("out.dta", "Numeric(Byte)")] {
+        let (_wrk, meta) = write_schema(
+            &format!("writestat_one_of_value_labels_{}", &out[4..]),
+            ONE_OF_SCHEMA,
+            ONE_OF_CSV,
+            out,
+        );
+        let status = var(&meta, "status");
+        assert_eq!(status["type"], number, "{out}");
+        assert_eq!(status["label"], "Operational status", "{out}");
+        assert_eq!(
+            status["value_labels"],
+            serde_json::json!({"1": "Active", "2": "Offline"}),
+            "{out}"
+        );
+        assert!(var(&meta, "station")["value_labels"].is_null(), "{out}");
+    }
+}
+
+// Without a `type`, the codes give the column's type
+#[test]
+fn writestat_one_of_types_from_codes() {
+    let (wrk, meta) = write_schema(
+        "writestat_one_of_types_from_codes",
+        r#"{"properties": {
+          "i": {"oneOf": [{"const": 1, "title": "One"}, {"type": "null"}]},
+          "f": {"oneOf": [{"const": 1, "title": "One"}, {"const": 2.5}, {"const": null}]}
+        }}"#,
+        "i,f\n1,2.5\n,1\n",
+        "out.sav",
+    );
+    let one = serde_json::json!({"1": "One"});
+    for name in ["i", "f"] {
+        assert_eq!(var(&meta, name)["type"], "Numeric", "{name}");
+        assert_eq!(var(&meta, name)["value_labels"], one, "{name}");
+    }
+    assert_eq!(read_back(&wrk, "out.sav", &[]), "i,f\n1.0,2.5\n,1.0\n");
+}
+
+// Columns sharing one code list in $defs, one through another definition
+#[test]
+fn writestat_one_of_shared_definition() {
+    let (_wrk, meta) = write_schema(
+        "writestat_one_of_shared_definition",
+        r##"{
+          "$defs": {
+            "YesNo": {"type": "integer", "oneOf": [
+              {"const": 1, "title": "Yes"}, {"const": 2, "title": "No"}
+            ]},
+            "Alias": {"$ref": "#/$defs/YesNo"},
+            "Cycle": {"$ref": "#/$defs/Back"},
+            "Back": {"$ref": "#/$defs/Cycle"}
+          },
+          "properties": {
+            "satisfied": {"title": "Satisfied?", "$ref": "#/$defs/YesNo"},
+            "completed": {"$ref": "#/$defs/Alias"},
+            "looped": {"$ref": "#/$defs/Cycle"}
+          }
+        }"##,
+        "satisfied,completed,looped\n1,2,x\n",
+        "out.sav",
+    );
+    let yes_no = serde_json::json!({"1": "Yes", "2": "No"});
+    assert_eq!(var(&meta, "satisfied")["label"], "Satisfied?");
+    assert_eq!(var(&meta, "satisfied")["value_labels"], yes_no);
+    assert_eq!(var(&meta, "completed")["value_labels"], yes_no);
+    assert!(var(&meta, "looped")["value_labels"].is_null());
+}
+
+#[test]
+fn writestat_x_qsv_value_labels_win_over_one_of() {
+    let (_wrk, meta) = write_schema(
+        "writestat_x_qsv_value_labels_win_over_one_of",
+        r#"{"properties": {"x": {
+          "type": "integer",
+          "oneOf": [{"const": 1, "title": "Standard"}, {"const": 2, "title": "Only here"}],
+          "x-qsv": {"value_labels": [{"value": 1, "label": "qsv"}]}
+        }}}"#,
+        "x\n1\n2\n",
+        "out.sav",
+    );
+    assert_eq!(
+        var(&meta, "x")["value_labels"],
+        serde_json::json!({"1": "qsv"})
+    );
+}
+
+// Number columns are typed by a standard schema, labeled or not; others are text
+#[test]
+fn writestat_standard_schema_types() {
+    let (wrk, meta) = write_schema(
+        "writestat_standard_schema_types",
+        r##"{
+          "$defs": {"Count": {"type": "integer"}},
+          "properties": {
+            "age": {"type": "integer"},
+            "score": {"type": ["number", "null"]},
+            "visits": {"$ref": "#/$defs/Count"},
+            "code": {"oneOf": [{"const": 1}, {"const": 2}]},
+            "zip": {"type": "string"},
+            "mixed": {"type": ["integer", "string"]},
+            "ok": {"type": "boolean"},
+            "untyped": {},
+            "own": {"type": "integer", "x-qsv": {"qsv_type": "String"}}
+          }
+        }"##,
+        "age,score,visits,code,zip,mixed,ok,untyped,own\n7,1.5,3,1,007,1,true,1,1\n8,,4,2,008,2,\
+         false,2,2\n",
+        "out.sav",
+    );
+    for (name, expected) in [
+        ("age", "Numeric"),
+        ("score", "Numeric"),
+        ("visits", "Numeric"),
+        ("code", "Numeric"),
+        ("zip", "Str"),
+        ("mixed", "Str"),
+        ("ok", "Str"),
+        ("untyped", "Str"),
+        ("own", "Str"),
+    ] {
+        assert_eq!(var(&meta, name)["type"], expected, "{name}");
+    }
+    assert_eq!(
+        read_back(&wrk, "out.sav", &[]),
+        "age,score,visits,code,zip,mixed,ok,untyped,own\n7.0,1.5,3.0,1.0,007,1,true,1,1\n8.0,,4.0,\
+         2.0,008,2,false,2,2\n"
+    );
+
+    // a cell that isn't the number its schema says
+    let err = schema_refused(
+        &wrk,
+        r#"{"properties": {"age": {"type": "integer"}}}"#,
+        "age\n7\nN/A\n",
+        "bad.sav",
+    );
+    assert!(err.contains("Column \"age\" can't be read as"), "{err}");
+}
+
+#[test]
+fn writestat_one_of_labels_refused() {
+    let wrk = Workdir::new("writestat_one_of_labels_refused");
+    for out in ["out.xpt", "out.por"] {
+        let err = schema_refused(&wrk, ONE_OF_SCHEMA, ONE_OF_CSV, out);
+        assert!(err.contains("the value labels of \"status\""), "{err}");
+    }
+
+    let schema = |def: &str| format!(r#"{{"properties": {{"x": {def}}}}}"#);
+    let codes = r#""oneOf": [{"const": 1, "title": "One"}]"#;
+    for (def, expected) in [
+        (
+            r#"{"oneOf": [{"const": "a", "title": "Letter A"}]}"#.to_string(),
+            "its codes are text",
+        ),
+        (
+            r#"{"type": "boolean", "oneOf": [{"const": true, "title": "Yes"}]}"#.to_string(),
+            "its codes are true & false",
+        ),
+        (
+            format!(r#"{{"type": "string", {codes}}}"#),
+            "its codes are numbers, but the dictionary doesn't type the column as one",
+        ),
+        (
+            format!(r#"{{"type": ["integer", "string"], {codes}}}"#),
+            "its codes are numbers, but the dictionary doesn't type the column as one",
+        ),
+        (
+            r#"{"oneOf": [{"const": 1, "title": "One"}, {"minLength": 3}]}"#.to_string(),
+            "its codes are numbers, but the dictionary doesn't type the column as one",
+        ),
+    ] {
+        for out in ["out.sav", "out.dta"] {
+            let err = schema_refused(&wrk, &schema(&def), "x\n1\n", out);
+            assert!(err.contains(expected), "{out} {def}: {err}");
+        }
+    }
+
+    // --lossy writes the column, without its labels
+    writestat(&wrk, "out.sav", &["--lossy"]);
+    let meta = metadata(&wrk, "out.sav");
+    assert_eq!(var(&meta, "x")["type"], "Str");
+    assert!(var(&meta, "x")["value_labels"].is_null());
+}

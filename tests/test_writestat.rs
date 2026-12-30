@@ -1477,6 +1477,78 @@ fn writestat_x_qsv_value_labels_win_over_one_of() {
     );
 }
 
+// The ways a standard schema allows only numbers, & ones that allow more
+#[test]
+fn writestat_number_types_without_a_type() {
+    let (_wrk, meta) = write_schema(
+        "writestat_number_types_without_a_type",
+        r##"{
+          "$defs": {
+            "Int": {"type": "integer"},
+            "Loop": {"oneOf": [{"const": 1}, {"$ref": "#/$defs/Loop"}]}
+          },
+          "properties": {
+            "listed": {"enum": [1, 2, null]},
+            "constant": {"const": 7},
+            "optional": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+            "refs": {"anyOf": [{"$ref": "#/$defs/Int"}, {"$ref": "#/$defs/Int"}, {"const": 2.5}]},
+            "mixed_list": {"enum": [1, "a"]},
+            "mixed_branches": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+            "only_null": {"type": "null"},
+            "loop": {"$ref": "#/$defs/Loop"}
+          }
+        }"##,
+        "listed,constant,optional,refs,mixed_list,mixed_branches,only_null,loop\n1,7,1.5,2.5,1,1,,\
+         1\n",
+        "out.sav",
+    );
+    for name in ["listed", "constant", "optional", "refs"] {
+        assert_eq!(var(&meta, name)["type"], "Numeric", "{name}");
+    }
+    for name in ["mixed_list", "mixed_branches", "only_null", "loop"] {
+        assert_eq!(var(&meta, name)["type"], "Str", "{name}");
+    }
+}
+
+// A shared code list made nullable, extended, or labeled by its own x-qsv
+#[test]
+fn writestat_labels_through_branches_and_definitions() {
+    let (_wrk, meta) = write_schema(
+        "writestat_labels_through_branches_and_definitions",
+        r##"{
+          "$defs": {
+            "YesNo": {"type": "integer", "oneOf": [
+              {"const": 1, "title": "Yes"}, {"const": 2, "title": "No"}
+            ]},
+            "Own": {
+              "oneOf": [{"const": 1, "title": "Standard"}],
+              "x-qsv": {"qsv_type": "Float", "value_labels": [{"value": 1, "label": "qsv"}]}
+            },
+            "Loop": {"oneOf": [{"const": 1, "title": "One"}, {"$ref": "#/$defs/Loop"}]}
+          },
+          "properties": {
+            "nullable": {"anyOf": [{"$ref": "#/$defs/YesNo"}, {"type": "null"}]},
+            "sibling": {
+              "$ref": "#/$defs/YesNo", "oneOf": [{"const": 1, "title": "Yep"}, {"type": "null"}]
+            },
+            "own": {"$ref": "#/$defs/Own"},
+            "loop": {"type": "integer", "$ref": "#/$defs/Loop"}
+          }
+        }"##,
+        "nullable,sibling,own,loop\n1,1,1,1\n,2,1.5,1\n",
+        "out.sav",
+    );
+    for (name, labels) in [
+        ("nullable", serde_json::json!({"1": "Yes", "2": "No"})),
+        ("sibling", serde_json::json!({"1": "Yep", "2": "No"})),
+        ("own", serde_json::json!({"1": "qsv"})),
+        ("loop", serde_json::json!({"1": "One"})),
+    ] {
+        assert_eq!(var(&meta, name)["type"], "Numeric", "{name}");
+        assert_eq!(var(&meta, name)["value_labels"], labels, "{name}");
+    }
+}
+
 // Number columns are typed by a standard schema, labeled or not; others are text
 #[test]
 fn writestat_standard_schema_types() {

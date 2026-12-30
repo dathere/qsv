@@ -34,10 +34,10 @@ One written by 'qsv readstat --dictionary' brings a converted file back with its
 variable labels, value labels, missing values & display settings; one written
 by 'qsv describegpt --dictionary' gives its labels as variable labels. In any
 other JSON Schema, a column's "title" is its variable label, and the codes it
-lists in a "oneOf", each a "const" with a "title", are its value labels, whether
-in the column itself or in the "$defs" entry its "$ref" names. Its columns that
-allow only numbers are written as numbers, "date" ones as dates, and all others
-as text.
+lists in a "oneOf" or "anyOf", each a "const" with a "title", are its value
+labels, whether in the column itself or in the "$defs" entry its "$ref" names.
+Its columns that allow only numbers are written as numbers, "date" ones as
+dates, and all others as text.
 
 Without a dictionary, the column types are inferred from the CSV: numbers from
 its stats cache (created beside it if missing, so later runs are faster), and

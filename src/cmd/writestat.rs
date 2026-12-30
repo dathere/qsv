@@ -18,10 +18,10 @@ One written by 'qsv readstat --dictionary' brings a converted file back with its
 variable labels, value labels, missing values & display settings; one written
 by 'qsv describegpt --dictionary' gives its labels as variable labels. In any
 other JSON Schema, a column's "title" is its variable label, and the codes it
-lists in a "oneOf", each a "const" with a "title", are its value labels, whether
-in the column itself or in the "$defs" entry its "$ref" names. Its columns that
-allow only numbers are written as numbers, "date" ones as dates, and all others
-as text.
+lists in a "oneOf" or "anyOf", each a "const" with a "title", are its value
+labels, whether in the column itself or in the "$defs" entry its "$ref" names.
+Its columns that allow only numbers are written as numbers, "date" ones as
+dates, and all others as text.
 
 Without a dictionary, the column types are inferred from the CSV: numbers from
 its stats cache (created beside it if missing, so later runs are faster), and
@@ -301,57 +301,93 @@ fn definitions<'a>(doc: &'a Value, prop: &'a Value) -> Vec<&'a Value> {
     defs
 }
 
-/// The branches of the first `oneOf` in `defs`.
-fn one_of<'a>(defs: &[&'a Value]) -> &'a [Value] {
+/// The `oneOf` & `anyOf` branches of `defs`.
+fn branches<'a>(defs: &[&'a Value]) -> impl Iterator<Item = &'a Value> {
     defs.iter()
-        .find_map(|def| def["oneOf"].as_array())
-        .map_or(&[], Vec::as_slice)
+        .flat_map(|def| [&def["oneOf"], &def["anyOf"]])
+        .filter_map(Value::as_array)
+        .flatten()
 }
 
-/// The codes a `oneOf` lists as `const`s, with their `title`s.
-fn one_of_labels(defs: &[&Value]) -> Vec<(Value, String)> {
-    let mut labels: Vec<(Value, String)> = Vec::new();
-    for branch in one_of(defs) {
+/// Add the codes `prop` lists as `const`s with a `title`. `path` holds the
+/// branches being followed, as `$ref`s can form a cycle.
+fn add_coded_labels<'a>(
+    doc: &'a Value,
+    prop: &'a Value,
+    path: &mut Vec<&'a Value>,
+    labels: &mut Vec<(Value, String)>,
+) {
+    if path.iter().any(|p| std::ptr::eq(*p, prop)) {
+        return;
+    }
+    path.push(prop);
+    for branch in branches(&definitions(doc, prop)) {
         let code = &branch["const"];
-        let Some(label) = text(&branch["title"]).filter(|_| !code.is_null()) else {
-            continue;
-        };
-        // 1 & 1.0 are the same code
-        let listed = labels
-            .iter()
-            .any(|(c, _)| c == code || (code.is_number() && c.as_f64() == code.as_f64()));
-        if !listed {
-            labels.push((code.clone(), label));
+        if code.is_null() {
+            add_coded_labels(doc, branch, path, labels);
+        } else if let Some(label) = text(&branch["title"]) {
+            // 1 & 1.0 are the same code
+            let listed = labels
+                .iter()
+                .any(|(c, _)| c == code || (code.is_number() && c.as_f64() == code.as_f64()));
+            if !listed {
+                labels.push((code.clone(), label));
+            }
         }
     }
-    labels
+    path.pop();
 }
 
-/// The qsv type of a property that allows only numbers (& null), by its
-/// `type` or, without one, by its `oneOf` branches.
-fn numeric_type(defs: &[&Value]) -> Option<String> {
-    fn names(def: &Value) -> Vec<&str> {
-        match &def["type"] {
-            Value::String(name) => vec![name],
-            Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
-            _ => match &def["const"] {
-                Value::Number(n) if n.is_f64() => vec!["number"],
-                Value::Number(_) => vec!["integer"],
-                Value::Null if def.get("const").is_some() => vec!["null"],
-                _ => vec!["any"],
-            },
-        }
+/// Add the JSON types `prop` allows: those of its `type`, else of the values
+/// it lists, else of its branches. "any" if nothing limits them.
+fn add_json_types<'a>(
+    doc: &'a Value,
+    prop: &'a Value,
+    path: &mut Vec<&'a Value>,
+    types: &mut Vec<&'a str>,
+) {
+    if path.iter().any(|p| std::ptr::eq(*p, prop)) {
+        types.push("any");
+        return;
     }
-    let types: Vec<&str> = defs
-        .iter()
-        .find(|def| def.get("type").is_some())
-        .map_or_else(
-            || one_of(defs).iter().flat_map(names).collect(),
-            |def| names(def),
-        )
-        .into_iter()
-        .filter(|name| *name != "null")
-        .collect();
+    let defs = definitions(doc, prop);
+    if let Some(def) = defs.iter().find_map(|def| def.get("type")) {
+        match def {
+            Value::Array(list) => types.extend(list.iter().filter_map(Value::as_str)),
+            def => types.extend(def.as_str()),
+        }
+        return;
+    }
+    let values = defs.iter().find_map(|def| {
+        def.get("const")
+            .map(std::slice::from_ref)
+            .or_else(|| def["enum"].as_array().map(Vec::as_slice))
+    });
+    if let Some(values) = values {
+        types.extend(values.iter().map(|value| match value {
+            Value::Null => "null",
+            Value::Number(n) if n.is_f64() => "number",
+            Value::Number(_) => "integer",
+            _ => "any",
+        }));
+        return;
+    }
+    let mut branches = branches(&defs).peekable();
+    if branches.peek().is_none() {
+        types.push("any");
+    }
+    path.push(prop);
+    for branch in branches {
+        add_json_types(doc, branch, path, types);
+    }
+    path.pop();
+}
+
+/// The qsv type of a property that allows only numbers (& null).
+fn numeric_type(doc: &Value, prop: &Value) -> Option<String> {
+    let mut types = Vec::new();
+    add_json_types(doc, prop, &mut Vec::new(), &mut types);
+    types.retain(|name| *name != "null");
     if types.is_empty() || types.iter().any(|t| !matches!(*t, "integer" | "number")) {
         None
     } else if types.contains(&"number") {
@@ -402,15 +438,25 @@ impl Dictionary {
         for (name, prop) in properties {
             let x = &prop["x-qsv"];
             let defs = definitions(&doc, prop);
-            let value_labels: Vec<(Value, String)> = match x["value_labels"].as_array() {
+            let value_labels: Vec<(Value, String)> = match defs
+                .iter()
+                .find_map(|def| def["x-qsv"]["value_labels"].as_array())
+            {
                 Some(labels) => labels
                     .iter()
                     .filter_map(|e| Some((e["value"].clone(), e["label"].as_str()?.to_string())))
                     .collect(),
-                None => one_of_labels(&defs),
+                None => {
+                    let mut labels = Vec::new();
+                    add_coded_labels(&doc, prop, &mut Vec::new(), &mut labels);
+                    labels
+                },
             };
             // a standard JSON Schema has no x-qsv
-            let qsv_type = text(&x["qsv_type"]).or_else(|| numeric_type(&defs));
+            let qsv_type = defs
+                .iter()
+                .find_map(|def| text(&def["x-qsv"]["qsv_type"]))
+                .or_else(|| numeric_type(&doc, prop));
             dict.order.push(name.clone());
             dict.columns.insert(
                 name.clone(),

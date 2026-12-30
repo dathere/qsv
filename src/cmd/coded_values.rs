@@ -30,12 +30,18 @@ pub fn branches<'a>(defs: &[&'a Value]) -> impl Iterator<Item = &'a Value> {
 /// The codes `prop` allows, null aside, each with its label if it has one.
 ///
 /// Labels come from `x-qsv.value_labels`, or without it, from the `title`s of
-/// `const` branches. Codes without a label come from `const`s & `enum`s.
+/// one-code branches. Codes without a label come from `const`s & `enum`s.
 pub fn coded_values(doc: &Value, prop: &Value) -> Vec<(Value, Option<String>)> {
     let mut listed = IndexMap::new();
     add_listed(doc, prop, &mut HashSet::new(), &mut listed);
+    let defs = definitions(doc, prop);
+    // a property's own list narrows the shared one it refers to
+    if let Some(allowed) = defs.iter().find_map(|def| own_codes(def)) {
+        let allowed: HashSet<String> = allowed.iter().map(key).collect();
+        listed.retain(|key, _| allowed.contains(key));
+    }
 
-    let Some(labels) = definitions(doc, prop)
+    let Some(labels) = defs
         .iter()
         .find_map(|def| def["x-qsv"]["value_labels"].as_array())
     else {
@@ -60,10 +66,19 @@ pub fn coded_values(doc: &Value, prop: &Value) -> Vec<(Value, Option<String>)> {
     codes
 }
 
+/// The codes `def` itself lists.
+fn own_codes(def: &Value) -> Option<&[Value]> {
+    def.get("const")
+        .map(std::slice::from_ref)
+        .or_else(|| def["enum"].as_array().map(Vec::as_slice))
+}
+
 /// 1 & 1.0 are the same code, "1" is another.
 fn key(code: &Value) -> String {
-    code.as_f64()
-        .map_or_else(|| code.to_string(), |n| n.to_string())
+    match code.as_f64() {
+        Some(n) if code.is_f64() => n.to_string(),
+        _ => code.to_string(),
+    }
 }
 
 /// `seen` holds the subschemas already added, as `$ref`s can form a cycle.
@@ -93,16 +108,16 @@ fn add_listed(
     let mut defs = definitions(doc, prop);
     defs.retain(|def| seen.insert(std::ptr::from_ref(*def)));
     for def in &defs {
-        add(listed, &def["const"], None);
-        for code in def["enum"].as_array().into_iter().flatten() {
+        for code in own_codes(def).into_iter().flatten() {
             add(listed, code, None);
         }
     }
     for branch in branches(&defs) {
-        if branch["const"].is_null() {
-            add_listed(doc, branch, seen, listed);
+        // OpenAPI 3.0 has no `const`, only an `enum` of one
+        if let Some([code]) = own_codes(branch) {
+            add(listed, code, branch["title"].as_str());
         } else {
-            add(listed, &branch["const"], branch["title"].as_str());
+            add_listed(doc, branch, seen, listed);
         }
     }
 }
@@ -140,6 +155,11 @@ mod tests {
                 "nullable": {"anyOf": [{"$ref": "#/$defs/YesNo"}, {"type": "null"}]},
                 "nullable_enum": {"anyOf": [{"$ref": "#/$defs/Color"}, {"type": "null"}]},
                 "narrowed": {"$ref": "#/$defs/YesNo", "enum": [2]},
+                "enum_of_one": {"oneOf": [
+                    {"enum": [1], "title": "On"}, {"enum": [0], "title": "Off"},
+                    {"enum": [5, 6], "title": "Reserved"}
+                ]},
+                "large": {"enum": [9_007_199_254_740_992_u64, 9_007_199_254_740_993_u64]},
                 "loop": {"$ref": "#/$defs/Loop"},
                 "free": {"type": "string"}
             }
@@ -150,7 +170,9 @@ mod tests {
             ("one_of", vec!["1=Active", "3", "true"]),
             ("nullable", vec!["1=Yes", "2=No"]),
             ("nullable_enum", vec!["\"red\"", "\"blue\""]),
-            ("narrowed", vec!["2=No", "1=Yes"]),
+            ("narrowed", vec!["2=No"]),
+            ("enum_of_one", vec!["1=On", "0=Off", "5", "6"]),
+            ("large", vec!["9007199254740992", "9007199254740993"]),
             ("loop", vec!["1=One"]),
             ("free", vec![]),
         ] {

@@ -100,7 +100,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    CliError, CliResult, cmd::readstat::dictionary::parse_spss_format, config::Delimiter, util,
+    CliError, CliResult,
+    cmd::{
+        coded_values::{branches, coded_values, definitions},
+        readstat::dictionary::parse_spss_format,
+    },
+    config::Delimiter,
+    util,
 };
 
 #[derive(Deserialize)]
@@ -287,59 +293,9 @@ fn text(value: &Value) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// A property & the local definitions (`#/$defs/...`) its `$ref`s lead to.
-fn definitions<'a>(doc: &'a Value, prop: &'a Value) -> Vec<&'a Value> {
-    let mut defs = vec![prop];
-    while let Some(target) = defs
-        .last()
-        .and_then(|def| def["$ref"].as_str()?.strip_prefix('#'))
-        .and_then(|pointer| doc.pointer(pointer))
-        && !defs.iter().any(|def| std::ptr::eq(*def, target))
-    {
-        defs.push(target);
-    }
-    defs
-}
-
-/// The `oneOf` & `anyOf` branches of `defs`.
-fn branches<'a>(defs: &[&'a Value]) -> impl Iterator<Item = &'a Value> {
-    defs.iter()
-        .flat_map(|def| [&def["oneOf"], &def["anyOf"]])
-        .filter_map(Value::as_array)
-        .flatten()
-}
-
-/// Add the codes `prop` lists as `const`s with a `title`. `path` holds the
-/// branches being followed, as `$ref`s can form a cycle.
-fn add_coded_labels<'a>(
-    doc: &'a Value,
-    prop: &'a Value,
-    path: &mut Vec<&'a Value>,
-    labels: &mut Vec<(Value, String)>,
-) {
-    if path.iter().any(|p| std::ptr::eq(*p, prop)) {
-        return;
-    }
-    path.push(prop);
-    for branch in branches(&definitions(doc, prop)) {
-        let code = &branch["const"];
-        if code.is_null() {
-            add_coded_labels(doc, branch, path, labels);
-        } else if let Some(label) = text(&branch["title"]) {
-            // 1 & 1.0 are the same code
-            let listed = labels
-                .iter()
-                .any(|(c, _)| c == code || (code.is_number() && c.as_f64() == code.as_f64()));
-            if !listed {
-                labels.push((code.clone(), label));
-            }
-        }
-    }
-    path.pop();
-}
-
 /// Add the JSON types `prop` allows: those of its `type`, else of the values
-/// it lists, else of its branches. "any" if nothing limits them.
+/// it lists, else of its branches. "any" if nothing limits them. `path`
+/// holds the branches being followed, as `$ref`s can form a cycle.
 fn add_json_types<'a>(
     doc: &'a Value,
     prop: &'a Value,
@@ -438,20 +394,10 @@ impl Dictionary {
         for (name, prop) in properties {
             let x = &prop["x-qsv"];
             let defs = definitions(&doc, prop);
-            let value_labels: Vec<(Value, String)> = match defs
-                .iter()
-                .find_map(|def| def["x-qsv"]["value_labels"].as_array())
-            {
-                Some(labels) => labels
-                    .iter()
-                    .filter_map(|e| Some((e["value"].clone(), e["label"].as_str()?.to_string())))
-                    .collect(),
-                None => {
-                    let mut labels = Vec::new();
-                    add_coded_labels(&doc, prop, &mut Vec::new(), &mut labels);
-                    labels
-                },
-            };
+            let value_labels = coded_values(&doc, prop)
+                .into_iter()
+                .filter_map(|(code, label)| Some((code, label?)))
+                .collect();
             // a standard JSON Schema has no x-qsv
             let qsv_type = defs
                 .iter()

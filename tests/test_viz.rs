@@ -16017,6 +16017,67 @@ fn viz_smart_dict_info_grid_path() {
     );
 }
 
+// The Values row lists each code with its label, from a standard schema's `oneOf` or
+// readstat's `x-qsv.value_labels`; a plain `enum` renders as before.
+#[test]
+fn viz_smart_dict_info_coded_values() {
+    let wrk = Workdir::new("viz_smart_dict_info_coded_values");
+    let mut rows = String::from("state,answer,sex,kind,big\n");
+    for i in 0..200 {
+        rows.push_str(&format!(
+            "{},{},{},{},{}\n",
+            i % 3 + 1,
+            i % 2 + 1,
+            i % 2 + 1,
+            ["a", "b"][i % 2],
+            i % 14
+        ));
+    }
+    wrk.create_from_string("codes.csv", &rows);
+    wrk.create_from_string(
+        "dict.schema.json",
+        r##"{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "$defs": { "YesNo": { "type": "integer", "oneOf": [
+        { "const": 1, "title": "Yes" }, { "const": 2, "title": "No" } ] } },
+      "properties": {
+        "state": { "type": "integer", "description": "Station state.", "oneOf": [
+          { "const": 1, "title": "Active" }, { "const": 2, "title": "<b>Offline</b>" },
+          { "const": 3 } ] },
+        "answer": { "description": "Survey answer.",
+          "anyOf": [ { "$ref": "#/$defs/YesNo" }, { "type": "null" } ] },
+        "sex": { "type": "integer", "description": "From readstat.", "enum": [1, 2, null],
+          "x-qsv": { "value_labels": [ { "value": 1, "label": "Male" },
+                                       { "value": 2, "label": "Female" } ] } },
+        "kind": { "type": "string", "description": "Plain enum.", "enum": ["a", "b", null] },
+        "big": { "type": "integer", "description": "A long list.",
+          "enum": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] }
+      }
+    }"##,
+    );
+
+    let mut cmd = wrk.command("viz");
+    cmd.args(["smart", "codes.csv", "--dict-info", "--dictionary"])
+        .arg(wrk.path("dict.schema.json"));
+    let out = wrk.output(&mut cmd);
+    assert!(out.status.success());
+    let html = String::from_utf8_lossy(&out.stdout);
+
+    for values in [
+        "1 (Active), 2 (&lt;b&gt;Offline&lt;/b&gt;), 3",
+        "1 (Yes), 2 (No)",
+        "1 (Male), 2 (Female)",
+        "a, b",
+        "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, … (14 total)",
+    ] {
+        assert!(
+            html.contains(&format!("<dt>Values</dt><dd>{values}</dd>")),
+            "Values row missing: {values}"
+        );
+    }
+}
+
 // The Examples row annotates each example with its occurrence count from
 // `x-qsv.example_counts`, comma-grouped for readability. Driven by the `examples` array, so
 // describegpt's "Other…" aggregation-bucket sentinel (kept in example_counts but filtered out

@@ -62,7 +62,10 @@ use std::{
     path,
 };
 
-use ext_sort::{ExternalSorter, ExternalSorterBuilder, buffer::mem::MemoryLimitedBufferBuilder};
+use ext_sort::{
+    ChunkBufferBuilder, ExternalChunk, ExternalSorter, ExternalSorterBuilder, RmpExternalChunk,
+    buffer::mem::MemoryLimitedBufferBuilder,
+};
 use serde::Deserialize;
 
 use crate::{
@@ -70,7 +73,7 @@ use crate::{
     cmd::extdedup::calculate_memory_limit,
     config,
     config::{Config, Delimiter},
-    select::SelectColumns,
+    select::{SelectColumns, Selection},
     util,
 };
 
@@ -117,30 +120,69 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .unwrap_or_else(|| calculate_memory_limit(args.flag_memory_limit));
     log::info!("{mem_limited_buffer_bytes} bytes used for in memory mergesort buffer...");
 
-    // The budget is in bytes, so the buffer must be byte-limited (each String counts as
-    // its 24-byte header plus heap capacity) - an element-count limit would treat
-    // "20% of RAM" as billions of lines and never spill.
-    let sorter: ExternalSorter<String, io::Error, MemoryLimitedBufferBuilder> =
-        match ExternalSorterBuilder::new()
-            .with_tmp_dir(path::Path::new(&tmp_dir))
-            .with_buffer(MemoryLimitedBufferBuilder::new(mem_limited_buffer_bytes))
-            .with_rw_buf_size(RW_BUFFER_CAPACITY)
-            .with_threads_number(util::njobs(args.flag_jobs))
-            .build()
-        {
-            Ok(sorter) => sorter,
-            Err(e) => {
-                return fail_clierror!("cannot create external sorter: {e}");
-            },
-        };
-
     raise_open_file_limit();
 
     if args.flag_select.is_some() {
-        sort_csv(&args, &tmp_dir, &sorter)
+        sort_csv(
+            &args,
+            &build_sorter(&args, &tmp_dir, mem_limited_buffer_bytes)?,
+        )
     } else {
-        sort_lines(&args, &sorter)
+        sort_lines(
+            &args,
+            &build_sorter(&args, &tmp_dir, mem_limited_buffer_bytes)?,
+        )
     }
+}
+
+fn build_sorter<T, E>(
+    args: &Args,
+    tmp_dir: &str,
+    mem_limited_buffer_bytes: u64,
+) -> CliResult<ExternalSorter<T, E, MemoryLimitedBufferBuilder>>
+where
+    T: Send,
+    E: std::error::Error,
+    MemoryLimitedBufferBuilder: ChunkBufferBuilder<T>,
+    RmpExternalChunk<T>: ExternalChunk<T>,
+{
+    // The budget is in bytes, so the buffer must be byte-limited (each item counts as
+    // its inline size plus heap capacity) - an element-count limit would treat
+    // "20% of RAM" as billions of lines and never spill.
+    match ExternalSorterBuilder::new()
+        .with_tmp_dir(path::Path::new(tmp_dir))
+        .with_buffer(MemoryLimitedBufferBuilder::new(mem_limited_buffer_bytes))
+        .with_rw_buf_size(RW_BUFFER_CAPACITY)
+        .with_threads_number(util::njobs(args.flag_jobs))
+        .build()
+    {
+        Ok(sorter) => Ok(sorter),
+        Err(e) => fail_clierror!("cannot create external sorter: {e}"),
+    }
+}
+
+/// A row's sort key: the selected fields, encoded so that comparing two keys as bytes gives
+/// the same order as comparing the fields one by one, as `sort` does.
+///
+/// Each field ends with two NULs, which sort before anything a longer field could continue
+/// with, so "Ann" comes before "Anna" and ("a", "z") before ("ab", "c"). A NUL in a field is
+/// written as NUL 0xFF to keep it apart from the end marker.
+fn sort_key(sel: &Selection, row: &csv::ByteRecord) -> Vec<u8> {
+    let mut key = Vec::with_capacity(sel.select(row).map(|field| field.len() + 2).sum());
+    for field in sel.select(row) {
+        if field.contains(&0) {
+            for &byte in field {
+                key.push(byte);
+                if byte == 0 {
+                    key.push(0xFF);
+                }
+            }
+        } else {
+            key.extend_from_slice(field);
+        }
+        key.extend_from_slice(&[0, 0]);
+    }
+    key
 }
 
 /// The merge phase keeps one temp file open per spilled chunk, so a small --memory-limit
@@ -183,8 +225,7 @@ fn raise_open_file_limit() {
 
 fn sort_csv(
     args: &Args,
-    tmp_dir: &str,
-    sorter: &ExternalSorter<String, io::Error, MemoryLimitedBufferBuilder>,
+    sorter: &ExternalSorter<(Vec<u8>, u64), csv::Error, MemoryLimitedBufferBuilder>,
 ) -> Result<(), crate::clitypes::CliError> {
     let rconfig = Config::new(args.arg_input.as_ref())
         .delimiter(args.flag_delimiter)
@@ -203,9 +244,6 @@ fn sort_csv(
 
     let mut input_rdr = rconfig.reader()?;
 
-    let linewtr_tfile = tempfile::NamedTempFile::new_in(tmp_dir)?;
-    let mut line_wtr = io::BufWriter::with_capacity(RW_BUFFER_CAPACITY, linewtr_tfile.as_file());
-
     let headers = input_rdr.byte_headers()?.clone();
     let sel = rconfig.selection(&headers)?;
 
@@ -213,8 +251,8 @@ fn sort_csv(
     // only, so we pass requested_numeric=false and for_extsort=true (the ASCII guard).
     // If a valid stats cache proves the single selected column is already in ascending
     // order, stream the input straight through instead of doing the full external merge
-    // sort. --reverse is intentionally NOT short-circuited (its anti-stable duplicate-key
-    // tie-break can't be reproduced by a passthrough). Disable with QSV_STATSCACHE_MODE=none.
+    // sort. --reverse is NOT short-circuited, as the cache only proves ascending order here.
+    // Disable with QSV_STATSCACHE_MODE=none.
     if !args.flag_reverse
         && let Some(stats) = util::get_stats_records_readonly(
             args.arg_input.as_deref(),
@@ -234,75 +272,34 @@ fn sort_csv(
         return Ok(wtr.flush()?);
     }
 
-    let mut sort_key = String::with_capacity(20);
-    let mut curr_row = csv::ByteRecord::new();
-
-    let rowcount = idxfile.count();
-    let width = rowcount.to_string().len();
-
-    // first pass. get the selected columns, and the record position
-    // then write them to a temp text file with the selected columns and the position
-    // separated by "|". Pad the position with leading zeroes, so it will always be the same width
-    for row in input_rdr.byte_records() {
-        curr_row.clone_from(&row?);
-        sort_key.clear();
-        for field in sel.select(&curr_row) {
-            if let Ok(s_utf8) = simdutf8::basic::from_utf8(field) {
-                sort_key.push_str(s_utf8);
-            } else {
-                sort_key.push_str(&util::bytes_to_cow_str(field));
-            }
-        }
-        let idx_position = curr_row.position().unwrap();
-
-        writeln!(line_wtr, "{sort_key}|{:01$}", idx_position.record(), width)?;
-    }
-    line_wtr.flush()?;
-    drop(line_wtr);
-
-    // Re-open the temp file for reading via NamedTempFile::reopen() rather than
-    // File::open(path) so the read handle is obtained directly from tempfile —
-    // avoids any path-based race and is the idiomatic Windows-safe approach.
-    let line_rdr = io::BufReader::with_capacity(RW_BUFFER_CAPACITY, linewtr_tfile.reopen()?);
+    // Sort (key, record position) pairs. Rows with equal keys keep their input order, also
+    // with --reverse, as in `sort`.
+    let keys = input_rdr.byte_records().map(|row| {
+        row.map(|row| {
+            // safety: the csv reader sets the position of every record it reads
+            let position = row.position().unwrap().record();
+            (sort_key(&sel, &row), position)
+        })
+    });
 
     let reverse_flag = args.flag_reverse;
-    let compare = |a: &String, b: &String| {
+    let compare = |a: &(Vec<u8>, u64), b: &(Vec<u8>, u64)| {
         if reverse_flag {
-            a.cmp(b).reverse()
+            b.0.cmp(&a.0).then(a.1.cmp(&b.1))
         } else {
             a.cmp(b)
         }
     };
 
-    // Now sort the temp text file
-    let sorted = match sorter.sort_by(line_rdr.lines(), compare) {
+    let sorted = match sorter.sort_by(keys, compare) {
         Ok(sorted) => sorted,
         Err(e) => {
             return fail!(format!("cannot do external sort: {e:?}"));
         },
     };
 
-    let sorted_tfile = tempfile::NamedTempFile::new_in(tmp_dir)?;
-    let mut sorted_line_wtr =
-        io::BufWriter::with_capacity(RW_BUFFER_CAPACITY, sorted_tfile.as_file());
-
-    for item in sorted {
-        let item = item.map_err(|e| {
-            crate::clitypes::CliError::Other(format!("cannot read sorted item: {e}"))
-        })?;
-        sorted_line_wtr.write_all(format!("{item}\n").as_bytes())?;
-    }
-    sorted_line_wtr.flush()?;
-    drop(sorted_line_wtr);
-    // Delete the temporary file containing unsorted lines
-    linewtr_tfile.close()?;
-
-    // now write the sorted CSV file by reading the sorted_line temp file
-    // and extracting the position from each line
-    // and then using that to seek the input file to retrieve the record
-    // and then write the record to the final sorted CSV
-    let sorted_line_rdr = io::BufReader::with_capacity(RW_BUFFER_CAPACITY, sorted_tfile.reopen()?);
-
+    // now write the sorted CSV file, using each position to seek the input file and
+    // retrieve the record
     let mut sorted_csv_wtr = Config::new(args.arg_output.as_ref()).writer()?;
 
     // idx_position.record() is always a 0-based count of records read.
@@ -318,20 +315,16 @@ fn sort_csv(
     // amortize allocations
     let mut record_wrk = csv::ByteRecord::new();
 
-    for l in sorted_line_rdr.lines() {
-        let line = l?;
-        let Ok(position) =
-            atoi_simd::parse::<u64, false, false>(&line.as_bytes()[line.len() - width..])
-        else {
-            return fail!("Failed to retrieve position: invalid integer");
-        };
+    for item in sorted {
+        let (_, position) = item.map_err(|e| {
+            crate::clitypes::CliError::Other(format!("cannot read sorted item: {e}"))
+        })?;
 
         idxfile.seek(position.saturating_sub(position_delta))?;
         idxfile.read_byte_record(&mut record_wrk)?;
         sorted_csv_wtr.write_byte_record(&record_wrk)?;
     }
     sorted_csv_wtr.flush()?;
-    sorted_tfile.close()?;
 
     Ok(())
 }

@@ -279,8 +279,7 @@ fn extsort_statscache_is_ascii_guard() {
     assert_eq!(dos2unix(&got), "name\napple\nbanana\nz\u{00fc}rich\n");
 }
 
-// --reverse is never short-circuited (its anti-stable duplicate-key tie-break
-// can't be reproduced by a passthrough), so even a cached "Descending" must fall
+// --reverse is never short-circuited, so even a cached "Descending" must fall
 // through to a real reverse external sort.
 #[test]
 fn extsort_statscache_reverse_no_shortcircuit() {
@@ -506,6 +505,25 @@ fn extsort_csvmode_multicolumn_boundaries() {
             svec!["a", "bd"],
         ],
         "a,b",
+    );
+}
+
+// Rows with equal keys keep their input order, also with --reverse.
+#[test]
+fn extsort_csvmode_tied_rows() {
+    assert_extsort_matches_sort(
+        "extsort_csvmode_tied_rows",
+        vec![
+            svec!["k", "id"],
+            svec!["a", "1"],
+            svec!["b", "2"],
+            svec!["a", "3"],
+            svec!["b", "4"],
+            svec!["", "5"],
+            svec!["a", "6"],
+            svec!["", "7"],
+        ],
+        "k",
     );
 }
 

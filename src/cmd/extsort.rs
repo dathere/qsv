@@ -251,8 +251,8 @@ fn sort_csv(
     // only, so we pass requested_numeric=false and for_extsort=true (the ASCII guard).
     // If a valid stats cache proves the single selected column is already in ascending
     // order, stream the input straight through instead of doing the full external merge
-    // sort. --reverse is intentionally NOT short-circuited (its anti-stable duplicate-key
-    // tie-break can't be reproduced by a passthrough). Disable with QSV_STATSCACHE_MODE=none.
+    // sort. --reverse is NOT short-circuited, as the cache only proves ascending order here.
+    // Disable with QSV_STATSCACHE_MODE=none.
     if !args.flag_reverse
         && let Some(stats) = util::get_stats_records_readonly(
             args.arg_input.as_deref(),
@@ -272,7 +272,8 @@ fn sort_csv(
         return Ok(wtr.flush()?);
     }
 
-    // Sort (key, record position) pairs. Rows with equal keys are ordered by position.
+    // Sort (key, record position) pairs. Rows with equal keys keep their input order, also
+    // with --reverse, as in `sort`.
     let keys = input_rdr.byte_records().map(|row| {
         row.map(|row| {
             // safety: the csv reader sets the position of every record it reads
@@ -283,7 +284,11 @@ fn sort_csv(
 
     let reverse_flag = args.flag_reverse;
     let compare = |a: &(Vec<u8>, u64), b: &(Vec<u8>, u64)| {
-        if reverse_flag { b.cmp(a) } else { a.cmp(b) }
+        if reverse_flag {
+            b.0.cmp(&a.0).then(a.1.cmp(&b.1))
+        } else {
+            a.cmp(b)
+        }
     };
 
     let sorted = match sorter.sort_by(keys, compare) {

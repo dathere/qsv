@@ -828,7 +828,7 @@ fn tojsonl_4410_legacy_cache_missing_field_key() {
 #[test]
 #[serial]
 fn tojsonl_duplicate_headers_warns() {
-    // Duplicate column names collapse into a single JSON key; warn the user.
+    // Most JSON parsers keep only one of the duplicate keys; warn the user.
     let wrk = Workdir::new("tojsonl_duplicate_headers_warns");
     wrk.create(
         "in.csv",

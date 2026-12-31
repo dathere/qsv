@@ -333,7 +333,8 @@ pub fn infer_schema_from_stats(
 
     // Name-keyed outputs (this command's JSON Schema `properties`, and tojsonl's JSON
     // objects — both reach here via this shared fn) cannot represent two columns sharing a
-    // name: the duplicates silently collapse onto a single key. Warn (once per duplicated
+    // name: schema keeps only the last one, and tojsonl writes both keys, of which most JSON
+    // parsers keep only the last. Warn (once per duplicated
     // name) so the result isn't trusted blindly. Only meaningful when headers are in use
     // (with --no-headers the "names" are the first data row).
     if !quiet && !args.flag_no_headers {
@@ -349,8 +350,8 @@ pub fn infer_schema_from_stats(
         }
         if !dupes.is_empty() {
             wwarn!(
-                "Duplicate column name(s) detected ({}). Name-keyed output collapses them onto a \
-                 single key, so the result is unreliable for these columns.",
+                "Duplicate column name(s) detected ({}). Name-keyed output can't tell them apart, \
+                 so the result is unreliable for these columns.",
                 dupes.join(", ")
             );
         }

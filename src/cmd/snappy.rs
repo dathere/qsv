@@ -105,13 +105,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let input_bytes;
 
-    // create a temporary file to write the download file to
-    // this is automatically deleted when temp_download goes out of scope
-    let temp_download = NamedTempFile::new()?;
+    // only created when the input is a URL, but declared here so that the downloaded file
+    // outlives input_reader. It is automatically deleted when temp_download goes out of scope
+    let temp_download;
 
     let input_reader: Box<dyn BufRead> = if let Some(uri) = &args.arg_input {
         let path = if Url::parse(uri).is_ok() && uri.starts_with("http") {
             // its a remote file, download it first
+            temp_download = NamedTempFile::new()?;
             let future = util::download_file(
                 uri,
                 temp_download.path().to_path_buf(),

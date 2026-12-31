@@ -204,26 +204,32 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // We use a fixed "stdin.csv" filename instead of a temporary file with random characters
     // so the name of the generated schema.json file is readable and predictable
     // (stdin.csv.schema.json)
-    let (input_path, input_filename) = if let Some(ref input) = args.arg_input
+    let stdin_tmpdir;
+    let (input_path, input_filename, read_path) = if let Some(ref input) = args.arg_input
         && input != "-"
     {
         let Some(filename) = Path::new(&input).file_name() else {
             return fail_incorrectusage_clierror!("<input> must be a file path: {input}");
         };
         let filename = filename.to_string_lossy().to_string();
-        (input.clone(), filename)
+        (input.clone(), filename, input.clone())
     } else {
-        // with `< stdin.csv`, creating the file would empty it before it is read
-        if util::check_not_input(None, Path::new(STDIN_CSV)).is_ok() {
-            let mut stdin_file = File::create(STDIN_CSV)?;
-            std::io::copy(&mut std::io::stdin().lock(), &mut stdin_file)?;
-        }
-        args.arg_input = Some(STDIN_CSV.to_string());
-        (STDIN_CSV.to_string(), STDIN_CSV.to_string())
+        // read all of stdin before writing stdin.csv, as it may come from that very file
+        stdin_tmpdir = tempfile::tempdir()?;
+        let spool = stdin_tmpdir.path().join(STDIN_CSV);
+        std::io::copy(&mut std::io::stdin().lock(), &mut File::create(&spool)?)?;
+        // with `< stdin.csv`, leave the file alone: stdin may have been past its start
+        let read_path = if util::check_not_input(None, Path::new(STDIN_CSV)).is_ok() {
+            std::io::copy(&mut File::open(&spool)?, &mut File::create(STDIN_CSV)?)?;
+            STDIN_CSV.to_string()
+        } else {
+            spool.to_string_lossy().into_owned()
+        };
+        (STDIN_CSV.to_string(), STDIN_CSV.to_string(), read_path)
     };
 
     // read from the converted file, but name the schema after the input
-    let read_path = resolve_input(&input_path, args.flag_delimiter)?;
+    let read_path = resolve_input(&read_path, args.flag_delimiter)?;
     args.arg_input = Some(read_path.clone());
 
     // we're loading the entire file into memory, we need to check avail mem

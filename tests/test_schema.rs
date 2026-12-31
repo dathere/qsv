@@ -1,5 +1,9 @@
 #![cfg(target_family = "unix")]
-use std::path::Path;
+use std::{
+    io::{Seek, SeekFrom},
+    path::Path,
+    process::Stdio,
+};
 
 use assert_json_diff::assert_json_eq;
 use serde_json::Value;
@@ -1357,7 +1361,7 @@ fn generate_schema_stdin_dash() {
     assert_eq!(got["name"]["type"], serde_json::json!(["string"]));
 }
 
-// #5296: with `< stdin.csv`, that file is the input and isn't overwritten
+// #5296: with `< stdin.csv`, what is left of that file is the input and it isn't overwritten
 #[test]
 #[file_serial]
 fn generate_schema_stdin_is_stdin_csv() {
@@ -1365,16 +1369,41 @@ fn generate_schema_stdin_is_stdin_csv() {
     let data = "id,name\n1,Ann\n2,Bob\n";
     wrk.create_from_string("stdin.csv", data);
     for args in [vec![], vec!["-"]] {
-        let mut cmd = wrk.command("schema");
-        cmd.args(&args)
-            .stdin(std::fs::File::open(wrk.path("stdin.csv")).unwrap());
-        wrk.assert_success(&mut cmd);
+        // from the start, and with the first line already read
+        for (skip, columns) in [(0, ["id", "name"]), (8, ["1", "Ann"])] {
+            let mut stdin = std::fs::File::open(wrk.path("stdin.csv")).unwrap();
+            stdin.seek(SeekFrom::Start(skip)).unwrap();
+            let mut cmd = wrk.command("schema");
+            cmd.args(&args).stdin(stdin);
+            wrk.assert_success(&mut cmd);
 
-        assert_eq!(wrk.read_to_string("stdin.csv").unwrap(), data, "{args:?}");
-        let got = schema_properties(&wrk, "stdin.csv.schema.json");
-        assert_eq!(got["id"]["type"], serde_json::json!(["integer"]));
-        assert_eq!(got["name"]["type"], serde_json::json!(["string"]));
+            assert_eq!(wrk.read_to_string("stdin.csv").unwrap(), data, "{args:?}");
+            let got = schema_properties(&wrk, "stdin.csv.schema.json");
+            assert_eq!(got.len(), 2, "{args:?} {skip}: {got:?}");
+            assert_eq!(got[columns[0]]["type"], serde_json::json!(["integer"]));
+            assert_eq!(got[columns[1]]["type"], serde_json::json!(["string"]));
+        }
     }
+}
+
+// #5296: with `cat stdin.csv | qsv schema`, the file is written only after all of it is read
+#[test]
+#[file_serial]
+fn generate_schema_stdin_piped_from_stdin_csv() {
+    let wrk = Workdir::new("generate_schema_stdin_piped_from_stdin_csv");
+    // more than a pipe holds
+    let data = format!("id,name\n{}", "1,Ann\n".repeat(50_000));
+    wrk.create_from_string("stdin.csv", &data);
+    let mut file = std::fs::File::open(wrk.path("stdin.csv")).unwrap();
+    let mut child = wrk
+        .command("schema")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::io::copy(&mut file, &mut child.stdin.take().unwrap()).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(wrk.read_to_string("stdin.csv").unwrap() == data);
 }
 
 // #5296: no stats are computed for a plain CSV that is named like a gzip file

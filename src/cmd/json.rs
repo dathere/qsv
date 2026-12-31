@@ -283,16 +283,21 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             serde_json::Value::Array(jaq_values)
         };
 
-        // If the result is an array wrapping another array, unwrap it.
-        // This allows the user to filter with '.data' for {"data": [...]} instead of not being able
-        // to use '.data'. Both '.data' and '.data[]' should work with this implementation.
-        value = if jaq_value
-            .as_array()
-            .is_some_and(|arr| arr.first().is_some_and(serde_json::Value::is_array))
-        {
-            jaq_value.as_array().unwrap().first().unwrap().to_owned()
-        } else {
-            jaq_value
+        // Unwrap arrays nested in the result, so that both '.data' and '.data[]' work for
+        // {"data": [...]}. A filter can also return several arrays (e.g. '.pages[].items'),
+        // so join all of them instead of only keeping the first one.
+        value = match jaq_value {
+            Value::Array(items) if items.iter().any(Value::is_array) => {
+                let mut rows = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::Array(nested) => rows.extend(nested),
+                        other => rows.push(other),
+                    }
+                }
+                Value::Array(rows)
+            },
+            other => other,
         };
     }
 

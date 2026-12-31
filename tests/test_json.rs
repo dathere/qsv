@@ -303,6 +303,31 @@ fn json_nested() {
 
 #[test]
 #[serial]
+// a --jaq filter can return more than one array, and the rows of all of them are kept
+fn json_jaq_several_arrays() {
+    let wrk = Workdir::new("json_jaq_several_arrays");
+    wrk.create_from_string(
+        "data.json",
+        r#"{"pages":[{"items":[]},{"items":[{"id":1},{"id":2}]},{"items":[{"id":3}]}],"last":{"id":4}}"#,
+    );
+
+    for (filter, expected) in [
+        (".pages[].items", vec!["id", "1", "2", "3"]),
+        ("[.pages[].items]", vec!["id", "1", "2", "3"]),
+        (".pages[].items, .last", vec!["id", "1", "2", "3", "4"]),
+        (".last, .pages[].items", vec!["id", "4", "1", "2", "3"]),
+    ] {
+        let mut cmd = wrk.command("json");
+        cmd.arg("data.json").args(["--jaq", filter]);
+
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let expected: Vec<Vec<String>> = expected.iter().map(|v| svec![*v]).collect();
+        assert_eq!(got, expected, "filter: {filter}");
+    }
+}
+
+#[test]
+#[serial]
 // nested objects are flattened with a `.` separator into `parent.child` columns
 fn json_nested_object() {
     let wrk = Workdir::new("json_nested_object");

@@ -547,6 +547,52 @@ fn tojsonl_boston_snappy() {
     assert_eq!(dos2unix(&got), dos2unix(&expected).trim_end());
 }
 
+// #5296
+#[cfg(feature = "polars")]
+#[test]
+#[serial]
+fn tojsonl_gzip_and_parquet() {
+    let wrk = Workdir::new("tojsonl_gzip_and_parquet");
+    let mut cmd = wrk.command("tojsonl");
+    cmd.arg(wrk.load_test_file("boston311-100.csv.gz"));
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let expected = wrk.load_test_resource("boston311-100-untrimmed.jsonl");
+    assert_eq!(dos2unix(&got), dos2unix(&expected).trim_end());
+
+    wrk.create_from_string("data.csv", "id,name\n1,Ann\n2,Bob\n");
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["data.csv", "select * from data", "--format", "parquet"])
+        .args(["--output", "data.parquet"]);
+    wrk.assert_success(&mut cmd);
+    // the delimiter doesn't matter for a format that has none
+    for (args, default_delimiter) in [
+        (vec!["data.parquet"], ","),
+        (vec!["data.parquet"], ";"),
+        (vec!["data.parquet", "--delimiter", ";"], ","),
+    ] {
+        let mut cmd = wrk.command("tojsonl");
+        cmd.env("QSV_DEFAULT_DELIMITER", default_delimiter)
+            .args(&args);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        assert_eq!(
+            got, "{\"id\":1,\"name\":\"Ann\"}\n{\"id\":2,\"name\":\"Bob\"}",
+            "{args:?} {default_delimiter}"
+        );
+    }
+}
+
+// #5296: no stats are computed for a plain CSV that is named like a gzip file
+#[test]
+#[serial]
+fn tojsonl_without_stats_is_an_error() {
+    let wrk = Workdir::new("tojsonl_without_stats_is_an_error");
+    wrk.create_from_string("data.csv.gz", "id,name\n1,Ann\n");
+    let mut cmd = wrk.command("tojsonl");
+    cmd.env("QSV_SKIP_FORMAT_CHECK", "1").arg("data.csv.gz");
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("no stats available"), "{stderr}");
+}
+
 #[test]
 #[serial]
 fn tojsonl_boston_trim() {

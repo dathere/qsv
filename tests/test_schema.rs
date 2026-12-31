@@ -1310,6 +1310,93 @@ fn generate_schema_input_without_file_name() {
     );
 }
 
+// #5296: a converted input gets the schema of the same data as a plain CSV, under its own name
+#[test]
+#[file_serial]
+fn generate_schema_converted_input() {
+    let wrk = Workdir::new("generate_schema_converted_input");
+    let inputs = if cfg!(feature = "polars") {
+        vec![
+            "boston311-100.csv.zip",
+            "boston311-100.csv.gz",
+            "NYC311-5.parquet",
+        ]
+    } else {
+        vec!["boston311-100.csv.zip"]
+    };
+    for input in inputs {
+        wrk.load_test_file(input);
+        let mut cmd = wrk.command("select");
+        cmd.args(["1-", input, "--output", "plain.csv"]);
+        wrk.assert_success(&mut cmd);
+
+        for file in ["plain.csv", input] {
+            let mut cmd = wrk.command("schema");
+            cmd.arg(file);
+            wrk.assert_success(&mut cmd);
+        }
+        let expected = wrk.read_to_string("plain.csv.schema.json").unwrap();
+        assert!(expected.contains(r#""integer""#), "{expected}");
+        let got = wrk.read_to_string(&format!("{input}.schema.json")).unwrap();
+        assert_eq!(got, expected.replace("plain.csv", input));
+    }
+}
+
+// #5296: `-` is the same as no input
+#[test]
+#[file_serial]
+fn generate_schema_stdin_dash() {
+    let wrk = Workdir::new("generate_schema_stdin_dash");
+    let mut cmd = wrk.command("schema");
+    cmd.arg("-");
+    let output = wrk.output_with_piped_stdin(&mut cmd, b"id,name\n1,Ann\n2,Bob\n".to_vec());
+    assert!(output.status.success(), "{output:?}");
+
+    let got = schema_properties(&wrk, "stdin.csv.schema.json");
+    assert_eq!(got["id"]["type"], serde_json::json!(["integer"]));
+    assert_eq!(got["name"]["type"], serde_json::json!(["string"]));
+}
+
+// #5296: with `< stdin.csv`, that file is the input and isn't overwritten
+#[test]
+#[file_serial]
+fn generate_schema_stdin_is_stdin_csv() {
+    let wrk = Workdir::new("generate_schema_stdin_is_stdin_csv");
+    let data = "id,name\n1,Ann\n2,Bob\n";
+    wrk.create_from_string("stdin.csv", data);
+    for args in [vec![], vec!["-"]] {
+        let mut cmd = wrk.command("schema");
+        cmd.args(&args)
+            .stdin(std::fs::File::open(wrk.path("stdin.csv")).unwrap());
+        wrk.assert_success(&mut cmd);
+
+        assert_eq!(wrk.read_to_string("stdin.csv").unwrap(), data, "{args:?}");
+        let got = schema_properties(&wrk, "stdin.csv.schema.json");
+        assert_eq!(got["id"]["type"], serde_json::json!(["integer"]));
+        assert_eq!(got["name"]["type"], serde_json::json!(["string"]));
+    }
+}
+
+// #5296: no stats are computed for a plain CSV that is named like a gzip file
+#[test]
+#[file_serial]
+fn generate_schema_without_stats_is_an_error() {
+    let wrk = Workdir::new("generate_schema_without_stats_is_an_error");
+    wrk.create_from_string("data.csv.gz", "id,name\n1,Ann\n");
+    let mut cmd = wrk.command("schema");
+    cmd.env("QSV_SKIP_FORMAT_CHECK", "1").arg("data.csv.gz");
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("no stats available"), "{stderr}");
+    assert!(!wrk.path("data.csv.gz.schema.json").exists());
+
+    // an empty file has no columns, so its schema has none either
+    wrk.create_from_string("empty.csv", "");
+    let mut cmd = wrk.command("schema");
+    cmd.arg("empty.csv");
+    wrk.assert_success(&mut cmd);
+    assert!(schema_properties(&wrk, "empty.csv.schema.json").is_empty());
+}
+
 #[cfg(feature = "polars")]
 #[test]
 #[file_serial]

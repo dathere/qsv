@@ -152,7 +152,7 @@ use stats::Frequencies;
 use crate::{
     CliResult,
     cmd::stats::StatsData,
-    config::Config,
+    config::{Config, Delimiter},
     regex_oncelock,
     util::{self, StatsMode},
 };
@@ -204,25 +204,31 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // We use a fixed "stdin.csv" filename instead of a temporary file with random characters
     // so the name of the generated schema.json file is readable and predictable
     // (stdin.csv.schema.json)
-    let (input_path, input_filename) = if let Some(ref input) = args.arg_input {
+    let (input_path, input_filename) = if let Some(ref input) = args.arg_input
+        && input != "-"
+    {
         let Some(filename) = Path::new(&input).file_name() else {
             return fail_incorrectusage_clierror!("<input> must be a file path: {input}");
         };
         let filename = filename.to_string_lossy().to_string();
         (input.clone(), filename)
     } else {
-        let mut stdin_file = File::create(STDIN_CSV)?;
-        let stdin = std::io::stdin();
-        let mut stdin_handle = stdin.lock();
-        std::io::copy(&mut stdin_handle, &mut stdin_file)?;
-        drop(stdin_handle);
+        // with `< stdin.csv`, creating the file would empty it before it is read
+        if util::check_not_input(None, Path::new(STDIN_CSV)).is_ok() {
+            let mut stdin_file = File::create(STDIN_CSV)?;
+            std::io::copy(&mut std::io::stdin().lock(), &mut stdin_file)?;
+        }
         args.arg_input = Some(STDIN_CSV.to_string());
         (STDIN_CSV.to_string(), STDIN_CSV.to_string())
     };
 
+    // read from the converted file, but name the schema after the input
+    let read_path = resolve_input(&input_path, args.flag_delimiter)?;
+    args.arg_input = Some(read_path.clone());
+
     // we're loading the entire file into memory, we need to check avail mem
     util::mem_file_check(
-        &std::path::PathBuf::from(&input_path),
+        &std::path::PathBuf::from(&read_path),
         false,
         args.flag_memcheck,
     )?;
@@ -329,6 +335,16 @@ pub fn infer_schema_from_stats(
 ) -> CliResult<Map<String, Value>> {
     // invoke cmd::stats
     let (csv_fields, csv_stats) = util::get_stats_records(args, StatsMode::Schema)?;
+
+    // no stats is only right for an input without columns, i.e. an empty file
+    if csv_fields.is_empty()
+        && !Config::new(args.arg_input.as_ref())
+            .reader()?
+            .byte_headers()?
+            .is_empty()
+    {
+        return fail_clierror!("no stats available for this input.");
+    }
 
     // Name-keyed outputs (this command's JSON Schema `properties`, and tojsonl's JSON
     // objects — both reach here via this shared fn) cannot represent two columns sharing a
@@ -636,6 +652,20 @@ pub fn infer_schema_from_stats(
     }
 
     Ok(properties_map)
+}
+
+/// The path to read `input` from. No stats are computed for special formats (gzip, zip, Parquet,
+/// etc.), so for those this is the temp CSV they are converted to, which is deleted on exit.
+pub fn resolve_input(input: &str, delimiter: Option<Delimiter>) -> CliResult<String> {
+    // the temp CSV is read back with a comma unless --delimiter is given, so write it that way,
+    // whatever QSV_DEFAULT_DELIMITER says
+    let resolved = Config::new(Some(&input.to_string()))
+        .delimiter(delimiter.or(Some(Delimiter(b','))))
+        .resolved_path()?;
+    Ok(resolved.map_or_else(
+        || input.to_string(),
+        |path| path.to_string_lossy().into_owned(),
+    ))
 }
 
 /// (min, max) length in characters of each column in `columns`, keyed by column index.

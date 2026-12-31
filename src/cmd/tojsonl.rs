@@ -64,7 +64,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use strum_macros::EnumString;
 
-use super::schema::infer_schema_from_stats;
+use super::schema::{infer_schema_from_stats, resolve_input};
 use crate::{
     CliError, CliResult,
     config::{Config, Delimiter},
@@ -119,6 +119,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .into_os_string()
         .into_string()
         .unwrap();
+    let input_filename = resolve_input(&input_filename, args.flag_delimiter)?;
     let conf = Config::new(Some(&input_filename)).delimiter(args.flag_delimiter);
 
     // we're loading the entire file into memory, we need to check avail mem

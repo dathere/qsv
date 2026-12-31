@@ -332,3 +332,37 @@ b,2
     assert_eq!(got, expected);
     assert_eq!(got_backup, expected_backup);
 }
+
+#[test]
+fn edit_in_place_keeps_delimiter() {
+    let wrk = Workdir::new("edit_in_place_keeps_delimiter");
+    for (file, delim) in [("data.tsv", "\t"), ("data.tab", "\t"), ("data.ssv", ";")] {
+        let before = format!("letter{delim}number\na{delim}1\nb{delim}2\n");
+        wrk.create_from_string(file, &before);
+
+        let mut cmd = wrk.command("edit");
+        cmd.args(["--in-place", file, "number", "0", "3,5"]);
+        wrk.assert_success(&mut cmd);
+
+        let got = wrk.read_to_string(file).unwrap();
+        assert_eq!(got, before.replace('1', "3,5"), "{file}");
+    }
+}
+
+#[test]
+fn edit_in_place_keeps_snappy_compression() {
+    let wrk = Workdir::new("edit_in_place_keeps_snappy_compression");
+    wrk.create_from_string("data.tsv", "letter\tnumber\na\t1\nb\t2\n");
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "data.tsv", "--output", "data.tsv.sz"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("edit");
+    cmd.args(["--in-place", "data.tsv.sz", "number", "0", "3"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["decompress", "data.tsv.sz"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(got, "letter\tnumber\na\t3\nb\t2");
+}

@@ -58,7 +58,11 @@ use csv::Writer;
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 
-use crate::{CliResult, config::Config, util};
+use crate::{
+    CliResult,
+    config::{Config, is_snappy_extension},
+    util,
+};
 
 #[allow(dead_code)]
 #[derive(Deserialize)]
@@ -120,7 +124,19 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         None
     };
     let mut wtr: Writer<Box<dyn std::io::Write>> = if let Some(tf) = tempfile.as_mut() {
-        csv::Writer::from_writer(Box::new(tf.as_file_mut()))
+        // write what the input was: same delimiter, and still snappy-compressed if it was
+        let snappy = in_place_path
+            .as_ref()
+            .is_some_and(|p| is_snappy_extension(p));
+        let file = tf.as_file_mut();
+        let out: Box<dyn std::io::Write> = if snappy {
+            Box::new(snap::write::FrameEncoder::new(file))
+        } else {
+            Box::new(file)
+        };
+        csv::WriterBuilder::new()
+            .delimiter(conf.configured_delimiter())
+            .from_writer(out)
     } else {
         Config::new(args.flag_output.as_ref()).writer()?
     };

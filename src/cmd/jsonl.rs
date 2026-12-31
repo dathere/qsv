@@ -33,6 +33,7 @@ Common options:
 "#;
 
 use std::{
+    collections::HashSet,
     fs,
     io::{self, BufRead, BufReader},
 };
@@ -129,12 +130,12 @@ fn count_fields(value: &Value) -> usize {
     }
 }
 
-/// The first field of `value` that has a non-null value, but no column in `headers`.
-fn find_field_without_column(value: &Value, headers: &[Vec<String>]) -> Option<String> {
+/// The first field of `value` that has a non-null value, but isn't in `columns`.
+fn find_field_without_column(value: &Value, columns: &HashSet<Vec<String>>) -> Option<String> {
     infer_headers(value)
         .into_iter()
         .find(|path| {
-            !headers.contains(path) && get_value_at_path(value, path).is_some_and(|v| !v.is_null())
+            !columns.contains(path) && get_value_at_path(value, path).is_some_and(|v| !v.is_null())
         })
         .map(|path| column_name(&path))
 }
@@ -218,6 +219,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     };
 
     let mut headers: Vec<Vec<String>> = Vec::new();
+    // the same paths as `headers`, for lookups
+    let mut columns: HashSet<Vec<String>> = HashSet::new();
     let mut headers_emitted: bool = false;
 
     // amortize memory allocation by reusing record
@@ -310,6 +313,7 @@ Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
 
             if let Some(value) = header_value {
                 headers = infer_headers(&value);
+                columns = headers.iter().cloned().collect();
 
                 let headers_formatted = headers
                     .iter()
@@ -335,7 +339,7 @@ Use `tojsonl` command to convert _to_ jsonl instead of _from_ jsonl.",
                     Ok(v) => {
                         let (record, has_unwritten) = json_line_to_csv_record(&v, &headers);
                         let left_out = if has_unwritten {
-                            find_field_without_column(&v, &headers)
+                            find_field_without_column(&v, &columns)
                         } else {
                             None
                         };

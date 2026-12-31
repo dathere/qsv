@@ -249,6 +249,27 @@ fn jsonl_field_not_in_first_line() {
 }
 
 #[test]
+fn jsonl_counts_lines_with_fields_left_out() {
+    let wrk = Workdir::new("jsonl_counts_lines_with_fields_left_out");
+    wrk.create_from_string(
+        "data.jsonl",
+        "{\"a\":1}\n{\"a\":2,\"b\":1}\n{\"a\":3}\n{\"a\":4,\"c\":1,\"d\":1}\n{\"b\":2}",
+    );
+
+    let mut cmd = wrk.command("jsonl");
+    // one line per batch, so that the count spans batches
+    cmd.args(["--batch", "1"]).arg("data.jsonl");
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("3 input line(s) have fields that were left out")
+            && stderr.contains("\"b\" on line 2."),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn jsonl_missing_and_null_fields_are_empty() {
     let wrk = Workdir::new("jsonl_missing_and_null_fields_are_empty");
     wrk.create_from_string(

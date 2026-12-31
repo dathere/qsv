@@ -362,8 +362,7 @@ fn json_jaq_not_an_object() {
 
     let mut cmd = wrk.command("json");
     cmd.arg("data.json").args(["--jaq", ".pages[].items"]);
-    wrk.assert_err(&mut cmd);
-    let got = wrk.output_stderr(&mut cmd);
+    let got = wrk.stderr_on_error(&mut cmd);
     assert!(got.contains("The --jaq filter returned null"), "{got}");
     assert!(got.contains(".pages[].items // empty"), "{got}");
 
@@ -375,7 +374,7 @@ fn json_jaq_not_an_object() {
 
     let mut cmd = wrk.command("json");
     cmd.arg("data.json").args(["--jaq", ".pages[].items[]?.id"]);
-    let got = wrk.output_stderr(&mut cmd);
+    let got = wrk.stderr_on_error(&mut cmd);
     assert!(got.contains("The --jaq filter returned a number"), "{got}");
 }
 

@@ -134,6 +134,9 @@ json options:
                            which is identical to the popular JSON command-line tool - jq.
                            https://jqlang.github.io/jq/
                            Note that the filter is applied BEFORE converting JSON to CSV
+                           The filter has to return objects or arrays of objects. If it returns
+                           several, all of them become rows. Add "// empty" to skip nulls,
+                           e.g. '.pages[].items // empty'
     -s, --select <cols>    Select, reorder or drop columns for output.
                            Otherwise, all the columns will be output in the same order as
                            the first object's keys in the JSON data.
@@ -299,6 +302,29 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             },
             other => other,
         };
+
+        // Only objects can become rows, so say what to do about anything else
+        if let Some(other) = value
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| !row.is_object()))
+        {
+            let kind = match other {
+                Value::Null => "null",
+                Value::Bool(_) => "a boolean",
+                Value::Number(_) => "a number",
+                Value::String(_) => "a string",
+                _ => "an array nested too deeply",
+            };
+            let hint = if other.is_null() {
+                " Add `// empty` to skip nulls, e.g. `.pages[].items // empty`."
+            } else {
+                ""
+            };
+            return fail_clierror!(
+                "The --jaq filter returned {kind}, but only objects and arrays of objects can be \
+                 converted to CSV.{hint}"
+            );
+        }
     }
 
     if value.is_null() {

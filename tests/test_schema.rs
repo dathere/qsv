@@ -1485,3 +1485,23 @@ fn schema_statscache_mode_none() {
         "not a stats cache"
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn schema_statscache_mode_none_snappy_symlink() {
+    // the symlink has the .sz extension, but its target does not
+    let wrk = Workdir::new("schema_statscache_mode_none_snappy_symlink");
+    wrk.create("in.csv", vec![svec!["id", "name"], svec!["1", "Ann"]]);
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "in.csv", "--output", "blob"]);
+    wrk.assert_success(&mut cmd);
+    std::os::unix::fs::symlink(wrk.path("blob"), wrk.path("link.csv.sz")).unwrap();
+
+    let schema = |mode: &str| -> String {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["--stdout", "link.csv.sz"]);
+        wrk.stdout_on_success(&mut cmd)
+    };
+    assert_eq!(schema("none"), schema("auto"));
+}

@@ -992,7 +992,8 @@ pub fn get_stats_records_flexible(
         // keeps a decompressed input around until the child has read it
         let stdin_tmpdir;
         if bypass_cache {
-            let stdin_path = if is_snappy_extension(&canonical_input_path) {
+            // like `Config`, go by the given path: a symlink's target can have another extension
+            let stdin_path = if is_snappy_extension(Path::new(input_path)) {
                 stdin_tmpdir = tempfile::tempdir()?;
                 PathBuf::from(super::decompress_snappy_file(
                     &canonical_input_path,

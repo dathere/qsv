@@ -658,7 +658,7 @@ pub fn get_stats_records_flexible(
         .flag_delimiter
         .or_else(|| Some(Delimiter(rconfig.get_delimiter())));
 
-    let stats_data_current = if statsdata_path.exists() {
+    let stats_data_current = if !bypass_cache && statsdata_path.exists() {
         let statsdata_metadata = std::fs::metadata(&statsdata_path)?;
 
         let input_metadata = std::fs::metadata(input_path)?;
@@ -775,7 +775,7 @@ pub fn get_stats_records_flexible(
     let mut csv_stats: Vec<StatsData> = Vec::with_capacity(csv_fields.len());
 
     // if stats_data file exists and is current, use it
-    if stats_data_current && !args.flag_force && !bypass_cache {
+    if stats_data_current && !args.flag_force {
         let statsdatajson_rdr =
             BufReader::with_capacity(DEFAULT_RDR_BUFFER_CAPACITY, File::open(statsdata_path)?);
 
@@ -885,6 +885,17 @@ pub fn get_stats_records_flexible(
         } else {
             stats_args.flag_dates_whitelist.as_str()
         };
+        // Sniffing samples an indexed file throughout, but the child only sees stdin, which has no
+        // index, so sniff the file here. A list that can't be passed as an argument (it starts
+        // with a dash, or has the tab the arguments are split on) is left for the child to sniff.
+        let sniffed_whitelist = if bypass_cache && dates_whitelist.eq_ignore_ascii_case("sniff") {
+            crate::cmd::stats::resolve_sniff_whitelist(Path::new(input_path))
+                .ok()
+                .filter(|list| !list.starts_with('-') && !list.contains('\t'))
+        } else {
+            None
+        };
+        let dates_whitelist = sniffed_whitelist.as_deref().unwrap_or(dates_whitelist);
 
         // we do rustfmt::skip here as it was breaking the stats cmdline along strange
         // boundaries, causing CI errors.

@@ -25366,3 +25366,38 @@ fn viz_smart_bivariate_statscache_mode_none() {
         assert!(!wrk.path(artifact).exists(), "{artifact} was created");
     }
 }
+
+// The index is what lets date sniffing see values that only appear late in the file. The stats are
+// computed from stdin with QSV_STATSCACHE_MODE=none, which has no index.
+#[test]
+fn viz_smart_statscache_mode_none_indexed_late_dates() {
+    let wrk = Workdir::new("viz_smart_statscache_mode_none_indexed_late_dates");
+    let mut rows = String::from("id,when\n");
+    for i in 0..20_000 {
+        if i < 15_000 {
+            rows.push_str(&format!("{i},\n"));
+        } else {
+            rows.push_str(&format!("{i},2024-01-{:02}\n", i % 28 + 1));
+        }
+    }
+    wrk.create_from_string("late.csv", &rows);
+    let mut index_cmd = wrk.command("index");
+    index_cmd.arg("late.csv");
+    wrk.assert_success(&mut index_cmd);
+
+    let summary = |mode: &str| -> String {
+        let mut cmd = wrk.command("viz");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["smart", "late.csv", "-o", "late.html"]);
+        let out = wrk.output(&mut cmd);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{mode} failed: {stderr}");
+        stderr
+    };
+    let without_cache = summary("none");
+    assert!(
+        without_cache.contains("charting 2 column(s)"),
+        "{without_cache}"
+    );
+    assert_eq!(without_cache, summary("auto"));
+}

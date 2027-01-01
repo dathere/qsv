@@ -36087,7 +36087,7 @@ fn smart_prepare(args: &Args, progress: &ProgressBar, show_progress: bool) -> Cl
         } else if stats_cache_disabled {
             viz_note(
                 "viz smart --smarter: moarstats enrichment needs the stats cache, which \
-                 QSV_STATSCACHE_MODE=none disables. Using the standard Data Schematic instead.",
+                 QSV_STATSCACHE_MODE=none disables. Building the Data Schematic without it.",
             );
         } else {
             // Enrich the stats cache with moarstats advanced distribution-shape stats so

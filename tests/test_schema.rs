@@ -1445,3 +1445,89 @@ fn schema_read_only_input_directory() {
     assert!(!file_output.status.success());
     assert_eq!(leftovers, ["data.csv"]);
 }
+
+#[test]
+fn schema_statscache_mode_none() {
+    // QSV_STATSCACHE_MODE=none wrote a schema without any columns
+    let wrk = Workdir::new("schema_statscache_mode_none");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["id", "name", "date"],
+            svec!["1", "Ann", "2024-01-31"],
+            svec!["2", "", "2024-02-29"],
+        ],
+    );
+    let schema = |mode: &str| -> String {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["--stdout", "in.csv"]);
+        wrk.stdout_on_success(&mut cmd)
+    };
+
+    let without_cache = schema("none");
+    // no stats cache is left beside the input
+    for artifact in [
+        "in.stats.csv",
+        "in.stats.csv.json",
+        "in.stats.csv.data.jsonl",
+    ] {
+        assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+    }
+    assert_eq!(without_cache, schema("auto"));
+
+    // an existing cache is neither used, changed nor removed
+    let jsonl = wrk.path("in.stats.csv.data.jsonl");
+    std::fs::write(&jsonl, "not a stats cache").unwrap();
+    assert_eq!(without_cache, schema("none"));
+    assert_eq!(
+        std::fs::read_to_string(&jsonl).unwrap(),
+        "not a stats cache"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn schema_statscache_mode_none_snappy_symlink() {
+    // the symlink has the .sz extension, but its target does not
+    let wrk = Workdir::new("schema_statscache_mode_none_snappy_symlink");
+    wrk.create("in.csv", vec![svec!["id", "name"], svec!["1", "Ann"]]);
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "in.csv", "--output", "blob"]);
+    wrk.assert_success(&mut cmd);
+    std::os::unix::fs::symlink(wrk.path("blob"), wrk.path("link.csv.sz")).unwrap();
+
+    let schema = |mode: &str| -> String {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["--stdout", "link.csv.sz"]);
+        wrk.stdout_on_success(&mut cmd)
+    };
+    assert_eq!(schema("none"), schema("auto"));
+}
+
+#[test]
+fn schema_statscache_mode_none_sniff_preamble() {
+    // the stats child reads stdin, which is never sniffed, so it read the preamble as data
+    let wrk = Workdir::new("schema_statscache_mode_none_sniff_preamble");
+    wrk.create_from_string(
+        "in.csv",
+        "Report title\nGenerated today\n\nid,name\n1,Ann\n2,Bob\n3,Cy\n",
+    );
+    let run = |command: &str, mode: &str| -> String {
+        let mut cmd = wrk.command(command);
+        cmd.env("QSV_SNIFF_PREAMBLE", "1")
+            .env("QSV_STATSCACHE_MODE", mode);
+        if command == "schema" {
+            cmd.arg("--stdout");
+        }
+        cmd.arg("in.csv");
+        wrk.stdout_on_success(&mut cmd)
+    };
+
+    assert_eq!(
+        run("tojsonl", "none"),
+        "{\"id\":1,\"name\":\"Ann\"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"Cy\"}"
+    );
+    assert_eq!(run("schema", "none"), run("schema", "auto"));
+}

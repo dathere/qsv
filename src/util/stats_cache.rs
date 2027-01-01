@@ -4,7 +4,7 @@ use std::{
     env,
     fs::File,
     io::{self, BufRead, BufReader},
-    path::Path,
+    path::{Path, PathBuf},
     str,
 };
 
@@ -18,7 +18,10 @@ use super::{
 use crate::{
     CliError, CliResult,
     cmd::stats::{STATSDATA_TYPES_MAP, StatsData},
-    config::{Config, DEFAULT_RDR_BUFFER_CAPACITY, Delimiter, SpecialFormat, get_special_format},
+    config::{
+        Config, DEFAULT_RDR_BUFFER_CAPACITY, Delimiter, SpecialFormat, get_special_format,
+        is_snappy_extension,
+    },
 };
 
 const DEFAULT_STATSCACHE_MODE: &str = "auto";
@@ -598,8 +601,12 @@ pub fn get_stats_records_flexible(
         );
     }
 
+    // Schema mode's callers (`schema` and `tojsonl`) can't infer types without stats, so with
+    // "none" compute them anyway, but without reading, writing or removing any cache file.
+    let bypass_cache = env_mode == "none" && requested_mode == StatsMode::Schema;
+
     if requested_mode == StatsMode::None
-        || env_mode == "none"
+        || (env_mode == "none" && !bypass_cache)
         || args.arg_input.is_none()
         || args.arg_input.as_ref() == Some(&"-".to_string())
         // safety: we know that by this point, args.arg_input is not None as
@@ -760,7 +767,7 @@ pub fn get_stats_records_flexible(
     let mut csv_stats: Vec<StatsData> = Vec::with_capacity(csv_fields.len());
 
     // if stats_data file exists and is current, use it
-    if stats_data_current && !args.flag_force {
+    if stats_data_current && !args.flag_force && !bypass_cache {
         let statsdatajson_rdr =
             BufReader::with_capacity(DEFAULT_RDR_BUFFER_CAPACITY, File::open(statsdata_path)?);
 
@@ -854,7 +861,12 @@ pub fn get_stats_records_flexible(
 
         let statsdatajson_path = &canonical_input_path.with_extension("stats.csv.data.jsonl");
 
-        let input = stats_args.arg_input.unwrap_or_else(|| "-".to_string());
+        // `stats` leaves its cache files beside the file it reads, but not when it reads stdin
+        let input = if bypass_cache {
+            "-".to_string()
+        } else {
+            stats_args.arg_input.unwrap_or_else(|| "-".to_string())
+        };
 
         // for the date-inferring modes (Schema/ProfileSchema), default an unspecified
         // whitelist to "sniff" so date/datetime columns are auto-detected rather than left as
@@ -977,6 +989,22 @@ pub fn get_stats_records_flexible(
         } else {
             stats_cmd.args(stats_args_vec);
         }
+        // keeps a decompressed input around until the child has read it
+        let stdin_tmpdir;
+        if bypass_cache {
+            // like `Config`, go by the given path: a symlink's target can have another extension
+            let stdin_path = if is_snappy_extension(Path::new(input_path)) {
+                stdin_tmpdir = tempfile::tempdir()?;
+                PathBuf::from(super::decompress_snappy_file(
+                    &canonical_input_path,
+                    &stdin_tmpdir,
+                )?)
+            } else {
+                canonical_input_path.clone()
+            };
+            // stdin is never sniffed, so start past any preamble that `QSV_SNIFF_PREAMBLE` finds
+            stats_cmd.stdin(rconfig.open_past_preamble(&stdin_path)?);
+        }
         let stats_output = stats_cmd.output()?;
         let status = stats_output.status;
         if !status.success() {
@@ -1012,38 +1040,45 @@ pub fn get_stats_records_flexible(
 
         // sync the canonical stats cache pair BEFORE writing the JSONL beside it, so the JSONL is
         // not older than the sidecar `stats_jsonl_predates_stats_cache` compares it against
-        let canonical_synced =
-            sync_stats_cache_to_canonical(Path::new(input_path), &canonical_input_path);
+        let canonical_synced = bypass_cache
+            || sync_stats_cache_to_canonical(Path::new(input_path), &canonical_input_path);
 
         // create a stats data jsonl from the output of the stats command
         // stats command always writes comma-delimited CSV to tempfile,
         // so b',' is correct here regardless of the original input delimiter
-        let statsdatajson_rdr: Box<dyn BufRead> = match csv_to_jsonl(
-            &tempfile_path,
-            &STATSDATA_TYPES_MAP,
-            statsdatajson_path,
-            b',',
-            &canonical_input_path,
-        ) {
-            Ok(()) => Box::new(BufReader::with_capacity(
-                DEFAULT_RDR_BUFFER_CAPACITY,
-                File::open(statsdatajson_path)?,
-            )),
-            // This process may not write to the input's directory (read-only directory or mount):
-            // the stats are still in the child's --output tempfile, so use them for this
-            // run without a cache instead of failing the caller (#5214).
-            Err(e) => {
-                if !super::is_write_denied(&e, statsdatajson_path) {
-                    return Err(e);
-                }
-                log::warn!(
-                    "Could not write {}: {e}. Continuing without it.",
-                    statsdatajson_path.display()
-                );
-                let mut jsonl = Vec::new();
-                csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
-                Box::new(io::Cursor::new(jsonl))
-            },
+        let jsonl_in_memory = || -> CliResult<Box<dyn BufRead>> {
+            let mut jsonl = Vec::new();
+            csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
+            Ok(Box::new(io::Cursor::new(jsonl)))
+        };
+        let statsdatajson_rdr: Box<dyn BufRead> = if bypass_cache {
+            jsonl_in_memory()?
+        } else {
+            match csv_to_jsonl(
+                &tempfile_path,
+                &STATSDATA_TYPES_MAP,
+                statsdatajson_path,
+                b',',
+                &canonical_input_path,
+            ) {
+                Ok(()) => Box::new(BufReader::with_capacity(
+                    DEFAULT_RDR_BUFFER_CAPACITY,
+                    File::open(statsdatajson_path)?,
+                )),
+                // This process may not write to the input's directory (read-only directory or
+                // mount): the stats are still in the child's --output tempfile, so use them for
+                // this run without a cache instead of failing the caller (#5214).
+                Err(e) => {
+                    if !super::is_write_denied(&e, statsdatajson_path) {
+                        return Err(e);
+                    }
+                    log::warn!(
+                        "Could not write {}: {e}. Continuing without it.",
+                        statsdatajson_path.display()
+                    );
+                    jsonl_in_memory()?
+                },
+            }
         };
 
         let mut curr_line: String;

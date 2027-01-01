@@ -162,7 +162,8 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             jobs -= 1; // save one thread for other tasks
         }
 
-        compress(input_reader, output_writer, jobs, gzp::BUFSIZE * 2)?;
+        // count the bytes instead of using input_bytes, which is 0 for stdin
+        let input_bytes = compress(input_reader, output_writer, jobs, gzp::BUFSIZE * 2)?;
         let compressed_bytes = if let Some(path) = &args.flag_output {
             fs::metadata(path)?.len()
         } else {
@@ -243,12 +244,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 }
 
 // multithreaded streaming snappy compression
+// returns the number of uncompressed bytes read from src
 pub fn compress<R: Read, W: Write + Send + 'static>(
     mut src: R,
     dst: W,
     jobs: usize,
     buf_size: usize,
-) -> CliResult<()> {
+) -> CliResult<u64> {
     let mut writer = ParCompressBuilder::<Snap>::new()
         .num_threads(jobs)?
         // the buffer size must be at least gzp::DICT_SIZE
@@ -259,10 +261,10 @@ pub fn compress<R: Read, W: Write + Send + 'static>(
         })?
         .pin_threads(Some(0))
         .from_writer(dst);
-    io::copy(&mut src, &mut writer)?;
+    let bytes_read = io::copy(&mut src, &mut writer)?;
     writer.finish()?;
 
-    Ok(())
+    Ok(bytes_read)
 }
 
 // single-threaded streaming snappy decompression

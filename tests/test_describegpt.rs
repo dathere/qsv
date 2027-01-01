@@ -5691,3 +5691,72 @@ fn describegpt_duckdb_runs_the_sql_that_was_scored() {
         }
     }
 }
+
+// QSV_STATSCACHE_MODE=none was ignored, so the analysis wrote a stats cache beside the input,
+// replacing one that was already there.
+#[test]
+fn describegpt_statscache_mode_none() {
+    let wrk = Workdir::new("describegpt_statscache_mode_none");
+    // the index is what lets date sniffing see these late dates
+    let mut rows = vec![svec!["id", "when"]];
+    for i in 0..5_000 {
+        let when = if i < 4_000 {
+            String::new()
+        } else {
+            format!("2024-01-{:02}", i % 28 + 1)
+        };
+        rows.push(vec![i.to_string(), when]);
+    }
+    wrk.create_indexed("in.csv", rows);
+    let artifacts = [
+        "in.stats.csv",
+        "in.stats.csv.json",
+        "in.stats.csv.data.jsonl",
+    ];
+
+    // plain stats, and moarstats, which returns its results through the stats cache
+    for addl_cols in [None, Some("moar")] {
+        let stats = |mode: &str| -> String {
+            let mut cmd = wrk.command("describegpt");
+            cmd.env("QSV_STATSCACHE_MODE", mode).args([
+                "in.csv",
+                "--dictionary",
+                "--prepare-context",
+                "--no-cache",
+            ]);
+            if let Some(list) = addl_cols {
+                cmd.args(["--addl-cols-list", list]);
+            }
+            let got: String = wrk.stdout_on_success(&mut cmd);
+            let json: serde_json::Value = serde_json::from_str(&got).unwrap();
+            json["analysis_results"]["stats"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // no stats cache is left beside the input
+        for artifact in artifacts {
+            let _ = std::fs::remove_file(wrk.path(artifact));
+        }
+        let without_cache = stats("none");
+        for artifact in artifacts {
+            assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+        }
+        assert!(without_cache.contains("when,Date,"), "{without_cache}");
+        assert_eq!(without_cache, stats("auto"));
+
+        // an existing one is neither used nor changed
+        for artifact in artifacts {
+            std::fs::write(wrk.path(artifact), "not a stats cache").unwrap();
+        }
+        assert_eq!(without_cache, stats("none"));
+        for artifact in artifacts {
+            assert_eq!(
+                std::fs::read_to_string(wrk.path(artifact)).unwrap(),
+                "not a stats cache",
+                "{artifact} was changed"
+            );
+        }
+    }
+}

@@ -571,6 +571,11 @@ pub fn mirror_stats_jsonl_to_canonical(
     }
 }
 
+/// Whether `QSV_STATSCACHE_MODE=none` forbids using the stats cache.
+pub fn stats_cache_disabled() -> bool {
+    env::var("QSV_STATSCACHE_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
+}
+
 /// Get the stats records for `args`, reading or regenerating the stats cache as needed.
 ///
 /// `SchemaArgs` is `schema`'s own docopt target, so it cannot carry a `--flexible` field
@@ -601,12 +606,15 @@ pub fn get_stats_records_flexible(
         );
     }
 
-    // Schema mode's callers (`schema` and `tojsonl`) can't infer types without stats, so with
-    // "none" compute them anyway, but without reading, writing or removing any cache file.
-    let bypass_cache = env_mode == "none" && requested_mode == StatsMode::Schema;
+    // The callers of these modes (`schema` and `tojsonl`; `profile` and `viz smart`) can't work
+    // without stats, so with "none" compute them anyway, but without reading, writing or removing
+    // any cache file.
+    let cache_disabled = stats_cache_disabled();
+    let bypass_cache =
+        cache_disabled && matches!(requested_mode, StatsMode::Schema | StatsMode::ProfileSchema);
 
     if requested_mode == StatsMode::None
-        || (env_mode == "none" && !bypass_cache)
+        || (cache_disabled && !bypass_cache)
         || args.arg_input.is_none()
         || args.arg_input.as_ref() == Some(&"-".to_string())
         // safety: we know that by this point, args.arg_input is not None as
@@ -650,7 +658,7 @@ pub fn get_stats_records_flexible(
         .flag_delimiter
         .or_else(|| Some(Delimiter(rconfig.get_delimiter())));
 
-    let stats_data_current = if statsdata_path.exists() {
+    let stats_data_current = if !bypass_cache && statsdata_path.exists() {
         let statsdata_metadata = std::fs::metadata(&statsdata_path)?;
 
         let input_metadata = std::fs::metadata(input_path)?;
@@ -767,7 +775,7 @@ pub fn get_stats_records_flexible(
     let mut csv_stats: Vec<StatsData> = Vec::with_capacity(csv_fields.len());
 
     // if stats_data file exists and is current, use it
-    if stats_data_current && !args.flag_force && !bypass_cache {
+    if stats_data_current && !args.flag_force {
         let statsdatajson_rdr =
             BufReader::with_capacity(DEFAULT_RDR_BUFFER_CAPACITY, File::open(statsdata_path)?);
 
@@ -877,6 +885,17 @@ pub fn get_stats_records_flexible(
         } else {
             stats_args.flag_dates_whitelist.as_str()
         };
+        // Sniffing samples an indexed file throughout, but the child only sees stdin, which has no
+        // index, so sniff the file here. A list that can't be passed as an argument (it starts
+        // with a dash, or has the tab the arguments are split on) is left for the child to sniff.
+        let sniffed_whitelist = if bypass_cache && dates_whitelist.eq_ignore_ascii_case("sniff") {
+            crate::cmd::stats::resolve_sniff_whitelist(Path::new(input_path))
+                .ok()
+                .filter(|list| !list.starts_with('-') && !list.contains('\t'))
+        } else {
+            None
+        };
+        let dates_whitelist = sniffed_whitelist.as_deref().unwrap_or(dates_whitelist);
 
         // we do rustfmt::skip here as it was breaking the stats cmdline along strange
         // boundaries, causing CI errors.

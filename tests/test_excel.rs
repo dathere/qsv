@@ -2272,3 +2272,36 @@ fn excel_output_tsv_extension() {
     let header = got.lines().next().unwrap();
     assert!(header.contains('\t') && !header.contains(','), "{header}");
 }
+
+#[test]
+fn excel_open_range_reaches_the_last_row_below_blank_rows() {
+    // the table is in B4:C8, with three blank rows above it and a blank column before it
+    let wrk = Workdir::new("excel_open_range_reaches_the_last_row_below_blank_rows");
+    let xlsx_file = wrk.load_test_file("excel-table-below-row-1.xlsx");
+
+    let all = vec![
+        svec!["store", "sales"],
+        svec!["North", "10"],
+        svec!["South", "20"],
+        svec!["East", "30"],
+        svec!["West", "40"],
+    ];
+    for range in ["B4:C8", "B4:C", "B:C", "Sales!B4:C"] {
+        let mut cmd = wrk.command("excel");
+        cmd.arg("--range").arg(range).arg(&xlsx_file);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, all, "{range}");
+    }
+
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--range").arg("B6:C").arg(&xlsx_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, all[2..], "B6:C");
+
+    // past the last row there is nothing to export
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--range").arg("B9:C").arg(&xlsx_file);
+    wrk.assert_err(&mut cmd);
+    let got = wrk.output_stderr(&mut cmd);
+    assert!(got.contains("it ends before it starts"), "{got}");
+}

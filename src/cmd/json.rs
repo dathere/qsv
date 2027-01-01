@@ -134,6 +134,9 @@ json options:
                            which is identical to the popular JSON command-line tool - jq.
                            https://jqlang.github.io/jq/
                            Note that the filter is applied BEFORE converting JSON to CSV
+                           The filter has to return objects or arrays of objects. If it returns
+                           several, all of them become rows. Add "// empty" to skip nulls,
+                           e.g. '.pages[].items // empty'
     -s, --select <cols>    Select, reorder or drop columns for output.
                            Otherwise, all the columns will be output in the same order as
                            the first object's keys in the JSON data.
@@ -283,17 +286,45 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             serde_json::Value::Array(jaq_values)
         };
 
-        // If the result is an array wrapping another array, unwrap it.
-        // This allows the user to filter with '.data' for {"data": [...]} instead of not being able
-        // to use '.data'. Both '.data' and '.data[]' should work with this implementation.
-        value = if jaq_value
-            .as_array()
-            .is_some_and(|arr| arr.first().is_some_and(serde_json::Value::is_array))
-        {
-            jaq_value.as_array().unwrap().first().unwrap().to_owned()
-        } else {
-            jaq_value
+        // Unwrap arrays nested in the result, so that both '.data' and '.data[]' work for
+        // {"data": [...]}. A filter can also return several arrays (e.g. '.pages[].items'),
+        // so join all of them instead of only keeping the first one.
+        value = match jaq_value {
+            Value::Array(items) if items.iter().any(Value::is_array) => {
+                let mut rows = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Value::Array(nested) => rows.extend(nested),
+                        other => rows.push(other),
+                    }
+                }
+                Value::Array(rows)
+            },
+            other => other,
         };
+
+        // Only objects can become rows, so say what to do about anything else
+        if let Some(other) = value
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| !row.is_object()))
+        {
+            let kind = match other {
+                Value::Null => "null",
+                Value::Bool(_) => "a boolean",
+                Value::Number(_) => "a number",
+                Value::String(_) => "a string",
+                _ => "an array nested too deeply",
+            };
+            let hint = if other.is_null() {
+                " Add `// empty` to skip nulls, e.g. `.pages[].items // empty`."
+            } else {
+                ""
+            };
+            return fail_clierror!(
+                "The --jaq filter returned {kind}, but only objects and arrays of objects can be \
+                 converted to CSV.{hint}"
+            );
+        }
     }
 
     if value.is_null() {

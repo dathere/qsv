@@ -237,7 +237,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     // build schema for each field by their inferred type, min/max value/length, and unique values
     let mut properties_map: Map<String, Value> =
         match infer_schema_from_stats(&args, &input_filename, false, true) {
-            Ok(map) => map,
+            Ok(fields) => fields.into_iter().collect(),
             Err(e) => {
                 return fail_clierror!(
                     "Failed to infer schema via stats and frequency from {input_filename}: {e}"
@@ -310,8 +310,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     Ok(())
 }
 
-/// Builds JSON MAP object that corresponds to the "properties" object of JSON Schema (Draft
-/// 2020-12) by looking at CSV value stats Supported JSON Schema validation vocabularies:
+/// Builds the entries of the "properties" object of JSON Schema (Draft 2020-12), one per CSV column
+/// and in column order, by looking at CSV value stats. Columns that share a name each get an entry.
+/// Supported JSON Schema validation vocabularies:
 ///  * type
 ///    - "null", "boolean", "number", "integer", or "string", with built-in support for date/datetime
 ///      as "string" with "format" constraint (<https://json-schema.org/draft/2020-12/json-schema-validation#section-7.3.1>)
@@ -326,13 +327,14 @@ pub fn infer_schema_from_stats(
     input_filename: &str,
     quiet: bool,
     infer_unicode_lengths: bool,
-) -> CliResult<Map<String, Value>> {
+) -> CliResult<Vec<(String, Value)>> {
     // invoke cmd::stats
     let (csv_fields, csv_stats) = util::get_stats_records(args, StatsMode::Schema)?;
 
     // Name-keyed outputs (this command's JSON Schema `properties`, and tojsonl's JSON
     // objects — both reach here via this shared fn) cannot represent two columns sharing a
-    // name: the duplicates silently collapse onto a single key. Warn (once per duplicated
+    // name: schema keeps only the last one, and tojsonl writes both keys, of which most JSON
+    // parsers keep only the last. Warn (once per duplicated
     // name) so the result isn't trusted blindly. Only meaningful when headers are in use
     // (with --no-headers the "names" are the first data row).
     if !quiet && !args.flag_no_headers {
@@ -348,8 +350,8 @@ pub fn infer_schema_from_stats(
         }
         if !dupes.is_empty() {
             wwarn!(
-                "Duplicate column name(s) detected ({}). Name-keyed output collapses them onto a \
-                 single key, so the result is unreliable for these columns.",
+                "Duplicate column name(s) detected ({}). Name-keyed output can't tell them apart, \
+                 so the result is unreliable for these columns.",
                 dupes.join(", ")
             );
         }
@@ -386,8 +388,8 @@ pub fn infer_schema_from_stats(
     };
     let unicode_lengths = unicode_length_bounds(args, &unicode_columns)?;
 
-    // map holds "properties" object of json schema
-    let mut properties_map: Map<String, Value> = Map::with_capacity(csv_fields.len());
+    // the entries of the "properties" object of the json schema, one per column
+    let mut properties: Vec<(String, Value)> = Vec::with_capacity(csv_fields.len());
 
     // amortize memory allocations
     let mut field_map: Map<String, Value> = Map::with_capacity(10);
@@ -398,7 +400,7 @@ pub fn infer_schema_from_stats(
     let mut col_null_count;
     let empty_string = String::new();
 
-    // generate definition for each CSV column/field and add to properties_map
+    // generate definition for each CSV column/field and add to properties
     for (i, csv_field) in csv_fields.iter().enumerate() {
         // convert csv header to string
         header_string = convert_to_string(csv_field)?;
@@ -632,10 +634,10 @@ pub fn infer_schema_from_stats(
         }
 
         // add current field definition to properties map
-        properties_map.insert(header_string, Value::Object(field_map.clone()));
+        properties.push((header_string, Value::Object(field_map.clone())));
     }
 
-    Ok(properties_map)
+    Ok(properties)
 }
 
 /// (min, max) length in characters of each column in `columns`, keyed by column index.

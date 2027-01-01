@@ -17,7 +17,7 @@
       {
         "flag": "--jaq",
         "type": "string",
-        "description": "Filter JSON data using jaq syntax (https://github.com/01mf02/jaq), which is identical to the popular JSON command-line tool - jq. https://jqlang.github.io/jq/ Note that the filter is applied BEFORE converting JSON to CSV"
+        "description": "Filter JSON data using jaq syntax (https://github.com/01mf02/jaq), which is identical to the popular JSON command-line tool - jq. https://jqlang.github.io/jq/ Note that the filter is applied BEFORE converting JSON to CSV The filter has to return objects or arrays of objects. If it returns several, all of them become rows. Add \"// empty\" to skip nulls, e.g. '.pages[].items // empty'"
       },
       {
         "flag": "--output",

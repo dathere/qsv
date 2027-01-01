@@ -303,6 +303,83 @@ fn json_nested() {
 
 #[test]
 #[serial]
+// a --jaq filter can return more than one array, and the rows of all of them are kept
+fn json_jaq_several_arrays() {
+    let wrk = Workdir::new("json_jaq_several_arrays");
+    wrk.create_from_string(
+        "data.json",
+        r#"{"pages":[{"items":[]},{"items":[{"id":1},{"id":2}]},{"items":[{"id":3}]}],"last":{"id":4}}"#,
+    );
+
+    for (filter, expected) in [
+        (".pages[].items", vec!["id", "1", "2", "3"]),
+        ("[.pages[].items]", vec!["id", "1", "2", "3"]),
+        (".pages[].items, .last", vec!["id", "1", "2", "3", "4"]),
+        (".last, .pages[].items", vec!["id", "4", "1", "2", "3"]),
+    ] {
+        let mut cmd = wrk.command("json");
+        cmd.arg("data.json").args(["--jaq", filter]);
+
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let expected: Vec<Vec<String>> = expected.iter().map(|v| svec![*v]).collect();
+        assert_eq!(got, expected, "filter: {filter}");
+    }
+}
+
+#[test]
+#[serial]
+// objects next to an array become rows too, and add their own columns
+fn json_jaq_arrays_and_objects() {
+    let wrk = Workdir::new("json_jaq_arrays_and_objects");
+    wrk.create_from_string("data.json", r#"[[{"id":1},{"id":2}],{"page":1,"total":2}]"#);
+
+    let mut cmd = wrk.command("json");
+    cmd.arg("data.json").args(["--jaq", "."]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    let expected = vec![
+        svec!["id", "page", "total"],
+        svec!["1", "", ""],
+        svec!["2", "", ""],
+        svec!["", "1", "2"],
+    ];
+    assert_eq!(got, expected);
+
+    let mut cmd = wrk.command("json");
+    cmd.arg("data.json").args(["--jaq", ".[0]"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["id"], svec!["1"], svec!["2"]]);
+}
+
+#[test]
+#[serial]
+// a value that can't become a row is refused with an error that says how to skip nulls
+fn json_jaq_not_an_object() {
+    let wrk = Workdir::new("json_jaq_not_an_object");
+    wrk.create_from_string(
+        "data.json",
+        r#"{"pages":[{"items":[{"id":1}]},{"error":"timeout"},{"items":[{"id":3}]}]}"#,
+    );
+
+    let mut cmd = wrk.command("json");
+    cmd.arg("data.json").args(["--jaq", ".pages[].items"]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("The --jaq filter returned null"), "{got}");
+    assert!(got.contains(".pages[].items // empty"), "{got}");
+
+    let mut cmd = wrk.command("json");
+    cmd.arg("data.json")
+        .args(["--jaq", ".pages[].items // empty"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["id"], svec!["1"], svec!["3"]]);
+
+    let mut cmd = wrk.command("json");
+    cmd.arg("data.json").args(["--jaq", ".pages[].items[]?.id"]);
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("The --jaq filter returned a number"), "{got}");
+}
+
+#[test]
+#[serial]
 // nested objects are flattened with a `.` separator into `parent.child` columns
 fn json_nested_object() {
     let wrk = Workdir::new("json_nested_object");

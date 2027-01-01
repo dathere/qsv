@@ -354,6 +354,11 @@ describegpt options:
                            If it starts with "file:" prefix, the statistics are read from the
                            specified CSV file instead of running the stats command.
                            e.g. "file:my_custom_stats.csv"
+                           No stats cache is used or left beside the input when the
+                           QSV_STATSCACHE_MODE environment variable is set to none.
+                           In that mode, the input is copied to the temp directory if that
+                           is on another file system, which needs as much free space there
+                           as the input's size (or memory, if it is a RAM disk).
                            [default: --infer-dates --infer-boolean --mad --quartiles --percentiles --force --stats-jsonl]
     --freq-options <arg>   Options for the frequency command used to generate frequency distributions.
                            You can use this to exclude certain variable types from frequency analysis
@@ -7863,6 +7868,54 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
     Ok(())
 }
 
+/// Makes `input_path` available in a temporary directory of its own, so that the stats cache
+/// files of commands run on it stay apart from the ones beside the original. Its index comes
+/// along, as date sniffing samples an indexed file throughout. `config` is the one the caller
+/// already resolved for `input_path`, so a special format isn't converted once more.
+fn link_input_without_stats_cache(
+    input_path: &str,
+    config: &Config,
+) -> CliResult<(tempfile::TempDir, String)> {
+    let input_path = Path::new(input_path);
+    let mut builder = tempfile::Builder::new();
+    // the input's own directory may be private
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let tmpdir = builder.tempdir()?;
+    let linked_path = tmpdir
+        .path()
+        .join(input_path.file_name().ok_or("The input has no file name")?);
+    // a hard link costs nothing, but doesn't work across file systems
+    if fs::hard_link(input_path, &linked_path).is_err() {
+        fs::copy(input_path, &linked_path)?;
+    }
+    // Only an index that can be used: a copy gets a new modification time on some platforms
+    // (e.g. Linux), so a stale one that could not be rebuilt would no longer look stale. It is
+    // copied and not linked, as an index older than a copied input would be stale.
+    if matches!(config.index_files(), Ok(Some(_))) {
+        let linked_index_path = util::idx_path(&linked_path);
+        if fs::copy(util::idx_path(input_path), &linked_index_path).is_err() {
+            let _ = fs::remove_file(&linked_index_path);
+        }
+    }
+    // JSON and JSONL inputs are read with the schema beside them
+    #[cfg(feature = "polars")]
+    if matches!(
+        crate::config::get_special_format(input_path),
+        crate::config::SpecialFormat::Json | crate::config::SpecialFormat::Jsonl
+    ) {
+        let pschema_path = util::pschema_path(input_path);
+        if pschema_path.exists() {
+            fs::copy(pschema_path, util::pschema_path(&linked_path))?;
+        }
+    }
+    let linked_path = linked_path.to_string_lossy().into_owned();
+    Ok((tmpdir, linked_path))
+}
+
 // Perform the actual data analysis (stats, frequency, headers)
 fn perform_analysis(args: &Args, input_path: &str) -> CliResult<AnalysisResults> {
     // check if the input file is indexed, if not, index it for performance
@@ -7888,6 +7941,21 @@ fn perform_analysis(args: &Args, input_path: &str) -> CliResult<AnalysisResults>
             ))
         })?
     } else {
+        // stats and moarstats leave a stats cache beside the file they read, and can reuse one
+        // that is already there. moarstats even returns its results through it. Spooled stdin is
+        // already in a temporary directory, and is only recognized by its own path.
+        let uncached_input = if env::var("QSV_STATSCACHE_MODE")
+            .is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
+            && !crate::config::is_stdin_spool(Path::new(input_path))
+        {
+            Some(link_input_without_stats_cache(input_path, &config)?)
+        } else {
+            None
+        };
+        let input_path = uncached_input
+            .as_ref()
+            .map_or(input_path, |(_, path)| path.as_str());
+
         // Decide if we want to use moarstats or stats
         let (stats_output, _) = match args
             .flag_addl_cols_list

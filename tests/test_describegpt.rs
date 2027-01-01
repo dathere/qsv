@@ -4852,33 +4852,36 @@ fn describegpt_stdin_default_delimiter_env() {
     use std::io::Write;
 
     let wrk = Workdir::new("describegpt_stdin_default_delimiter_env");
-    let mut cmd = wrk.command("describegpt");
-    cmd.env("QSV_DEFAULT_DELIMITER", "|")
-        .args(["-", "--dictionary", "--prepare-context", "--no-cache"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"a|b\n1|x\n2|y\n3|z\n")
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let got = String::from_utf8_lossy(&output.stdout);
-    // the summary statistics in the prompt hold one row per real column
-    assert!(got.contains(r"\na,Integer"), "column `a` missing: {got}");
-    assert!(got.contains(r"\nb,String"), "column `b` missing: {got}");
-    assert!(
-        !got.contains("a|b,"),
-        "stdin was read as one merged column: {got}"
-    );
+    for mode in ["auto", "none"] {
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_DEFAULT_DELIMITER", "|")
+            .env("QSV_STATSCACHE_MODE", mode)
+            .args(["-", "--dictionary", "--prepare-context", "--no-cache"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"a|b\n1|x\n2|y\n3|z\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8_lossy(&output.stdout);
+        // the summary statistics in the prompt hold one row per real column
+        assert!(got.contains(r"\na,Integer"), "column `a` missing: {got}");
+        assert!(got.contains(r"\nb,String"), "column `b` missing: {got}");
+        assert!(
+            !got.contains("a|b,"),
+            "stdin was read as one merged column: {got}"
+        );
+    }
 }
 
 // ---- disk cache behavior, against a scripted OpenAI-compatible mock (no real LLM) ----
@@ -5690,4 +5693,153 @@ fn describegpt_duckdb_runs_the_sql_that_was_scored() {
             std::fs::remove_file(wrk.path("results.csv")).unwrap();
         }
     }
+}
+
+// QSV_STATSCACHE_MODE=none was ignored, so the analysis wrote a stats cache beside the input,
+// replacing one that was already there.
+#[test]
+fn describegpt_statscache_mode_none() {
+    let wrk = Workdir::new("describegpt_statscache_mode_none");
+    // the index is what lets date sniffing see these late dates
+    let mut rows = vec![svec!["id", "when"]];
+    for i in 0..5_000 {
+        let when = if i < 4_000 {
+            String::new()
+        } else {
+            format!("2024-01-{:02}", i % 28 + 1)
+        };
+        rows.push(vec![i.to_string(), when]);
+    }
+    wrk.create_indexed("in.csv", rows);
+    let artifacts = [
+        "in.stats.csv",
+        "in.stats.csv.json",
+        "in.stats.csv.data.jsonl",
+    ];
+
+    // plain stats, and moarstats, which returns its results through the stats cache
+    for addl_cols in [None, Some("moar")] {
+        let stats = |mode: &str| -> String {
+            let mut cmd = wrk.command("describegpt");
+            cmd.env("QSV_STATSCACHE_MODE", mode).args([
+                "in.csv",
+                "--dictionary",
+                "--prepare-context",
+                "--no-cache",
+            ]);
+            if let Some(list) = addl_cols {
+                cmd.args(["--addl-cols-list", list]);
+            }
+            let got: String = wrk.stdout_on_success(&mut cmd);
+            let json: serde_json::Value = serde_json::from_str(&got).unwrap();
+            json["analysis_results"]["stats"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // no stats cache is left beside the input
+        for artifact in artifacts {
+            let _ = std::fs::remove_file(wrk.path(artifact));
+        }
+        let without_cache = stats("none");
+        for artifact in artifacts {
+            assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+        }
+        assert!(without_cache.contains("when,Date,"), "{without_cache}");
+        assert_eq!(without_cache, stats("auto"));
+
+        // an existing one is neither used nor changed
+        for artifact in artifacts {
+            std::fs::write(wrk.path(artifact), "not a stats cache").unwrap();
+        }
+        assert_eq!(without_cache, stats("none"));
+        for artifact in artifacts {
+            assert_eq!(
+                std::fs::read_to_string(wrk.path(artifact)).unwrap(),
+                "not a stats cache",
+                "{artifact} was changed"
+            );
+        }
+    }
+}
+
+// A stale index that can't be rebuilt isn't used, and must not pass for a current one when the
+// analysis runs on a link to the input.
+#[test]
+#[cfg(unix)]
+fn describegpt_statscache_mode_none_stale_index() {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+
+    let wrk = Workdir::new("describegpt_statscache_mode_none_stale_index");
+    let dir = wrk.path("data");
+    std::fs::create_dir(&dir).unwrap();
+    let rows: String = (0..1_000).map(|i| format!("{i}\n")).collect();
+    wrk.create_from_string("data/in.csv", &format!("id\n{rows}"));
+    let mut index_cmd = wrk.command("index");
+    index_cmd.arg("data/in.csv");
+    wrk.assert_success(&mut index_cmd);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("in.csv"))
+        .unwrap();
+    // many rows, as the last chunk of an indexed read can still pick up a few
+    file.write_all("987654\n".repeat(1_000).as_bytes()).unwrap();
+    drop(file);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut cmd = wrk.command("describegpt");
+    cmd.env("QSV_STATSCACHE_MODE", "none").args([
+        "data/in.csv",
+        "--dictionary",
+        "--prepare-context",
+        "--no-cache",
+    ]);
+    let output = wrk.output(&mut cmd);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stats = json["analysis_results"]["stats"].as_str().unwrap();
+    // 0 + 1 + ... + 999, and the appended rows
+    assert!(
+        stats.contains(",988153500,"),
+        "appended rows missed: {stats}"
+    );
+}
+
+// A JSONL input is read with the schema beside it, also when the analysis runs on a link to it.
+#[test]
+#[cfg(feature = "polars")]
+fn describegpt_statscache_mode_none_jsonl_schema() {
+    let wrk = Workdir::new("describegpt_statscache_mode_none_jsonl_schema");
+    wrk.create_from_string("in.jsonl", "{\"a\":1,\"b\":\"x\"}\n{\"a\":2,\"b\":\"y\"}\n");
+    wrk.create_from_string(
+        "in.jsonl.pschema.json",
+        r#"{"fields":{"a":"Float64","b":"String"},"metadata":null}"#,
+    );
+    let stats = |mode: &str| -> String {
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_STATSCACHE_MODE", mode).args([
+            "in.jsonl",
+            "--dictionary",
+            "--prepare-context",
+            "--no-cache",
+        ]);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        let json: serde_json::Value = serde_json::from_str(&got).unwrap();
+        json["analysis_results"]["stats"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let without_cache = stats("none");
+    assert!(without_cache.contains("a,Float,"), "{without_cache}");
+    assert_eq!(without_cache, stats("auto"));
 }

@@ -173,7 +173,7 @@ fn dedup_csv(args: Args, mem_limited_buffer: u64) -> Result<u64, crate::clitypes
     // byte separates selected fields so rows ("a","bc") and ("ab","c")
     // produce distinct keys ("a\x1Fbc" vs "ab\x1Fc"); without it both rows
     // collapse to "abc" and the second is silently treated as a duplicate.
-    let mut key = String::with_capacity(256);
+    let mut key: Vec<u8> = Vec::with_capacity(256);
     let mut dupe_row = csv::ByteRecord::new();
 
     for (row_idx, row) in rdr.byte_records().enumerate() {
@@ -184,9 +184,11 @@ fn dedup_csv(args: Args, mem_limited_buffer: u64) -> Result<u64, crate::clitypes
             if first {
                 first = false;
             } else {
-                key.push('\x1F');
+                key.push(b'\x1F');
             }
-            key.push_str(&util::bytes_to_cow_str(field));
+            // Raw bytes, not lossily decoded text: every invalid UTF-8 byte decodes to the same
+            // U+FFFD, so distinct Latin-1 values would look like duplicates.
+            key.extend_from_slice(field);
         }
 
         // Single hash-table touch: insert returns true when the key is new.

@@ -788,7 +788,11 @@ fn check_stats_cache(
                                 );
                             }
 
-                            max_weight = col_stats.max.clone().unwrap().parse::<f64>().ok();
+                            // a column without values has no max
+                            max_weight = col_stats
+                                .max
+                                .as_deref()
+                                .and_then(|max| max.parse::<f64>().ok());
                         }
                     }
                 },

@@ -1355,6 +1355,25 @@ fn sample_weighted_all_zero_weights() {
 }
 
 #[test]
+fn sample_weighted_no_weights() {
+    // the stats of a weight column without values have no max, which used to crash sample
+    let wrk = Workdir::new("sample_weighted_no_weights");
+    wrk.create(
+        "empty_weights.csv",
+        vec![svec!["ID", "Weight"], svec!["1", ""], svec!["2", ""]],
+    );
+    wrk.create("no_rows.csv", vec![svec!["ID", "Weight"]]);
+
+    for input in ["empty_weights.csv", "no_rows.csv"] {
+        let mut cmd = wrk.command("sample");
+        cmd.args(["--weighted", "Weight", "2", input]);
+
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("All weights are zero"), "{input}: {stderr}");
+    }
+}
+
+#[test]
 fn sample_systematic_fractional() {
     let wrk = Workdir::new("sample_systematic_fractional");
     wrk.create(

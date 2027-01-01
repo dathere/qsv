@@ -114,8 +114,8 @@ Schema options:
                                This option is only available if the `polars` feature is enabled.
                                The generated Polars schema will be written to a file with the
                                `.pschema.json` suffix appended to the input filename.
-                               Requires an input file (stdin is not supported), and
-                               cannot be combined with the --stdout option.
+                               Requires an input file (stdin is not supported) that is
+                               not JSON/JSONL, and cannot be combined with the --stdout option.
 
 Common options:
     -h, --help                 Display this message
@@ -152,7 +152,7 @@ use stats::Frequencies;
 use crate::{
     CliResult,
     cmd::stats::StatsData,
-    config::{Config, Delimiter},
+    config::{Config, Delimiter, STDIN_SPOOL, SpecialFormat, get_special_format},
     regex_oncelock,
     util::{self, StatsMode},
 };
@@ -169,8 +169,21 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 "--stdout is not supported with --polars. Use --output instead."
             );
         }
-        if let Some(input) = args.arg_input {
+        if let Some(input) = args.arg_input
+            && input != "-"
+        {
             let input_path = Path::new(&input);
+            // qsv reads JSON/JSONL files with the Polars schema beside them, and types inferred
+            // from the converted CSV can make them unreadable (e.g. an integer type for "00501")
+            if matches!(
+                get_special_format(input_path),
+                SpecialFormat::Json | SpecialFormat::Jsonl
+            ) {
+                return fail_incorrectusage_clierror!(
+                    "--polars does not support JSON/JSONL input. Convert it to CSV first."
+                );
+            }
+            let read_path = resolve_input(&input, args.flag_delimiter, args.flag_memcheck)?;
             let schema_file = if let Some(output) = args.flag_output {
                 PathBuf::from(output)
             } else {
@@ -179,7 +192,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             if util::infer_polars_schema(
                 args.flag_delimiter,
                 log::log_enabled!(log::Level::Debug),
-                input_path,
+                Path::new(&read_path),
                 &schema_file,
                 args.flag_prefer_dmy,
             )? {
@@ -218,18 +231,22 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         stdin_tmpdir = tempfile::tempdir()?;
         let spool = stdin_tmpdir.path().join(STDIN_CSV);
         std::io::copy(&mut std::io::stdin().lock(), &mut File::create(&spool)?)?;
+        // so `Config` reads it with stdin's delimiter, not the one its extension implies
+        let _ = STDIN_SPOOL.set(spool.canonicalize()?);
         // with `< stdin.csv`, leave the file alone: stdin may have been past its start
-        let read_path = if util::check_not_input(None, Path::new(STDIN_CSV)).is_ok() {
+        if util::check_not_input(None, Path::new(STDIN_CSV)).is_ok() {
             std::io::copy(&mut File::open(&spool)?, &mut File::create(STDIN_CSV)?)?;
-            STDIN_CSV.to_string()
-        } else {
-            spool.to_string_lossy().into_owned()
-        };
-        (STDIN_CSV.to_string(), STDIN_CSV.to_string(), read_path)
+        }
+        // read the private copy, as another qsv can replace stdin.csv at any time
+        (
+            STDIN_CSV.to_string(),
+            STDIN_CSV.to_string(),
+            spool.to_string_lossy().into_owned(),
+        )
     };
 
     // read from the converted file, but name the schema after the input
-    let read_path = resolve_input(&read_path, args.flag_delimiter)?;
+    let read_path = resolve_input(&read_path, args.flag_delimiter, args.flag_memcheck)?;
     args.arg_input = Some(read_path.clone());
 
     // we're loading the entire file into memory, we need to check avail mem
@@ -664,7 +681,15 @@ pub fn infer_schema_from_stats(
 
 /// The path to read `input` from. No stats are computed for special formats (gzip, zip, Parquet,
 /// etc.), so for those this is the temp CSV they are converted to, which is deleted on exit.
-pub fn resolve_input(input: &str, delimiter: Option<Delimiter>) -> CliResult<String> {
+pub fn resolve_input(
+    input: &str,
+    delimiter: Option<Delimiter>,
+    memcheck: bool,
+) -> CliResult<String> {
+    // most conversions load the whole file, so check its size before, not only the CSV's after
+    if get_special_format(Path::new(input)) != SpecialFormat::Unknown {
+        util::mem_file_check(Path::new(input), false, memcheck)?;
+    }
     // the temp CSV is read back with a comma unless --delimiter is given, so write it that way,
     // whatever QSV_DEFAULT_DELIMITER says
     let resolved = Config::new(Some(&input.to_string()))

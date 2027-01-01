@@ -1647,3 +1647,147 @@ fn schema_statscache_mode_none_sniff_preamble() {
     );
     assert_eq!(run("schema", "none"), run("schema", "auto"));
 }
+
+#[test]
+#[file_serial]
+fn generate_schema_stdin_default_delimiter() {
+    // stdin was read with a comma, whatever QSV_DEFAULT_DELIMITER said
+    let wrk = Workdir::new("generate_schema_stdin_default_delimiter");
+    let run = |args: &[&str]| {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_DEFAULT_DELIMITER", "|").args(args);
+        cmd
+    };
+    for (args, data) in [
+        (vec![], "id|name\n1|Ann\n2|Bob\n"),
+        (vec!["-"], "id|name\n1|Ann\n2|Bob\n"),
+        (vec!["--delimiter", ";"], "id;name\n1;Ann\n2;Bob\n"),
+    ] {
+        let output = wrk.output_with_piped_stdin(&mut run(&args), data.into());
+        assert!(output.status.success(), "{output:?}");
+        let got = schema_properties(&wrk, "stdin.csv.schema.json");
+        assert_eq!(got.len(), 2, "{args:?}: {got:?}");
+        assert_eq!(got["id"]["type"], serde_json::json!(["integer"]));
+        assert_eq!(got["name"]["type"], serde_json::json!(["string"]));
+        assert_eq!(wrk.read_to_string("stdin.csv").unwrap(), data);
+    }
+}
+
+#[test]
+#[file_serial]
+fn generate_schema_stdin_reads_its_own_copy() {
+    // stdin.csv was read back, though another qsv can replace it. Here, it never has the data
+    let wrk = Workdir::new("generate_schema_stdin_reads_its_own_copy");
+    std::os::unix::fs::symlink("/dev/null", wrk.path("stdin.csv")).unwrap();
+    let mut cmd = wrk.command("schema");
+    let output = wrk.output_with_piped_stdin(&mut cmd, b"id,name\n1,Ann\n".to_vec());
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(schema_properties(&wrk, "stdin.csv.schema.json").len(), 2);
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn schema_and_tojsonl_check_memory_before_converting() {
+    let wrk = Workdir::new("schema_and_tojsonl_check_memory_before_converting");
+    // sparse, so it takes no disk space
+    let file = std::fs::File::create(wrk.path("big.parquet")).unwrap();
+    file.set_len(1 << 43).unwrap();
+    for command in ["schema", "tojsonl"] {
+        let mut cmd = wrk.command(command);
+        cmd.arg("big.parquet");
+        let stderr = wrk.stderr_on_error(&mut cmd);
+        assert!(stderr.contains("Not enough memory"), "{command}: {stderr}");
+    }
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn schema_polars_converted_input_and_no_stats_cache() {
+    // both wrote a Polars schema without any columns
+    let wrk = Workdir::new("schema_polars_converted_input_and_no_stats_cache");
+    wrk.create_from_string("in.csv", "id,name\n1,Ann\n2,Bob\n");
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["in.csv", "select * from \"in\"", "--format", "parquet"])
+        .args(["--output", "in.parquet"]);
+    wrk.assert_success(&mut cmd);
+    wrk.load_test_file("boston311-100.csv.gz");
+
+    for (input, mode, column) in [
+        ("in.csv", "auto", r#""id": "UInt8""#),
+        ("in.csv", "none", r#""id": "UInt8""#),
+        ("in.parquet", "auto", r#""id": "UInt8""#),
+        (
+            "boston311-100.csv.gz",
+            "auto",
+            r#""case_enquiry_id": "UInt64""#,
+        ),
+        (
+            "boston311-100.csv.gz",
+            "none",
+            r#""case_enquiry_id": "UInt64""#,
+        ),
+    ] {
+        let mut cmd = wrk.command("schema");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["--polars", input]);
+        wrk.assert_success(&mut cmd);
+        let pschema = format!("{input}.pschema.json");
+        let got = wrk.read_to_string(&pschema).unwrap();
+        assert!(got.contains(column), "{input} {mode}: {got}");
+        std::fs::remove_file(wrk.path(&pschema)).unwrap();
+    }
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn schema_polars_unsupported_input() {
+    let wrk = Workdir::new("schema_polars_unsupported_input");
+    // qsv would read the file with the schema, so an integer type for `zip` makes it unreadable
+    wrk.create_from_string("in.jsonl", "{\"zip\":\"00501\"}\n");
+    let mut cmd = wrk.command("schema");
+    cmd.args(["--polars", "in.jsonl"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("does not support JSON/JSONL"), "{stderr}");
+    assert!(!wrk.path("in.jsonl.pschema.json").exists());
+
+    let mut cmd = wrk.command("schema");
+    cmd.args(["--polars", "-"]);
+    let stderr = wrk.stderr_on_error(&mut cmd);
+    assert!(stderr.contains("Input file is required"), "{stderr}");
+
+    // no stats are computed for a plain CSV that is named like a gzip file
+    wrk.create_from_string("data.csv.gz", "id,name\n1,Ann\n");
+    let mut cmd = wrk.command("schema");
+    cmd.env("QSV_SKIP_FORMAT_CHECK", "1")
+        .args(["--polars", "data.csv.gz"]);
+    wrk.assert_err(&mut cmd);
+    assert!(!wrk.path("data.csv.gz.pschema.json").exists());
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn cache_schema_statscache_mode_none() {
+    // the schema had no columns, so sqlp returned no rows and joinp failed
+    let wrk = Workdir::new("cache_schema_statscache_mode_none");
+    wrk.create_from_string("in.csv", "id,name\n1,Ann\n2,Bob\n");
+    for args in [
+        vec!["sqlp", "--cache-schema", "in.csv", "select * from \"in\""],
+        vec![
+            "joinp",
+            "--cache-schema",
+            "1",
+            "--left-semi",
+            "id",
+            "in.csv",
+            "id",
+            "in.csv",
+        ],
+    ] {
+        let mut cmd = wrk.command(args[0]);
+        cmd.env("QSV_STATSCACHE_MODE", "none").args(&args[1..]);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        assert_eq!(got, "id,name\n1,Ann\n2,Bob", "{args:?}");
+        assert!(!wrk.path("in.stats.csv.data.jsonl").exists());
+        std::fs::remove_file(wrk.path("in.csv.pschema.json")).unwrap();
+    }
+}

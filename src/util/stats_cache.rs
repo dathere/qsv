@@ -606,12 +606,17 @@ pub fn get_stats_records_flexible(
         );
     }
 
-    // The callers of these modes (`schema` and `tojsonl`; `profile` and `viz smart`) can't work
-    // without stats, so with "none" compute them anyway, but without reading, writing or removing
-    // any cache file.
+    // The callers of these modes (`schema` and `tojsonl`; `profile` and `viz smart`; `schema
+    // --polars` and `--cache-schema`) can't work without stats, so with "none" compute them anyway,
+    // but without reading, writing or removing any cache file.
     let cache_disabled = stats_cache_disabled();
-    let bypass_cache =
-        cache_disabled && matches!(requested_mode, StatsMode::Schema | StatsMode::ProfileSchema);
+    let needs_stats = match requested_mode {
+        StatsMode::Schema | StatsMode::ProfileSchema => true,
+        #[cfg(feature = "polars")]
+        StatsMode::PolarsSchema => true,
+        _ => false,
+    };
+    let bypass_cache = cache_disabled && needs_stats;
 
     if requested_mode == StatsMode::None
         || (cache_disabled && !bypass_cache)

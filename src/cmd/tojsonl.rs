@@ -120,7 +120,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         .into_os_string()
         .into_string()
         .unwrap();
-    let input_filename = resolve_input(&input_filename, args.flag_delimiter)?;
+    let input_filename = resolve_input(&input_filename, args.flag_delimiter, args.flag_memcheck)?;
     let conf = Config::new(Some(&input_filename)).delimiter(args.flag_delimiter);
 
     // we're loading the entire file into memory, we need to check avail mem

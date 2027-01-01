@@ -641,6 +641,17 @@ pub fn infer_polars_schema(
         flag_output:          None,
     };
     let (csv_fields, csv_stats) = get_stats_records(&schema_args, StatsMode::PolarsSchema)?;
+    // no stats is only right for an input without columns; reading any other with an empty schema
+    // would drop all its data
+    if csv_fields.is_empty()
+        && !Config::new(Some(&table_str))
+            .delimiter(delimiter)
+            .reader()?
+            .byte_headers()?
+            .is_empty()
+    {
+        return Ok(false);
+    }
     let mut schema = polars::prelude::Schema::with_capacity(csv_stats.len());
 
     // stats min/max of date columns are normalised to RFC3339, so whether polars

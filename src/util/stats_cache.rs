@@ -893,7 +893,11 @@ pub fn get_stats_records_flexible(
         // Sniffing samples an indexed file throughout, but the child only sees stdin, which has no
         // index, so sniff the file here. A list that can't be passed as an argument (it starts
         // with a dash, or has the tab the arguments are split on) is left for the child to sniff.
-        let sniffed_whitelist = if bypass_cache && dates_whitelist.eq_ignore_ascii_case("sniff") {
+        // The Polars schema mode only infers the dates of a list it was given.
+        let sniffed_whitelist = if bypass_cache
+            && matches!(requested_mode, StatsMode::Schema | StatsMode::ProfileSchema)
+            && dates_whitelist.eq_ignore_ascii_case("sniff")
+        {
             crate::cmd::stats::resolve_sniff_whitelist(Path::new(input_path))
                 .ok()
                 .filter(|list| !list.starts_with('-') && !list.contains('\t'))

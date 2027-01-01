@@ -1774,6 +1774,8 @@ fn cache_schema_statscache_mode_none() {
         vec!["sqlp", "--cache-schema", "in.csv", "select * from \"in\""],
         vec![
             "joinp",
+            "--maintain-order",
+            "left",
             "--cache-schema",
             "1",
             "--left-semi",
@@ -1789,5 +1791,52 @@ fn cache_schema_statscache_mode_none() {
         assert_eq!(got, "id,name\n1,Ann\n2,Bob", "{args:?}");
         assert!(!wrk.path("in.stats.csv.data.jsonl").exists());
         std::fs::remove_file(wrk.path("in.csv.pschema.json")).unwrap();
+    }
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn polars_schema_without_columns_is_ignored() {
+    // qsv 30.0.0 could write one, and then sqlp returned no rows even without --cache-schema
+    let wrk = Workdir::new("polars_schema_without_columns_is_ignored");
+    let empty = r#"{"fields": {}, "metadata": null}"#;
+    wrk.create_from_string("in.csv", "id,name\n1,Ann\n2,Bob\n");
+    wrk.create_from_string(
+        "in.jsonl",
+        "{\"id\":1,\"name\":\"Ann\"}\n{\"id\":2,\"name\":\"Bob\"}\n",
+    );
+    wrk.create_from_string("in.jsonl.pschema.json", empty);
+    for args in [
+        vec!["sqlp", "in.csv", "select * from \"in\""],
+        vec!["sqlp", "--cache-schema", "in.csv", "select * from \"in\""],
+        vec![
+            "joinp",
+            "--maintain-order",
+            "left",
+            "--left-semi",
+            "id",
+            "in.csv",
+            "id",
+            "in.csv",
+        ],
+        vec![
+            "joinp",
+            "--maintain-order",
+            "left",
+            "--cache-schema",
+            "1",
+            "--left-semi",
+            "id",
+            "in.csv",
+            "id",
+            "in.csv",
+        ],
+        vec!["select", "1-", "in.jsonl"],
+    ] {
+        wrk.create_from_string("in.csv.pschema.json", empty);
+        let mut cmd = wrk.command(args[0]);
+        cmd.args(&args[1..]);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        assert_eq!(got, "id,name\n1,Ann\n2,Bob", "{args:?}");
     }
 }

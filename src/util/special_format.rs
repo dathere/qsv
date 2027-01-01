@@ -64,7 +64,8 @@ fn load_schema_from_file(path: &Path) -> Result<Option<Arc<Schema>>, Box<dyn std
         let mut schema_json = String::with_capacity(100);
         buf_reader.read_to_string(&mut schema_json)?;
         let schema: Schema = serde_json::from_str(&schema_json)?;
-        Ok(Some(Arc::new(schema)))
+        // one without columns would drop all the data (see `pschema_is_current`)
+        Ok((!schema.is_empty()).then(|| Arc::new(schema)))
     } else {
         Ok(None)
     }
@@ -494,7 +495,11 @@ pub fn pschema_path(canonical_input: &Path) -> PathBuf {
 pub fn pschema_is_current(input: &Path, schema_file: &Path) -> bool {
     let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     match (mtime(schema_file), mtime(input)) {
-        (Some(schema), Some(input)) => schema >= input,
+        // qsv 30.0.0 could write a schema without columns, which would drop all the data. An
+        // unreadable schema is left for the caller to report
+        (Some(schema), Some(input)) => {
+            schema >= input && read_pschema(schema_file).map_or(true, |schema| !schema.is_empty())
+        },
         _ => false,
     }
 }

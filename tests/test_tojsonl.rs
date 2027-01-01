@@ -874,7 +874,7 @@ fn tojsonl_4410_legacy_cache_missing_field_key() {
 #[test]
 #[serial]
 fn tojsonl_duplicate_headers_warns() {
-    // Duplicate column names collapse into a single JSON key; warn the user.
+    // Most JSON parsers keep only one of the duplicate keys; warn the user.
     let wrk = Workdir::new("tojsonl_duplicate_headers_warns");
     wrk.create(
         "in.csv",
@@ -901,6 +901,31 @@ fn tojsonl_duplicate_headers_warns() {
         !quiet_stderr.contains("Duplicate column name"),
         "--quiet should suppress the warning, got stderr: {quiet_stderr}"
     );
+}
+
+#[test]
+fn tojsonl_duplicate_headers_keep_types_and_values() {
+    // types were looked up by position in a map keyed by name, so after a duplicate name each
+    // column got the type of a later one (`"note":first`) and the last columns were written as null
+    let wrk = Workdir::new("tojsonl_duplicate_headers_keep_types_and_values");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["id", "note", "note", "n", "city"],
+            svec!["1", "x", "true", "5", "Halifax"],
+            svec!["2", "y", "false", "6", "Dartmouth"],
+            svec!["3", "z", "true", "7", ""],
+        ],
+    );
+
+    let mut cmd = wrk.command("tojsonl");
+    cmd.arg("in.csv");
+
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let expected = r#"{"id":1,"note":"x","note":"true","n":5,"city":"Halifax"}
+{"id":2,"note":"y","note":"false","n":6,"city":"Dartmouth"}
+{"id":3,"note":"z","note":"true","n":7,"city":null}"#;
+    assert_eq!(got, expected);
 }
 
 #[test]

@@ -49,6 +49,7 @@ Common options:
 "#;
 
 use std::{
+    collections::HashSet,
     fmt::Write,
     fs::File,
     io::{self, BufWriter, Write as IoWrite},
@@ -61,7 +62,7 @@ use rayon::{
     prelude::IntoParallelRefIterator,
 };
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use strum_macros::EnumString;
 
 use super::schema::{infer_schema_from_stats, resolve_input};
@@ -167,9 +168,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         flag_output:          None,
     };
     // build schema for each field by their inferred type, min/max value/length, and unique values
-    let properties_map: Map<String, Value> =
+    let fields =
         match infer_schema_from_stats(&schema_args, &input_filename, args.flag_quiet, false) {
-            Ok(map) => map,
+            Ok(fields) => fields,
             Err(e) => {
                 return fail_clierror!("Failed to infer field types: {e}");
             },
@@ -206,9 +207,17 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let mut lowercase_buffer = String::new();
 
+    // columns that share a name also share an enum, so it can't tell if they're boolean
+    let mut seen = HashSet::with_capacity(fields.len());
+    let duplicate_names: HashSet<&str> = fields
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !seen.insert(*name))
+        .collect();
+
     // create a vec lookup about inferred field data types
     let mut field_type_vec: Vec<JsonlType> = Vec::with_capacity(headers.len());
-    for (_field_name, field_def) in &properties_map {
+    for (field_name, field_def) in &fields {
         let Some(field_map) = field_def.as_object() else {
             return fail!("Cannot create field map");
         };
@@ -217,7 +226,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
         // log::debug!("prelim_type: {prelim_type} field_values_enum: {field_values_enum:?}");
 
-        if !no_boolean {
+        if !no_boolean && !duplicate_names.contains(field_name.as_str()) {
             // check if a field has a boolean data type
             // by checking its enum constraint
             if let Some(domain) = field_values_enum

@@ -239,6 +239,30 @@ fn snappy_decompress_stdin_no_inf_ratio() {
 }
 
 #[test]
+fn snappy_compress_stdin_reports_the_same_stats_as_a_file() {
+    let wrk = Workdir::new("snappy_compress_stdin_stats");
+    let csv_path = wrk.load_test_file("boston311-100.csv");
+
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", &csv_path, "--output", "file.csv.sz"]);
+    let from_file = wrk.output(&mut cmd);
+    assert!(from_file.status.success());
+
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "--output", "stdin.csv.sz"])
+        .stdin(std::fs::File::open(&csv_path).unwrap());
+    let from_stdin = wrk.output(&mut cmd);
+    assert!(from_stdin.status.success());
+
+    let file_stats = String::from_utf8_lossy(&from_file.stderr);
+    assert!(
+        file_stats.contains("Compression successful"),
+        "{file_stats}"
+    );
+    assert_eq!(String::from_utf8_lossy(&from_stdin.stderr), file_stats);
+}
+
+#[test]
 fn snappy_validate_invalid() {
     let wrk = Workdir::new("snappy_validate_invalid");
 

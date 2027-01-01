@@ -955,3 +955,27 @@ fn tojsonl_stdin_default_delimiter_env() {
         r#"{"a":1,"b":2}"#
     );
 }
+
+#[test]
+fn tojsonl_statscache_mode_none() {
+    // QSV_STATSCACHE_MODE=none left every column without a type, so every value was written as null
+    let wrk = Workdir::new("tojsonl_statscache_mode_none");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["id", "name", "ok"],
+            svec!["1", "Ann", "true"],
+            svec!["2", "", "false"],
+            svec!["3", "Bob", "true"],
+        ],
+    );
+
+    let mut cmd = wrk.command("tojsonl");
+    cmd.env("QSV_STATSCACHE_MODE", "none").arg("in.csv");
+
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    let expected = r#"{"id":1,"name":"Ann","ok":true}
+{"id":2,"name":null,"ok":false}
+{"id":3,"name":"Bob","ok":true}"#;
+    assert_eq!(got, expected);
+}

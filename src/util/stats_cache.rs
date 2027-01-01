@@ -4,7 +4,7 @@ use std::{
     env,
     fs::File,
     io::{self, BufRead, BufReader},
-    path::Path,
+    path::{Path, PathBuf},
     str,
 };
 
@@ -18,7 +18,10 @@ use super::{
 use crate::{
     CliError, CliResult,
     cmd::stats::{STATSDATA_TYPES_MAP, StatsData},
-    config::{Config, DEFAULT_RDR_BUFFER_CAPACITY, Delimiter, SpecialFormat, get_special_format},
+    config::{
+        Config, DEFAULT_RDR_BUFFER_CAPACITY, Delimiter, SpecialFormat, get_special_format,
+        is_snappy_extension,
+    },
 };
 
 const DEFAULT_STATSCACHE_MODE: &str = "auto";
@@ -568,6 +571,11 @@ pub fn mirror_stats_jsonl_to_canonical(
     }
 }
 
+/// Whether `QSV_STATSCACHE_MODE=none` forbids using the stats cache.
+pub fn stats_cache_disabled() -> bool {
+    env::var("QSV_STATSCACHE_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
+}
+
 /// Get the stats records for `args`, reading or regenerating the stats cache as needed.
 ///
 /// `SchemaArgs` is `schema`'s own docopt target, so it cannot carry a `--flexible` field
@@ -598,8 +606,15 @@ pub fn get_stats_records_flexible(
         );
     }
 
+    // The callers of these modes (`schema` and `tojsonl`; `profile` and `viz smart`) can't work
+    // without stats, so with "none" compute them anyway, but without reading, writing or removing
+    // any cache file.
+    let cache_disabled = stats_cache_disabled();
+    let bypass_cache =
+        cache_disabled && matches!(requested_mode, StatsMode::Schema | StatsMode::ProfileSchema);
+
     if requested_mode == StatsMode::None
-        || env_mode == "none"
+        || (cache_disabled && !bypass_cache)
         || args.arg_input.is_none()
         || args.arg_input.as_ref() == Some(&"-".to_string())
         // safety: we know that by this point, args.arg_input is not None as
@@ -643,7 +658,7 @@ pub fn get_stats_records_flexible(
         .flag_delimiter
         .or_else(|| Some(Delimiter(rconfig.get_delimiter())));
 
-    let stats_data_current = if statsdata_path.exists() {
+    let stats_data_current = if !bypass_cache && statsdata_path.exists() {
         let statsdata_metadata = std::fs::metadata(&statsdata_path)?;
 
         let input_metadata = std::fs::metadata(input_path)?;
@@ -854,7 +869,12 @@ pub fn get_stats_records_flexible(
 
         let statsdatajson_path = &canonical_input_path.with_extension("stats.csv.data.jsonl");
 
-        let input = stats_args.arg_input.unwrap_or_else(|| "-".to_string());
+        // `stats` leaves its cache files beside the file it reads, but not when it reads stdin
+        let input = if bypass_cache {
+            "-".to_string()
+        } else {
+            stats_args.arg_input.unwrap_or_else(|| "-".to_string())
+        };
 
         // for the date-inferring modes (Schema/ProfileSchema), default an unspecified
         // whitelist to "sniff" so date/datetime columns are auto-detected rather than left as
@@ -865,6 +885,17 @@ pub fn get_stats_records_flexible(
         } else {
             stats_args.flag_dates_whitelist.as_str()
         };
+        // Sniffing samples an indexed file throughout, but the child only sees stdin, which has no
+        // index, so sniff the file here. A list that can't be passed as an argument (it starts
+        // with a dash, or has the tab the arguments are split on) is left for the child to sniff.
+        let sniffed_whitelist = if bypass_cache && dates_whitelist.eq_ignore_ascii_case("sniff") {
+            crate::cmd::stats::resolve_sniff_whitelist(Path::new(input_path))
+                .ok()
+                .filter(|list| !list.starts_with('-') && !list.contains('\t'))
+        } else {
+            None
+        };
+        let dates_whitelist = sniffed_whitelist.as_deref().unwrap_or(dates_whitelist);
 
         // we do rustfmt::skip here as it was breaking the stats cmdline along strange
         // boundaries, causing CI errors.
@@ -977,6 +1008,22 @@ pub fn get_stats_records_flexible(
         } else {
             stats_cmd.args(stats_args_vec);
         }
+        // keeps a decompressed input around until the child has read it
+        let stdin_tmpdir;
+        if bypass_cache {
+            // like `Config`, go by the given path: a symlink's target can have another extension
+            let stdin_path = if is_snappy_extension(Path::new(input_path)) {
+                stdin_tmpdir = tempfile::tempdir()?;
+                PathBuf::from(super::decompress_snappy_file(
+                    &canonical_input_path,
+                    &stdin_tmpdir,
+                )?)
+            } else {
+                canonical_input_path.clone()
+            };
+            // stdin is never sniffed, so start past any preamble that `QSV_SNIFF_PREAMBLE` finds
+            stats_cmd.stdin(rconfig.open_past_preamble(&stdin_path)?);
+        }
         let stats_output = stats_cmd.output()?;
         let status = stats_output.status;
         if !status.success() {
@@ -1012,38 +1059,45 @@ pub fn get_stats_records_flexible(
 
         // sync the canonical stats cache pair BEFORE writing the JSONL beside it, so the JSONL is
         // not older than the sidecar `stats_jsonl_predates_stats_cache` compares it against
-        let canonical_synced =
-            sync_stats_cache_to_canonical(Path::new(input_path), &canonical_input_path);
+        let canonical_synced = bypass_cache
+            || sync_stats_cache_to_canonical(Path::new(input_path), &canonical_input_path);
 
         // create a stats data jsonl from the output of the stats command
         // stats command always writes comma-delimited CSV to tempfile,
         // so b',' is correct here regardless of the original input delimiter
-        let statsdatajson_rdr: Box<dyn BufRead> = match csv_to_jsonl(
-            &tempfile_path,
-            &STATSDATA_TYPES_MAP,
-            statsdatajson_path,
-            b',',
-            &canonical_input_path,
-        ) {
-            Ok(()) => Box::new(BufReader::with_capacity(
-                DEFAULT_RDR_BUFFER_CAPACITY,
-                File::open(statsdatajson_path)?,
-            )),
-            // This process may not write to the input's directory (read-only directory or mount):
-            // the stats are still in the child's --output tempfile, so use them for this
-            // run without a cache instead of failing the caller (#5214).
-            Err(e) => {
-                if !super::is_write_denied(&e, statsdatajson_path) {
-                    return Err(e);
-                }
-                log::warn!(
-                    "Could not write {}: {e}. Continuing without it.",
-                    statsdatajson_path.display()
-                );
-                let mut jsonl = Vec::new();
-                csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
-                Box::new(io::Cursor::new(jsonl))
-            },
+        let jsonl_in_memory = || -> CliResult<Box<dyn BufRead>> {
+            let mut jsonl = Vec::new();
+            csv_to_jsonl_writer(&tempfile_path, &STATSDATA_TYPES_MAP, &mut jsonl, b',')?;
+            Ok(Box::new(io::Cursor::new(jsonl)))
+        };
+        let statsdatajson_rdr: Box<dyn BufRead> = if bypass_cache {
+            jsonl_in_memory()?
+        } else {
+            match csv_to_jsonl(
+                &tempfile_path,
+                &STATSDATA_TYPES_MAP,
+                statsdatajson_path,
+                b',',
+                &canonical_input_path,
+            ) {
+                Ok(()) => Box::new(BufReader::with_capacity(
+                    DEFAULT_RDR_BUFFER_CAPACITY,
+                    File::open(statsdatajson_path)?,
+                )),
+                // This process may not write to the input's directory (read-only directory or
+                // mount): the stats are still in the child's --output tempfile, so use them for
+                // this run without a cache instead of failing the caller (#5214).
+                Err(e) => {
+                    if !super::is_write_denied(&e, statsdatajson_path) {
+                        return Err(e);
+                    }
+                    log::warn!(
+                        "Could not write {}: {e}. Continuing without it.",
+                        statsdatajson_path.display()
+                    );
+                    jsonl_in_memory()?
+                },
+            }
         };
 
         let mut curr_line: String;

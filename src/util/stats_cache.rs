@@ -571,6 +571,11 @@ pub fn mirror_stats_jsonl_to_canonical(
     }
 }
 
+/// Whether `QSV_STATSCACHE_MODE=none` forbids using the stats cache.
+pub fn stats_cache_disabled() -> bool {
+    env::var("QSV_STATSCACHE_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
+}
+
 /// Get the stats records for `args`, reading or regenerating the stats cache as needed.
 ///
 /// `SchemaArgs` is `schema`'s own docopt target, so it cannot carry a `--flexible` field
@@ -601,12 +606,15 @@ pub fn get_stats_records_flexible(
         );
     }
 
-    // Schema mode's callers (`schema` and `tojsonl`) can't infer types without stats, so with
-    // "none" compute them anyway, but without reading, writing or removing any cache file.
-    let bypass_cache = env_mode == "none" && requested_mode == StatsMode::Schema;
+    // The callers of these modes (`schema` and `tojsonl`; `profile` and `viz smart`) can't work
+    // without stats, so with "none" compute them anyway, but without reading, writing or removing
+    // any cache file.
+    let cache_disabled = stats_cache_disabled();
+    let bypass_cache =
+        cache_disabled && matches!(requested_mode, StatsMode::Schema | StatsMode::ProfileSchema);
 
     if requested_mode == StatsMode::None
-        || (env_mode == "none" && !bypass_cache)
+        || (cache_disabled && !bypass_cache)
         || args.arg_input.is_none()
         || args.arg_input.as_ref() == Some(&"-".to_string())
         // safety: we know that by this point, args.arg_input is not None as

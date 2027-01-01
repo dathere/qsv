@@ -623,7 +623,8 @@ smart options:
                            index. On geocode-enabled builds it also adds the US FIPS code to
                            map hovers. Applied only with default parsing; an input using
                            the --no-headers or --delimiter flags falls back to the standard
-                           Data Schematic. Only affects `smart`.
+                           Data Schematic, as does setting QSV_STATSCACHE_MODE to none.
+                           Only affects `smart`.
     --hierarchy-style <k>  For `smart`, the chart used for the categorical part-to-whole
                            hierarchy panel (built when 2+ low-cardinality dimensions exist).
                            One of: auto (default), treemap, sunburst, icicle. auto follows
@@ -20777,7 +20778,11 @@ fn collect_sidecar_downloads(
     // <stem>.stats.csv` leaves a file that is newer than the source yet describes a different
     // computation than the cache viz actually used, and no mtime test can tell the two apart. The
     // same numbers ride in `.stats.csv.data.jsonl`, which viz demonstrably did read.
-    if let Some(anchor) = stats_anchor
+    //
+    // With QSV_STATSCACHE_MODE=none the stats were computed without the cache, so a pair on disk
+    // is a leftover this run didn't read.
+    if !util::stats_cache_disabled()
+        && let Some(anchor) = stats_anchor
         && let Ok(canonical) = anchor.canonicalize()
     {
         for (ext, short, redact) in [
@@ -36011,24 +36016,29 @@ fn smart_prepare(args: &Args, progress: &ProgressBar, show_progress: bool) -> Cl
     // column-cap/no-headers skip also skips the (potentially LLM-backed) `--dictionary infer`
     // implication -- otherwise a wide or `--no-headers` input would still pay for an LLM call
     // whose result the disabled bivariate panels would never use.
-    let bivariate_enabled =
-        if args.flag_bivariate && !(args.flag_no_headers || args.flag_delimiter.is_some()) {
-            let ncols = reader_and_headers(&args)?.1.len();
-            if ncols > BIVARIATE_MAX_COLUMNS {
-                viz_skip_note!(
-                    VIZ_BIVARIATE_PREFIX,
-                    "viz.omit.bivariate_column_cap",
-                    q_ncols = ncols,
-                    q_cap = BIVARIATE_MAX_COLUMNS,
-                    q_pairs = BIVARIATE_MAX_COLUMNS * (BIVARIATE_MAX_COLUMNS - 1) / 2
-                );
-                false
-            } else {
-                true
-            }
-        } else {
+    //
+    // QSV_STATSCACHE_MODE=none skips the moarstats subprocess too: it hands its results over by
+    // rewriting the stats cache, which that mode says not to use.
+    let stats_cache_disabled = util::stats_cache_disabled();
+    let bivariate_enabled = if args.flag_bivariate
+        && !(args.flag_no_headers || args.flag_delimiter.is_some() || stats_cache_disabled)
+    {
+        let ncols = reader_and_headers(&args)?.1.len();
+        if ncols > BIVARIATE_MAX_COLUMNS {
+            viz_skip_note!(
+                VIZ_BIVARIATE_PREFIX,
+                "viz.omit.bivariate_column_cap",
+                q_ncols = ncols,
+                q_cap = BIVARIATE_MAX_COLUMNS,
+                q_pairs = BIVARIATE_MAX_COLUMNS * (BIVARIATE_MAX_COLUMNS - 1) / 2
+            );
             false
-        };
+        } else {
+            true
+        }
+    } else {
+        false
+    };
 
     // `--bivariate` is a turnkey convenience: it forces `--smarter` (the moarstats subprocess
     // that writes the bivariate sidecar `--bivariate` itself enables below) and, unless the
@@ -36073,6 +36083,11 @@ fn smart_prepare(args: &Args, progress: &ProgressBar, show_progress: bool) -> Cl
             viz_note(
                 "viz smart --smarter: moarstats enrichment is only applied with default parsing; \
                  --no-headers / --delimiter inputs use the standard Data Schematic instead.",
+            );
+        } else if stats_cache_disabled {
+            viz_note(
+                "viz smart --smarter: moarstats enrichment needs the stats cache, which \
+                 QSV_STATSCACHE_MODE=none disables. Using the standard Data Schematic instead.",
             );
         } else {
             // Enrich the stats cache with moarstats advanced distribution-shape stats so

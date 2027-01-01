@@ -25299,3 +25299,70 @@ fn viz_smart_numeric_category_tickvals_are_names() {
         "no category axis may carry positional tickvals"
     );
 }
+
+// QSV_STATSCACHE_MODE=none made `viz smart` fail, blaming the input format. It now charts the same
+// columns as with the cache, and neither leaves a cache nor offers a leftover one for download.
+#[test]
+fn viz_smart_statscache_mode_none() {
+    let wrk = Workdir::new("viz_smart_statscache_mode_none");
+    dict_info_codes_csv(&wrk);
+    wrk.create_from_string("dict.schema.json", dict_info_schema());
+    let viz = |mode: &str| -> String {
+        let mut cmd = wrk.command("viz");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["smart", "codes.csv", "--dict-info", "--dictionary"])
+            .arg(wrk.path("dict.schema.json"));
+        let out = wrk.output(&mut cmd);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{mode} failed: {stderr}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let stats_download = r#"download="codes.stats.csv.data.jsonl""#;
+
+    let html = viz("none");
+    assert!(html.contains("Plotly.newPlot"));
+    for artifact in [
+        "codes.stats.csv",
+        "codes.stats.csv.json",
+        "codes.stats.csv.data.jsonl",
+    ] {
+        assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+    }
+
+    let auto_html = viz("auto");
+    assert!(auto_html.contains(stats_download));
+    // the same panels, by trace type and title
+    let re = regex::Regex::new(r#""(?:text|type)":"[^"]*""#).unwrap();
+    let panels = |html: &str| -> Vec<String> {
+        re.find_iter(html).map(|m| m.as_str().to_string()).collect()
+    };
+    assert!(html.contains(r#""type":"bar""#));
+    assert_eq!(panels(&html), panels(&auto_html));
+
+    // the "auto" run left a cache, which this run does not read
+    assert!(wrk.path("codes.stats.csv.data.jsonl").exists());
+    let html = viz("none");
+    assert!(!html.contains(stats_download));
+    assert!(html.contains(r#"download="codes.viz-frequency.csv""#));
+}
+
+// moarstats hands its results over by rewriting the stats cache, so QSV_STATSCACHE_MODE=none skips
+// it, along with the `--dictionary infer` that --bivariate would otherwise turn on.
+#[test]
+fn viz_smart_bivariate_statscache_mode_none() {
+    let wrk = Workdir::new("viz_smart_bivariate_statscache_mode_none");
+    dict_info_codes_csv(&wrk);
+
+    let mut cmd = wrk.command("viz");
+    cmd.env("QSV_STATSCACHE_MODE", "none")
+        .args(["smart", "codes.csv", "--bivariate"]);
+    let out = wrk.output(&mut cmd);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("QSV_STATSCACHE_MODE=none"), "{stderr}");
+    assert!(!stderr.contains("--dictionary infer"), "{stderr}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Plotly.newPlot"));
+    for artifact in ["codes.stats.csv", "codes.stats.csv.data.jsonl"] {
+        assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+    }
+}

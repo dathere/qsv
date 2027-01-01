@@ -59,6 +59,38 @@ fn snappy_decompress() {
 }
 
 #[test]
+// the temp file is only for downloads, so local files and stdin don't need a usable temp directory
+fn snappy_local_input_needs_no_temp_dir() {
+    let wrk = Workdir::new("snappy_local_input_needs_no_temp_dir");
+    wrk.create("in.csv", vec![svec!["id"], svec!["1"]]);
+    let missing_dir = wrk.path("no_such_dir");
+
+    for from_stdin in [false, true] {
+        let mut cmd = wrk.command("snappy");
+        cmd.args(["compress", "--output", "out.csv.sz"]);
+        if from_stdin {
+            cmd.stdin(std::fs::File::open(wrk.path("in.csv")).unwrap());
+        } else {
+            cmd.arg("in.csv");
+        }
+        for var in ["TMPDIR", "TMP", "TEMP"] {
+            cmd.env(var, &missing_dir);
+        }
+        wrk.assert_success(&mut cmd);
+
+        let mut cmd = wrk.command("snappy");
+        cmd.args(["decompress", "out.csv.sz"]);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(
+            got,
+            vec![svec!["id"], svec!["1"]],
+            "from_stdin: {from_stdin}"
+        );
+        std::fs::remove_file(wrk.path("out.csv.sz")).unwrap();
+    }
+}
+
+#[test]
 fn snappy_decompress_url() {
     let wrk = Workdir::new("snappy_decompress_url");
 

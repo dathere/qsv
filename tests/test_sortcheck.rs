@@ -816,3 +816,13 @@ fn sortcheck_numeric_big_integer_against_float() {
     cmd.arg("--numeric").arg("unsorted.csv");
     wrk.assert_err(&mut cmd);
 }
+
+#[test]
+fn sortcheck_natural_rejects_a_prefix_after_the_longer_name() {
+    let wrk = Workdir::new("sortcheck_natural_rejects_a_prefix_after_the_longer_name");
+    wrk.create("in.csv", vec![svec!["name"], svec!["Anna"], svec!["Ann"]]);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--natural").arg("in.csv");
+    wrk.assert_err(&mut cmd);
+}

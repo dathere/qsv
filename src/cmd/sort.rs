@@ -646,8 +646,11 @@ fn compare_natural_bytes(a: &[u8], b: &[u8], ignore_case: bool) -> Ordering {
     let mut num_comparison;
     let mut char_comparison;
 
-    let mut a_num;
-    let mut b_num;
+    // Which side first wrote an equal number with fewer leading zeros. Only a tie-breaker.
+    let mut zeros_comparison = Ordering::Equal;
+
+    let mut a_digits;
+    let mut b_digits;
     let mut a_end;
     let mut b_end;
 
@@ -660,13 +663,14 @@ fn compare_natural_bytes(a: &[u8], b: &[u8], ignore_case: bool) -> Ordering {
 
         // If both are ASCII digits, collect the full numbers and compare them
         if a_byte.is_ascii_digit() && b_byte.is_ascii_digit() {
-            (a_num, a_end) = collect_number_from_bytes(a, a_pos);
-            (b_num, b_end) = collect_number_from_bytes(b, b_pos);
+            (a_digits, a_end) = collect_digits(a, a_pos);
+            (b_digits, b_end) = collect_digits(b, b_pos);
 
-            num_comparison = a_num.cmp(&b_num);
+            num_comparison = compare_digits(a_digits, b_digits);
             if num_comparison != Ordering::Equal {
                 return num_comparison;
             }
+            zeros_comparison = zeros_comparison.then((a_end - a_pos).cmp(&(b_end - b_pos)));
 
             a_pos = a_end;
             b_pos = b_end;
@@ -698,12 +702,15 @@ fn compare_natural_bytes(a: &[u8], b: &[u8], ignore_case: bool) -> Ordering {
         }
     }
 
-    // If we've exhausted one string but not the other
-    a_pos.cmp(&b_pos)
+    // If we've exhausted one string but not the other, the exhausted one comes first
+    (a.len() - a_pos)
+        .cmp(&(b.len() - b_pos))
+        .then(zeros_comparison)
 }
 
+/// The digits of the number at `start` without leading zeros, and where it ends.
 #[inline]
-fn collect_number_from_bytes(bytes: &[u8], start: usize) -> (i64, usize) {
+fn collect_digits(bytes: &[u8], start: usize) -> (&[u8], usize) {
     let mut pos = start;
 
     // Find the end of the digit sequence
@@ -711,9 +718,9 @@ fn collect_number_from_bytes(bytes: &[u8], start: usize) -> (i64, usize) {
         pos += 1;
     }
 
-    // Parse the number using SIMD-optimized parsing
-    let num = atoi_simd::parse::<i64, false, false>(&bytes[start..pos]).unwrap_or(0);
-    (num, pos)
+    let digits = &bytes[start..pos];
+    let zeros = digits.iter().take_while(|b| **b == b'0').count();
+    (&digits[zeros..], pos)
 }
 
 #[cfg(test)]

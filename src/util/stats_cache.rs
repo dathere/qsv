@@ -1002,7 +1002,8 @@ pub fn get_stats_records_flexible(
             } else {
                 canonical_input_path.clone()
             };
-            stats_cmd.stdin(File::open(stdin_path)?);
+            // stdin is never sniffed, so start past any preamble that `QSV_SNIFF_PREAMBLE` finds
+            stats_cmd.stdin(rconfig.open_past_preamble(&stdin_path)?);
         }
         let stats_output = stats_cmd.output()?;
         let status = stats_output.status;

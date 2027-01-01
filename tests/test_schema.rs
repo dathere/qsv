@@ -1505,3 +1505,29 @@ fn schema_statscache_mode_none_snappy_symlink() {
     };
     assert_eq!(schema("none"), schema("auto"));
 }
+
+#[test]
+fn schema_statscache_mode_none_sniff_preamble() {
+    // the stats child reads stdin, which is never sniffed, so it read the preamble as data
+    let wrk = Workdir::new("schema_statscache_mode_none_sniff_preamble");
+    wrk.create_from_string(
+        "in.csv",
+        "Report title\nGenerated today\n\nid,name\n1,Ann\n2,Bob\n3,Cy\n",
+    );
+    let run = |command: &str, mode: &str| -> String {
+        let mut cmd = wrk.command(command);
+        cmd.env("QSV_SNIFF_PREAMBLE", "1")
+            .env("QSV_STATSCACHE_MODE", mode);
+        if command == "schema" {
+            cmd.arg("--stdout");
+        }
+        cmd.arg("in.csv");
+        wrk.stdout_on_success(&mut cmd)
+    };
+
+    assert_eq!(
+        run("tojsonl", "none"),
+        "{\"id\":1,\"name\":\"Ann\"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"Cy\"}"
+    );
+    assert_eq!(run("schema", "none"), run("schema", "auto"));
+}

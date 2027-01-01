@@ -4852,33 +4852,36 @@ fn describegpt_stdin_default_delimiter_env() {
     use std::io::Write;
 
     let wrk = Workdir::new("describegpt_stdin_default_delimiter_env");
-    let mut cmd = wrk.command("describegpt");
-    cmd.env("QSV_DEFAULT_DELIMITER", "|")
-        .args(["-", "--dictionary", "--prepare-context", "--no-cache"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"a|b\n1|x\n2|y\n3|z\n")
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let got = String::from_utf8_lossy(&output.stdout);
-    // the summary statistics in the prompt hold one row per real column
-    assert!(got.contains(r"\na,Integer"), "column `a` missing: {got}");
-    assert!(got.contains(r"\nb,String"), "column `b` missing: {got}");
-    assert!(
-        !got.contains("a|b,"),
-        "stdin was read as one merged column: {got}"
-    );
+    for mode in ["auto", "none"] {
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_DEFAULT_DELIMITER", "|")
+            .env("QSV_STATSCACHE_MODE", mode)
+            .args(["-", "--dictionary", "--prepare-context", "--no-cache"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"a|b\n1|x\n2|y\n3|z\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let got = String::from_utf8_lossy(&output.stdout);
+        // the summary statistics in the prompt hold one row per real column
+        assert!(got.contains(r"\na,Integer"), "column `a` missing: {got}");
+        assert!(got.contains(r"\nb,String"), "column `b` missing: {got}");
+        assert!(
+            !got.contains("a|b,"),
+            "stdin was read as one merged column: {got}"
+        );
+    }
 }
 
 // ---- disk cache behavior, against a scripted OpenAI-compatible mock (no real LLM) ----
@@ -5759,4 +5762,54 @@ fn describegpt_statscache_mode_none() {
             );
         }
     }
+}
+
+// A stale index that can't be rebuilt isn't used, and must not pass for a current one when the
+// analysis runs on a link to the input.
+#[test]
+#[cfg(unix)]
+fn describegpt_statscache_mode_none_stale_index() {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+
+    let wrk = Workdir::new("describegpt_statscache_mode_none_stale_index");
+    let dir = wrk.path("data");
+    std::fs::create_dir(&dir).unwrap();
+    let rows: String = (0..1_000).map(|i| format!("{i}\n")).collect();
+    wrk.create_from_string("data/in.csv", &format!("id\n{rows}"));
+    let mut index_cmd = wrk.command("index");
+    index_cmd.arg("data/in.csv");
+    wrk.assert_success(&mut index_cmd);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("in.csv"))
+        .unwrap();
+    // many rows, as the last chunk of an indexed read can still pick up a few
+    file.write_all("987654\n".repeat(1_000).as_bytes()).unwrap();
+    drop(file);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let mut cmd = wrk.command("describegpt");
+    cmd.env("QSV_STATSCACHE_MODE", "none").args([
+        "data/in.csv",
+        "--dictionary",
+        "--prepare-context",
+        "--no-cache",
+    ]);
+    let output = wrk.output(&mut cmd);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stats = json["analysis_results"]["stats"].as_str().unwrap();
+    // 0 + 1 + ... + 999, and the appended rows
+    assert!(
+        stats.contains(",988153500,"),
+        "appended rows missed: {stats}"
+    );
 }

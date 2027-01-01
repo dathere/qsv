@@ -7870,7 +7870,14 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 /// along, as date sniffing samples an indexed file throughout.
 fn link_input_without_stats_cache(input_path: &str) -> CliResult<(tempfile::TempDir, String)> {
     let input_path = Path::new(input_path);
-    let tmpdir = tempfile::tempdir()?;
+    let mut builder = tempfile::Builder::new();
+    // the input's own directory may be private
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let tmpdir = builder.tempdir()?;
     let linked_path = tmpdir
         .path()
         .join(input_path.file_name().ok_or("The input has no file name")?);
@@ -7878,10 +7885,15 @@ fn link_input_without_stats_cache(input_path: &str) -> CliResult<(tempfile::Temp
     if fs::hard_link(input_path, &linked_path).is_err() {
         fs::copy(input_path, &linked_path)?;
     }
-    let index_path = util::idx_path(input_path);
-    if index_path.exists() {
-        // not linked, as an index older than a copied input would be stale
-        fs::copy(index_path, util::idx_path(&linked_path))?;
+    // Only an index that can be used: a copy gets a new modification time on some platforms
+    // (e.g. Linux), so a stale one that could not be rebuilt would no longer look stale. It is
+    // copied and not linked, as an index older than a copied input would be stale.
+    let config = Config::new(Some(&input_path.to_string_lossy().into_owned()));
+    if matches!(config.index_files(), Ok(Some(_))) {
+        let linked_index_path = util::idx_path(&linked_path);
+        if fs::copy(util::idx_path(input_path), &linked_index_path).is_err() {
+            let _ = fs::remove_file(&linked_index_path);
+        }
     }
     let linked_path = linked_path.to_string_lossy().into_owned();
     Ok((tmpdir, linked_path))
@@ -7913,9 +7925,11 @@ fn perform_analysis(args: &Args, input_path: &str) -> CliResult<AnalysisResults>
         })?
     } else {
         // stats and moarstats leave a stats cache beside the file they read, and can reuse one
-        // that is already there. moarstats even returns its results through it.
+        // that is already there. moarstats even returns its results through it. Spooled stdin is
+        // already in a temporary directory, and is only recognized by its own path.
         let uncached_input = if env::var("QSV_STATSCACHE_MODE")
             .is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
+            && !crate::config::is_stdin_spool(Path::new(input_path))
         {
             Some(link_input_without_stats_cache(input_path)?)
         } else {

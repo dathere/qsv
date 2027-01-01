@@ -2298,6 +2298,12 @@ fn excel_open_range_reaches_the_last_row_below_blank_rows() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, all[2..], "B6:C");
 
+    // an open start is the first cell of the table
+    let mut cmd = wrk.command("excel");
+    cmd.arg("--range").arg(":C6").arg(&xlsx_file);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, all[..3], ":C6");
+
     // past the last row there is nothing to export
     let mut cmd = wrk.command("excel");
     cmd.arg("--range").arg("B9:C").arg(&xlsx_file);

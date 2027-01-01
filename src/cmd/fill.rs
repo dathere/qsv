@@ -57,6 +57,7 @@ Common options:
 use std::{io, iter, ops};
 
 use foldhash::{HashMap, HashMapExt, HashSet};
+use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::{
@@ -148,7 +149,9 @@ impl ops::Deref for ByteRecord {
 
 type GroupKey = Option<ByteRecord>;
 type GroupBuffer = HashMap<GroupKey, Vec<ByteRecord>>;
-type Grouper = HashMap<GroupKey, GroupValues>;
+// Keeps the groups in the order of their first rows, so that the rows still buffered at the
+// end of the CSV are written in the same order on every run.
+type Grouper = IndexMap<GroupKey, GroupValues, foldhash::fast::RandomState>;
 type GroupKeySelection = Option<Selection>;
 
 trait GroupKeyConstructor {
@@ -314,7 +317,7 @@ struct Filler {
 impl Filler {
     fn new(groupby: GroupKeySelection, select: Selection) -> Self {
         Self {
-            grouper: Grouper::new(),
+            grouper: Grouper::default(),
             groupby,
             select,
             buffer: GroupBuffer::new(),
@@ -398,11 +401,8 @@ impl Filler {
         }
 
         // Ensure any remaining buffers are dumped at the end.
-        for (key, rows) in self.buffer {
-            // safety: every key inserted into `buffer` was first inserted into
-            // `grouper` immediately above, so the lookup always succeeds.
-            let group = self.grouper.get(&key).unwrap();
-            for buffered_row in rows {
+        for (key, group) in &self.grouper {
+            for buffered_row in self.buffer.remove(key).unwrap_or_default() {
                 wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
             }
         }

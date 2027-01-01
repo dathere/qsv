@@ -321,6 +321,26 @@ fn fill_backfill_multiple_columns_groupby() {
 }
 
 #[test]
+fn fill_backfill_groupby_without_values_order() {
+    // Groups that never get a valid value are written at the end, in the order of
+    // their first rows. Their order used to be random, and change on every run.
+    let wrk = Workdir::new("fill_backfill_groupby_without_values_order");
+    let mut rows = vec![svec!["g", "a"]];
+    rows.extend((0..20).map(|g| vec![format!("g{g}"), String::new()]));
+    wrk.create("in.csv", rows.clone());
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g"])
+        .arg("--backfill")
+        .arg("--")
+        .arg("a")
+        .arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    assert_eq!(got, rows);
+}
+
+#[test]
 fn fill_backfill_first_multiple_columns() {
     // --first with --backfill was already right; keep it that way.
     let wrk = Workdir::new("fill_backfill_first_multiple_columns");

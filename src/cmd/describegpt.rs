@@ -353,9 +353,12 @@ describegpt options:
     --stats-options <arg>  Options for the stats command used to generate summary statistics.
                            If it starts with "file:" prefix, the statistics are read from the
                            specified CSV file instead of running the stats command.
+                           e.g. "file:my_custom_stats.csv"
                            No stats cache is used or left beside the input when the
                            QSV_STATSCACHE_MODE environment variable is set to none.
-                           e.g. "file:my_custom_stats.csv"
+                           In that mode, the input is copied to the temp directory if that
+                           is on another file system, which needs as much free space there
+                           as the input's size (or memory, if it is a RAM disk).
                            [default: --infer-dates --infer-boolean --mad --quartiles --percentiles --force --stats-jsonl]
     --freq-options <arg>   Options for the frequency command used to generate frequency distributions.
                            You can use this to exclude certain variable types from frequency analysis

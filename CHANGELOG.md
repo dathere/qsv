@@ -107,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `profile` and `viz smart`: with `QSV_STATSCACHE_MODE=none`, `profile` wrote a profile with no stats and a `column_count` of 0, with exit code 0, and `viz smart` failed with a message that blamed the input format. They now compute the stats they need, without using or leaving a stats cache. In this mode, `viz smart --smarter` and `--bivariate` skip `moarstats` with a note, as it needs the stats cache ([#5305](https://github.com/dathere/qsv/pull/5305)).
 - `tojsonl` and `schema`: with `QSV_STATSCACHE_MODE=none`, `tojsonl` wrote every value as `null` and `schema` wrote a schema with no columns, both with exit code 0. They now compute the stats they need, without reading or leaving a stats cache ([#5292](https://github.com/dathere/qsv/pull/5292)).
 - `snappy compress`: compressing stdin with `--output` reported 0 decompressed bytes and `-inf%` space savings. It now reports the same stats as compressing a file ([#5304](https://github.com/dathere/qsv/pull/5304)).
 - `snappy`: a temp file was created on every run, though only URL inputs need one, so local files and stdin failed when the temp directory wasn't usable. It is now created only for URLs ([#5298](https://github.com/dathere/qsv/pull/5298)).

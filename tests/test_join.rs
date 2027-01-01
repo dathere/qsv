@@ -1077,3 +1077,38 @@ fn join_reads_a_fifo_first_input() {
         vec![svec!["id", "v", "id", "w"], svec!["1", "a", "1", "x"]]
     );
 }
+
+#[test]
+fn join_snappy_inputs() {
+    let wrk = Workdir::new("join_snappy_inputs");
+    wrk.create(
+        "left.csv",
+        vec![svec!["id", "a"], svec!["1", "x"], svec!["2", "y"]],
+    );
+    wrk.create(
+        "right.csv",
+        vec![svec!["id", "b"], svec!["2", "p"], svec!["3", "q"]],
+    );
+    for name in ["left.csv", "right.csv"] {
+        let mut cmd = wrk.command("snappy");
+        cmd.args(["compress", name, "--output", &format!("{name}.sz")]);
+        wrk.assert_success(&mut cmd);
+    }
+
+    for (left, right) in [
+        ("left.csv.sz", "right.csv"),
+        ("left.csv", "right.csv.sz"),
+        ("left.csv.sz", "right.csv.sz"),
+    ] {
+        let mut cmd = wrk.command("join");
+        cmd.arg("--full").args(["id", left, "id", right]);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        let expected = vec![
+            svec!["id", "a", "id", "b"],
+            svec!["1", "x", "", ""],
+            svec!["2", "y", "2", "p"],
+            svec!["", "", "3", "q"],
+        ];
+        assert_eq!(got, expected, "{left} {right}");
+    }
+}

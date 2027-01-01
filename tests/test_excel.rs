@@ -2307,7 +2307,6 @@ fn excel_open_range_reaches_the_last_row_below_blank_rows() {
     // past the last row there is nothing to export
     let mut cmd = wrk.command("excel");
     cmd.arg("--range").arg("B9:C").arg(&xlsx_file);
-    wrk.assert_err(&mut cmd);
-    let got = wrk.output_stderr(&mut cmd);
+    let got = wrk.stderr_on_error(&mut cmd);
     assert!(got.contains("it ends before it starts"), "{got}");
 }

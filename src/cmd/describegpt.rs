@@ -7867,8 +7867,12 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
 /// Makes `input_path` available in a temporary directory of its own, so that the stats cache
 /// files of commands run on it stay apart from the ones beside the original. Its index comes
-/// along, as date sniffing samples an indexed file throughout.
-fn link_input_without_stats_cache(input_path: &str) -> CliResult<(tempfile::TempDir, String)> {
+/// along, as date sniffing samples an indexed file throughout. `config` is the one the caller
+/// already resolved for `input_path`, so a special format isn't converted once more.
+fn link_input_without_stats_cache(
+    input_path: &str,
+    config: &Config,
+) -> CliResult<(tempfile::TempDir, String)> {
     let input_path = Path::new(input_path);
     let mut builder = tempfile::Builder::new();
     // the input's own directory may be private
@@ -7888,11 +7892,21 @@ fn link_input_without_stats_cache(input_path: &str) -> CliResult<(tempfile::Temp
     // Only an index that can be used: a copy gets a new modification time on some platforms
     // (e.g. Linux), so a stale one that could not be rebuilt would no longer look stale. It is
     // copied and not linked, as an index older than a copied input would be stale.
-    let config = Config::new(Some(&input_path.to_string_lossy().into_owned()));
     if matches!(config.index_files(), Ok(Some(_))) {
         let linked_index_path = util::idx_path(&linked_path);
         if fs::copy(util::idx_path(input_path), &linked_index_path).is_err() {
             let _ = fs::remove_file(&linked_index_path);
+        }
+    }
+    // JSON and JSONL inputs are read with the schema beside them
+    #[cfg(feature = "polars")]
+    if matches!(
+        crate::config::get_special_format(input_path),
+        crate::config::SpecialFormat::Json | crate::config::SpecialFormat::Jsonl
+    ) {
+        let pschema_path = util::pschema_path(input_path);
+        if pschema_path.exists() {
+            fs::copy(pschema_path, util::pschema_path(&linked_path))?;
         }
     }
     let linked_path = linked_path.to_string_lossy().into_owned();
@@ -7931,7 +7945,7 @@ fn perform_analysis(args: &Args, input_path: &str) -> CliResult<AnalysisResults>
             .is_ok_and(|mode| mode.eq_ignore_ascii_case("none"))
             && !crate::config::is_stdin_spool(Path::new(input_path))
         {
-            Some(link_input_without_stats_cache(input_path)?)
+            Some(link_input_without_stats_cache(input_path, &config)?)
         } else {
             None
         };

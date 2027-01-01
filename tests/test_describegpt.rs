@@ -5813,3 +5813,33 @@ fn describegpt_statscache_mode_none_stale_index() {
         "appended rows missed: {stats}"
     );
 }
+
+// A JSONL input is read with the schema beside it, also when the analysis runs on a link to it.
+#[test]
+#[cfg(feature = "polars")]
+fn describegpt_statscache_mode_none_jsonl_schema() {
+    let wrk = Workdir::new("describegpt_statscache_mode_none_jsonl_schema");
+    wrk.create_from_string("in.jsonl", "{\"a\":1,\"b\":\"x\"}\n{\"a\":2,\"b\":\"y\"}\n");
+    wrk.create_from_string(
+        "in.jsonl.pschema.json",
+        r#"{"fields":{"a":"Float64","b":"String"},"metadata":null}"#,
+    );
+    let stats = |mode: &str| -> String {
+        let mut cmd = wrk.command("describegpt");
+        cmd.env("QSV_STATSCACHE_MODE", mode).args([
+            "in.jsonl",
+            "--dictionary",
+            "--prepare-context",
+            "--no-cache",
+        ]);
+        let got: String = wrk.stdout_on_success(&mut cmd);
+        let json: serde_json::Value = serde_json::from_str(&got).unwrap();
+        json["analysis_results"]["stats"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let without_cache = stats("none");
+    assert!(without_cache.contains("a,Float,"), "{without_cache}");
+    assert_eq!(without_cache, stats("auto"));
+}

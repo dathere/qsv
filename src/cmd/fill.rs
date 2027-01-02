@@ -57,7 +57,6 @@ Common options:
 use std::{io, iter, ops};
 
 use foldhash::{HashMap, HashMapExt, HashSet};
-use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::{
@@ -148,7 +147,7 @@ impl ops::Deref for ByteRecord {
 }
 
 type GroupKey = Option<ByteRecord>;
-type GroupBuffer = IndexMap<GroupKey, PendingRows, foldhash::fast::RandomState>;
+type GroupBuffer = HashMap<GroupKey, PendingRows>;
 type Grouper = HashMap<GroupKey, GroupValues>;
 type GroupKeySelection = Option<Selection>;
 
@@ -323,7 +322,7 @@ impl Filler {
             grouper: Grouper::new(),
             groupby,
             select,
-            buffer: GroupBuffer::default(),
+            buffer: GroupBuffer::new(),
             first: false,
             backfill: false,
             default_value: None,
@@ -398,7 +397,7 @@ impl Filler {
                 });
                 pending.rows.push(row);
             } else {
-                if let Some(pending) = self.buffer.swap_remove(&key) {
+                if let Some(pending) = self.buffer.remove(&key) {
                     for buffered_row in pending.rows {
                         wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
                     }
@@ -407,11 +406,10 @@ impl Filler {
             }
         }
 
-        // swap_remove avoids shifting every later group on each flush. Restore the
-        // order of the first still-pending rows only for the groups left at EOF.
-        let pending = self
-            .buffer
-            .sorted_unstable_by(|_, a, _, b| a.start.cmp(&b.start));
+        // HashMap iteration order is random, so write the groups left at EOF in the
+        // order of their first still-pending rows.
+        let mut pending: Vec<_> = self.buffer.into_iter().collect();
+        pending.sort_unstable_by_key(|(_, p)| p.start);
         for (key, pending_rows) in pending {
             // safety: every buffered key was inserted into grouper above and never removed.
             let group = self.grouper.get(&key).unwrap();

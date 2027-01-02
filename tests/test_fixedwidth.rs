@@ -101,3 +101,25 @@ fn fixedwidth_roundtrips_with_table_leftfwf() {
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
     assert_eq!(got, rows);
 }
+
+#[test]
+fn fixedwidth_roundtrips_non_ascii_and_quotes() {
+    let wrk = Workdir::new("fixedwidth_roundtrips_non_ascii_and_quotes");
+    let rows = vec![
+        svec!["name", "city", "size"],
+        svec!["Zoë", "København", "6\" pipe"],
+        svec!["日本", "", "1"],
+    ];
+    wrk.create("in.csv", rows.clone());
+
+    let mut table_cmd = wrk.command("table");
+    table_cmd.arg("in.csv").args(["--align", "leftfwf"]);
+    let fwf: String = wrk.stdout(&mut table_cmd);
+    wrk.create_from_string("fwf.txt", &format!("{fwf}\n"));
+
+    let mut cmd = wrk.command("fixedwidth");
+    cmd.arg("fwf.txt");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, rows);
+}

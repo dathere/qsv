@@ -34,7 +34,9 @@ table options:
                            while also being more human-readable (aka "aligned" TSV).
                            "leftfwf" is similar to "left" with Fixed Width Format alignment.
                            The first line is a comment (prefixed with "#") that enumerates
-                           the position (1-based, comma-separated) of each column.
+                           the position (1-based, in bytes, comma-separated) of each column.
+                           Columns are padded by bytes too, so they can look misaligned
+                           when the data isn't ASCII.
                            [default: left]
     -c, --condense <arg>   Limits the length of each field to the value
                            specified. If the field is UTF-8 encoded, then
@@ -50,7 +52,10 @@ Common options:
                            CSV into memory using CONSERVATIVE heuristics.
 "##;
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    io::{BufWriter, Write},
+};
 
 use qsv_tabwriter::{Alignment, TabWriter};
 use serde::Deserialize;
@@ -108,6 +113,17 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     let wconfig = Config::new(args.flag_output.as_ref()).delimiter(Some(Delimiter(b'\t')));
 
+    if matches!(args.flag_align, Align::LeftFwf) {
+        return write_fwf(
+            // like the other alignments, reject records of unequal length
+            rconfig.flexible(false).reader()?,
+            BufWriter::new(wconfig.io_writer()?),
+            args.flag_width,
+            args.flag_pad,
+            args.flag_condense,
+        );
+    }
+
     let tw = TabWriter::new(wconfig.io_writer()?)
         .minwidth(args.flag_width)
         .padding(args.flag_pad)
@@ -122,6 +138,61 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                 .iter()
                 .map(|f| util::condense(Cow::Borrowed(f), args.flag_condense)),
         )?;
+    }
+    Ok(wtr.flush()?)
+}
+
+/// Writes the records as fixed-width text, after a "#1,10,15"-style comment with the 1-based
+/// position of each column.
+///
+/// `TabWriter` measures cells in characters, but `fixedwidth` splits at byte positions, so the
+/// widths and positions here are in bytes.
+fn write_fwf<R: std::io::Read, W: Write>(
+    mut rdr: csv::Reader<R>,
+    mut wtr: W,
+    min_width: usize,
+    pad: usize,
+    condense: Option<usize>,
+) -> CliResult<()> {
+    let mut records: Vec<csv::ByteRecord> = Vec::new();
+    let mut widths: Vec<usize> = Vec::new();
+
+    let mut record = csv::ByteRecord::new();
+    while rdr.read_byte_record(&mut record)? {
+        let row: csv::ByteRecord = record
+            .iter()
+            .map(|f| util::condense(Cow::Borrowed(f), condense))
+            .collect();
+        widths.resize(row.len(), min_width);
+        for (width, field) in widths.iter_mut().zip(&row) {
+            *width = field.len().max(*width);
+        }
+        records.push(row);
+    }
+    if records.is_empty() {
+        return Ok(());
+    }
+
+    let mut position = 1;
+    let positions: Vec<String> = widths
+        .iter()
+        .map(|width| {
+            let start = position.to_string();
+            position += width + pad;
+            start
+        })
+        .collect();
+    writeln!(wtr, "#{}", positions.join(","))?;
+
+    for row in &records {
+        for (i, (field, width)) in row.iter().zip(&widths).enumerate() {
+            wtr.write_all(field)?;
+            // the last column isn't padded
+            if i + 1 < row.len() {
+                write!(wtr, "{:1$}", "", width + pad - field.len())?;
+            }
+        }
+        wtr.write_all(b"\n")?;
     }
     Ok(wtr.flush()?)
 }

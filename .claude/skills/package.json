@@ -47,6 +47,11 @@
     "wink-nlp-utils": "^2.1.0",
     "yaml": "^2.9.0"
   },
+  "overrides": {
+    "test-exclude": {
+      "glob": "^15.0.14"
+    }
+  },
   "engines": {
     "node": ">=20.0.0"
   }

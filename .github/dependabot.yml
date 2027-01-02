@@ -9,4 +9,16 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
-  
+
+  # MCP server / Claude plugin
+  - package-ecosystem: "npm"
+    directory: "/.claude/skills"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # keep the Node types on the oldest Node version the server supports (20)
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

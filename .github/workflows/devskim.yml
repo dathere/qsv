@@ -48,6 +48,12 @@ jobs:
           # this input unquoted to `devskim analyze --ignore-globs`, and DevSkim matches globs
           # against absolute paths (/github/workspace/...). A newline-separated list of
           # root-relative globs ignored NOTHING: verified by running the action's image locally.
+          # exclude-rules: these raised 409 of the 423 results on master, all of them dismissed
+          #   on review. FORMAT: comma-separated, no spaces (also passed unquoted).
+          #   DS137138 http:// URLs     DS162092 localhost     DS172411 any setTimeout call
+          #   DS173237 generic tokens (mostly hashes and IDs; secret scanning covers known
+          #            token formats)    DS176209 TODO comments
+          exclude-rules: "DS137138,DS162092,DS172411,DS173237,DS176209"
           ignore-globs: "**/.git/**,**/.claude/**,**/tests/resources/**,**/docs/describegpt/*.md,**/docs/describegpt/*.json,**/docs/describegpt/*.toon,**/src/cmd/assets/datatables.min.js,**/src/cmd/assets/datatables.min.css"
 
       - name: Upload DevSkim scan results to GitHub Security tab

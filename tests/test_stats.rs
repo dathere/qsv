@@ -8343,8 +8343,7 @@ fn stats_cardinality_method_approx_within_envelope() {
     wrk.create("data.csv", approx_cardinality_fixture(10_000, 10));
 
     let mut cmd = wrk.command("stats");
-    // Pin --jobs 1 for reproducibility (HLL union is associative + order-invariant,
-    // but we want exact reproducibility regardless).
+    // Pin --jobs 1 for reproducibility: merged HLL estimates can vary with --jobs.
     cmd.arg("--cardinality")
         .arg("--cardinality-method")
         .arg("approx")

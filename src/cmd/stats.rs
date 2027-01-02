@@ -279,14 +279,14 @@ stats options:
                                              estimate is used only for columns whose
                                              tracker was dropped.
                                            * The estimate never exceeds the row count.
-                                           * Reproducible across PARALLEL --jobs values:
-                                             the HLL union used at merge time is
-                                             associative and order-invariant, so chunk
-                                             completion order does not affect the final
-                                             estimate. --jobs 1 never reaches that union
-                                             and so can report a different estimate than
-                                             a parallel run - pin --jobs when comparing
-                                             cardinality across runs.
+                                           * When the file is indexed, the estimate can
+                                             differ slightly between --jobs values:
+                                             parallel runs then merge one sketch per chunk,
+                                             and the result can depend on how the rows were
+                                             split. Runs with the same --jobs value match,
+                                             so pin it when comparing cardinality across
+                                             runs. Without an index no sketches are merged,
+                                             so the --jobs value makes no difference.
                                            * Requires a little-endian target. Apache
                                              DataSketches does not support big-endian
                                              platforms (e.g., s390x); on those builds,
@@ -7708,12 +7708,13 @@ impl Commute for Stats {
             (slot @ None, Some(o)) => *slot = Some(o),
             _ => {},
         }
-        // Merge HLL sketches via a transient HllUnion. Unlike t-digest, HLL union is
-        // associative and order-invariant — the merged estimate is bit-identical
-        // regardless of chunk completion order, so --jobs >= 2 is fully reproducible
-        // for the cardinality column under --cardinality-method approx. The lg_k
-        // here MUST match the HLL_LG_K used in `Stats::new`; reading from the same
-        // constant prevents a silent precision downgrade if one site is bumped.
+        // Merge HLL sketches via a transient HllUnion. The merged estimate is NOT merge-order-
+        // nor chunk-count-invariant: from roughly 400 to a few thousand distinct values, it
+        // can vary by a few percent with how the rows were split and the order the sketches
+        // are folded in. Runs with the same --jobs are reproducible only because
+        // `merge_chunks_in_order` folds the chunks in file order. The lg_k here MUST match the
+        // HLL_LG_K used in `Stats::new`; reading from the same constant prevents a silent precision
+        // downgrade if one site is bumped.
         //
         // Skipped on big-endian targets: `HllSlot` is always `Default` (the inner
         // `Option<HllSketchStub>` is always `None`) since Apache DataSketches is

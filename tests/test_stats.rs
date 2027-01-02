@@ -8343,8 +8343,7 @@ fn stats_cardinality_method_approx_within_envelope() {
     wrk.create("data.csv", approx_cardinality_fixture(10_000, 10));
 
     let mut cmd = wrk.command("stats");
-    // Pin --jobs 1 for reproducibility (HLL union is associative + order-invariant,
-    // but we want exact reproducibility regardless).
+    // Pin --jobs 1 for reproducibility: merged HLL estimates can vary with --jobs.
     cmd.arg("--cardinality")
         .arg("--cardinality-method")
         .arg("approx")
@@ -8378,6 +8377,47 @@ fn stats_cardinality_method_approx_within_envelope() {
     assert!(
         (card - 10_000.0).abs() / 10_000.0 < tol,
         "approx cardinality = {card} not within 3% of 10_000"
+    );
+}
+
+#[test]
+fn stats_cardinality_method_approx_merges_indexed_chunks() {
+    // qsv caps --jobs at the CPU count, and 1 job is a single chunk with no merge (same guard
+    // as stats_weighted_modes_long_keys_merge_across_chunks)
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    if cores < 2 {
+        eprintln!(
+            "skipping stats_cardinality_method_approx_merges_indexed_chunks: needs >= 2 cores to \
+             exercise the chunk merge (have {cores})"
+        );
+        return;
+    }
+    // Only an indexed parallel run merges per-chunk HLL sketches. Every chunk holds all 20
+    // `shared` values, so a merge that adds counts overcounts them; `split` repeats are adjacent,
+    // so each chunk holds different values, and dropping a chunk's sketch undercounts.
+    let wrk = Workdir::new("stats_cardinality_method_approx_merges_indexed_chunks");
+    let mut rows = vec![svec!["shared", "split"]];
+    for i in 0..40_000_u32 {
+        rows.push(vec![format!("f{}", i % 20), format!("m{}", i / 4)]);
+    }
+    wrk.create_indexed("data.csv", rows);
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cardinality", "--cardinality-method", "approx"])
+        .args(["--jobs", "2"])
+        .arg("data.csv")
+        // pin 2 jobs and CPU-based chunking regardless of the caller's environment
+        .env("QSV_MAX_JOBS", "2")
+        .env("QSV_STATS_CHUNK_MEMORY_MB", "-1");
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let col = got[0].iter().position(|h| h == "cardinality").unwrap();
+    let card = |row: usize| got[row][col].parse::<f64>().unwrap();
+
+    assert_eq!(card(1), 20.0, "values shared by every chunk count once");
+    let split = card(2);
+    assert!(
+        (split - 10_000.0).abs() / 10_000.0 < 0.05,
+        "merged approx cardinality = {split} not within 5% of 10_000"
     );
 }
 

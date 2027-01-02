@@ -2147,9 +2147,9 @@ checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
 
 [[package]]
 name = "datasketches"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "664a39706515e5585618f0c835cac28b5038a5025f49d242fa788118e1acc588"
+checksum = "12935d88370036a983b554384cd058145d91db36a82c88a79c55375ee1d8f40d"
 
 [[package]]
 name = "dbase"

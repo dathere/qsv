@@ -728,7 +728,7 @@ describe("path confinement", () => {
   test("every skill option or arg that looks like a path is classified", async () => {
     // Options/args whose description mentions files or paths but whose value isn't one
     const NOT_A_PATH = new Set([
-      "--agg", "--align", "--cities-url", "--compression", "--delimiter", "--denominator-key",
+      "--agg", "--align", "--cardinality-method", "--cities-url", "--compression", "--delimiter", "--denominator-key",
       "--denominator-unit", "--error-format", "--feature-id-key", "--feature-name-key", "--filter",
       "--group", "--languages", "--quantile-method", "--quote", "--rnull-values", "--select", "--sentinels-as", "--shard",
       "--table-name", "--template",

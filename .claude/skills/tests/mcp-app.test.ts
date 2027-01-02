@@ -140,7 +140,7 @@ describe("MCP Apps support over a real connection", { skip: !QSV_AVAILABLE }, ()
     const client = new Client({ name: "mcp-app-test", version: "1.0.0" }, { capabilities });
     try {
       await client.connect(
-        new StdioClientTransport({ command: process.execPath, args: [serverPath], env, cwd: testDir, stderr: "ignore" }),
+        new StdioClientTransport({ command: process.execPath, args: [serverPath], env, stderr: "ignore" }),
       );
       const { tools } = await client.listTools();
       const result = await client.callTool({ name: "qsv_browse_directory", arguments: { directory: testDir } });

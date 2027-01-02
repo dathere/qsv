@@ -107,7 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `search`, `searchset` and `replace`: `--exact` was ignored when `--literal` was set too, so `replace --exact --literal 1 one` turned `10` into `one0`. `--exact` now applies with or without `--literal`.
+- `search`, `searchset` and `replace`: `--exact` was ignored when `--literal` was set too, so `replace --exact --literal 1 one` turned `10` into `one0`. `--exact` now applies with or without `--literal` ([#5307](https://github.com/dathere/qsv/pull/5307)).
 - `schema` and `tojsonl` gave an empty schema or null values for gzip, zlib, zst, Parquet, Arrow, Avro and JSON/JSONL files, and `schema` also for zip files and `-`. They now infer types from the converted file or stdin, and fail if an input with columns has no stats. `schema < stdin.csv` no longer empties that file, and `cat stdin.csv | qsv schema` no longer cuts a large one short ([#5296](https://github.com/dathere/qsv/issues/5296)).
 - `schema --polars` wrote a Polars schema with no columns for those same formats. It now infers the types from the converted file, and rejects JSON/JSONL files, as the types could make them unreadable. With `QSV_STATSCACHE_MODE=none` it did so for any file, which also made `sqlp --cache-schema` return no rows and `joinp --cache-schema` fail. Existing `.pschema.json` files with no columns are now ignored ([#5297](https://github.com/dathere/qsv/pull/5297)).
 - `schema`: stdin is now read with `QSV_DEFAULT_DELIMITER`, and from a private copy, so runs in the same directory no longer mix up their data. The stats cache of stdin is no longer left beside `stdin.csv` ([#5297](https://github.com/dathere/qsv/pull/5297)).

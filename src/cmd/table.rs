@@ -52,7 +52,10 @@ Common options:
                            CSV into memory using CONSERVATIVE heuristics.
 "##;
 
-use std::{borrow::Cow, io::Write};
+use std::{
+    borrow::Cow,
+    io::{BufWriter, Write},
+};
 
 use qsv_tabwriter::{Alignment, TabWriter};
 use serde::Deserialize;
@@ -114,7 +117,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         return write_fwf(
             // like the other alignments, reject records of unequal length
             rconfig.flexible(false).reader()?,
-            wconfig.io_writer()?,
+            BufWriter::new(wconfig.io_writer()?),
             args.flag_width,
             args.flag_pad,
             args.flag_condense,

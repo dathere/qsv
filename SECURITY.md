@@ -8,8 +8,9 @@ qsv allows `unwrap`,`expect` and `unsafe` in the codebase for performance reason
 
 ## Supported Versions
 
-qsv has a [very rapid release tempo](https://github.com/dathere/qsv/releases), with several releases/month.   
-It has a built-in self-update engine that makes it very convenient to upgrade to the latest version.
+Only the [latest release](https://github.com/dathere/qsv/releases/latest) is supported. Security fixes ship in a new release and are not backported to older versions. This also applies to the qsv MCP server / Claude plugin.
+
+Prebuilt qsv binaries can upgrade themselves with `qsv --update`. If you installed qsv with a package manager, upgrade with that instead.
 
 ## Reporting a Vulnerability
 
@@ -17,4 +18,4 @@ Please report vulnerabilities privately through GitHub's [private vulnerability 
 
 Please do **not** open a public issue for a vulnerability. Public [issues](https://github.com/dathere/qsv/issues/new/choose) are for ordinary bugs.
 
-The vulnerability report will be addressed within one business day. A  mitigation/workaround, if available, will be included in the next release and mentioned in the changelog, with zero-day mitigations only being mentioned only when it's been fully fixed.
+We aim to respond to a report within one business day. The fix ships in a new release and is noted in the changelog. If there is a workaround, we include it in the security advisory. Details of a vulnerability are published only once a fix is available.

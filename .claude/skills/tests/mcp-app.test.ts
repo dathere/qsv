@@ -12,6 +12,7 @@ import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { EXTENSION_ID, getUiCapability, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { ELICITATION_EXEMPT_TOOLS } from "../src/tool-constants.js";
 import { createTestDir, cleanupTestDir } from "./test-helpers.js";
 
@@ -81,43 +82,23 @@ describe("McpToolDefinition _meta type", () => {
 describe("clientSupportsApps detection", () => {
   // These tests mirror the detection logic from mcp-server.ts
   // using the ext-apps SDK's getUiCapability directly.
-  // We use Function() dynamic import to bypass moduleResolution: "node" limitations.
 
-  interface UiCapability { mimeTypes?: string[] }
-  type GetUiCapability = (caps: unknown) => UiCapability | undefined;
-
-  async function loadExtApps(): Promise<{ getUiCapability: GetUiCapability; RESOURCE_MIME_TYPE: string; EXTENSION_ID: string }> {
-    // Workaround: TypeScript with moduleResolution: "node" rejects subpath
-    // exports like "@modelcontextprotocol/ext-apps/server" at compile time.
-    // Function() creates a dynamic import outside the TS compiler's scope.
-    // This may break under strict CSP or certain bundler configs.
-    return (await Function('return import("@modelcontextprotocol/ext-apps/server")')()) as {
-      getUiCapability: GetUiCapability;
-      RESOURCE_MIME_TYPE: string;
-      EXTENSION_ID: string;
-    };
-  }
-
-  test("returns undefined when capabilities are undefined", async () => {
-    const { getUiCapability } = await loadExtApps();
+  test("returns undefined when capabilities are undefined", () => {
     const result = getUiCapability(undefined);
     assert.strictEqual(result, undefined);
   });
 
-  test("returns undefined when no extensions field", async () => {
-    const { getUiCapability } = await loadExtApps();
+  test("returns undefined when no extensions field", () => {
     const result = getUiCapability({});
     assert.strictEqual(result, undefined);
   });
 
-  test("returns undefined when extensions exist but no ui extension", async () => {
-    const { getUiCapability } = await loadExtApps();
+  test("returns undefined when extensions exist but no ui extension", () => {
     const result = getUiCapability({ extensions: { "some.other": {} } });
     assert.strictEqual(result, undefined);
   });
 
-  test("returns capability when ui extension is present with correct MIME type", async () => {
-    const { getUiCapability, RESOURCE_MIME_TYPE, EXTENSION_ID } = await loadExtApps();
+  test("returns capability when ui extension is present with correct MIME type", () => {
     const caps = {
       extensions: {
         [EXTENSION_ID]: {
@@ -156,11 +137,8 @@ describe("directory picker HTML resource", () => {
 });
 
 describe("RESOURCE_MIME_TYPE", () => {
-  test("is text/html;profile=mcp-app", async () => {
-    const mod = (await Function('return import("@modelcontextprotocol/ext-apps/server")')()) as {
-      RESOURCE_MIME_TYPE: string;
-    };
-    assert.strictEqual(mod.RESOURCE_MIME_TYPE, "text/html;profile=mcp-app");
+  test("is text/html;profile=mcp-app", () => {
+    assert.strictEqual(RESOURCE_MIME_TYPE, "text/html;profile=mcp-app");
   });
 });
 

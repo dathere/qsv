@@ -53,7 +53,6 @@ import {
   setToolsWorkingDir,
   loadCommandGuidance,
 } from "./mcp-tools.js";
-// @ts-ignore — moduleResolution:"node" can't resolve exports-mapped subpath; runtime resolves fine
 import { getUiCapability, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { getDirectoryPickerHtml } from "./ui/directory-picker-html.js";
 import { scanDirectory } from "./browse-directory.js";

@@ -332,3 +332,110 @@ b,2
     assert_eq!(got, expected);
     assert_eq!(got_backup, expected_backup);
 }
+
+#[test]
+fn edit_in_place_keeps_delimiter() {
+    let wrk = Workdir::new("edit_in_place_keeps_delimiter");
+    for (file, delim) in [("data.tsv", "\t"), ("data.tab", "\t"), ("data.ssv", ";")] {
+        let before = format!("letter{delim}number\na{delim}1\nb{delim}2\n");
+        wrk.create_from_string(file, &before);
+
+        let mut cmd = wrk.command("edit");
+        cmd.args(["--in-place", file, "number", "0", "3,5"]);
+        wrk.assert_success(&mut cmd);
+
+        let got = wrk.read_to_string(file).unwrap();
+        assert_eq!(got, before.replace('1', "3,5"), "{file}");
+    }
+}
+
+#[test]
+fn edit_in_place_keeps_snappy_compression() {
+    let wrk = Workdir::new("edit_in_place_keeps_snappy_compression");
+    wrk.create_from_string("data.tsv", "letter\tnumber\na\t1\nb\t2\n");
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "data.tsv", "--output", "data.tsv.sz"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("edit");
+    cmd.args(["--in-place", "data.tsv.sz", "number", "0", "3"]);
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["decompress", "data.tsv.sz"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(got, "letter\tnumber\na\t3\nb\t2");
+}
+
+// these are converted to CSV on read, so an in-place edit would replace them with that CSV
+fn assert_in_place_refused(wrk: &Workdir, file: &str) {
+    let before = std::fs::read(wrk.path(file)).unwrap();
+
+    let mut cmd = wrk.command("edit");
+    cmd.args(["--in-place", file, "number", "0", "3"]);
+    let stderr = wrk.output_stderr(&mut cmd);
+    assert!(
+        stderr.contains("cannot write") && stderr.contains("original format"),
+        "{file}: {stderr}"
+    );
+
+    assert_eq!(std::fs::read(wrk.path(file)).unwrap(), before, "{file}");
+    assert!(!wrk.path(&format!("{file}.bak")).exists(), "{file}");
+}
+
+#[test]
+fn edit_in_place_refuses_zip() {
+    use std::io::Write;
+
+    let wrk = Workdir::new("edit_in_place_refuses_zip");
+    let mut zw = zip::ZipWriter::new(std::fs::File::create(wrk.path("data.zip")).unwrap());
+    zw.start_file("data.tsv", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zw.write_all(b"letter\tnumber\na\t1\n").unwrap();
+    zw.finish().unwrap();
+
+    assert_in_place_refused(&wrk, "data.zip");
+
+    // it can still be edited into another file
+    let mut cmd = wrk.command("edit");
+    cmd.args(["data.zip", "number", "0", "3"]);
+    let got: String = wrk.stdout_on_success(&mut cmd);
+    assert_eq!(got, "letter,number\na,3");
+}
+
+#[cfg(feature = "polars")]
+#[test]
+fn edit_in_place_refuses_converted_formats() {
+    let wrk = Workdir::new("edit_in_place_refuses_converted_formats");
+    // refused by extension, before the contents are read
+    for file in ["data.csv.gz", "data.tsv.zst", "data.parquet", "data.jsonl"] {
+        wrk.create_from_string(file, "letter,number\na,1\n");
+        assert_in_place_refused(&wrk, file);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_in_place_keeps_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrk = Workdir::new("edit_in_place_keeps_permissions");
+    for (file, mode) in [
+        ("private.csv", 0o600),
+        ("shared.csv", 0o644),
+        ("group.csv", 0o664),
+        ("readonly.csv", 0o444),
+    ] {
+        wrk.create_from_string(file, "letter,number\na,1\n");
+        let path = wrk.path(file);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+
+        let mut cmd = wrk.command("edit");
+        cmd.args(["--in-place", file, "number", "0", "3"]);
+        wrk.assert_success(&mut cmd);
+
+        assert_eq!(wrk.read_to_string(file).unwrap(), "letter,number\na,3\n");
+        let got = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(got, mode, "{file}: got {got:o}, expected {mode:o}");
+    }
+}

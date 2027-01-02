@@ -315,6 +315,13 @@ impl DerivedFile {
         Ok(derived)
     }
 
+    /// fsyncs what has been written so far. Only for a caller that must keep the time spent in
+    /// `install` short; `install` syncs by itself.
+    #[allow(dead_code)] // `edit` is its only caller, and qsvdp doesn't have that command
+    pub fn sync(&self) -> std::io::Result<()> {
+        self.file.sync_all()
+    }
+
     /// fsyncs the temp and renames it over `dest`. On any failure the temp is removed and
     /// `dest` is left as it was.
     pub fn install(mut self) -> CliResult<()> {

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **`qsv_geocode`: `k_weight` now works.** It was ignored before. The parameter name is unchanged; the skill's flag is now `--k-weight`, and its description gives the useful range (about `1e-9` to `1e-7`). ([#5273](https://github.com/dathere/qsv/pull/5273))
 - **`qsv-stats`: `--quantile-method approx` now works with `--weight`.** It was rejected before. Weighted runs use UDDSketch instead of t-digest. Skill regenerated from the USAGE text. ([#5189](https://github.com/dathere/qsv/pull/5189))
+- Build: TypeScript 7.1 (from 5.9). `tsconfig.json` now uses `NodeNext` module resolution, because TypeScript 7 removed the old `node` setting. The upgrade itself does not change the compiled JavaScript. ([#5319](https://github.com/dathere/qsv/pull/5319))
+- MCP Apps support is now detected from the client capabilities the MCP SDK reports. The server used to intercept incoming messages to read them, because older SDK versions dropped the `extensions` field. Behavior is unchanged. ([#5319](https://github.com/dathere/qsv/pull/5319))
 
 ### Fixed
 - **`qsv_joinp`: `left_by` and `right_by` were ignored**, so asof joins matched across subgroups. They now restrict matches to the subgroup, and must be given together. The `data-join` skill and the `policy-analyst` agent recommend them, so check past results: a row whose right-side subgroup column (e.g. `ticker_right`) isn't blank and differs from the left's is a wrong match. Rerun the join if there are any, or if the result was filtered or aggregated after it, or lost that column. The parameter names are unchanged; the skill's flags are now `--left-by` and `--right-by`. ([#5272](https://github.com/dathere/qsv/pull/5272))

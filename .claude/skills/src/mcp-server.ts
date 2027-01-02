@@ -53,7 +53,6 @@ import {
   setToolsWorkingDir,
   loadCommandGuidance,
 } from "./mcp-tools.js";
-// @ts-ignore — moduleResolution:"node" can't resolve exports-mapped subpath; runtime resolves fine
 import { getUiCapability, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { getDirectoryPickerHtml } from "./ui/directory-picker-html.js";
 import { scanDirectory } from "./browse-directory.js";
@@ -135,8 +134,6 @@ class QsvMcpServer {
   private updateChecker: UpdateChecker;
   private loggedToolMode: boolean = false;
   private toolsListedOnce: boolean = false;
-  /** Raw client extensions captured before Zod strips them from capabilities */
-  private rawClientExtensions: Record<string, unknown> | undefined;
   /** Manages working directory state: confirmation, elicitation, roots sync. */
   private workingDirManager!: WorkingDirManager;
 
@@ -863,12 +860,7 @@ class QsvMcpServer {
    * with the required MIME type.
    */
   private clientSupportsApps(): boolean {
-    // Build a capabilities-like object with the raw extensions we captured
-    // before the SDK's Zod parsing stripped them.
-    const capsWithExtensions = this.rawClientExtensions
-      ? { extensions: this.rawClientExtensions }
-      : null;
-    const uiCap = getUiCapability(capsWithExtensions);
+    const uiCap = getUiCapability(this.server.getClientCapabilities());
     return Boolean(uiCap?.mimeTypes?.includes(RESOURCE_MIME_TYPE));
   }
 
@@ -1176,30 +1168,6 @@ class QsvMcpServer {
    */
   async start(): Promise<void> {
     const transport = new StdioServerTransport();
-
-    // Only intercept the transport when MCP Apps are enabled — the interception
-    // wraps the SDK's onmessage handler and may interfere with elicitation and
-    // other SDK-managed features in some clients (e.g., MCPB).
-    if (config.enableMcpApps) {
-      // Capture raw client extensions before the MCP SDK's Zod parsing strips them.
-      // The SDK schema doesn't include `extensions` (no .passthrough()), so
-      // getClientCapabilities() loses the `io.modelcontextprotocol/ui` field
-      // that Claude Desktop sends for MCP Apps support.
-      Object.defineProperty(transport, "onmessage", {
-        set: (handler: ((msg: unknown) => void) | undefined) => {
-          const wrapper = (msg: unknown) => {
-            const m = msg as { method?: string; params?: { capabilities?: { extensions?: Record<string, unknown> } } };
-            if (m?.method === "initialize" && m.params?.capabilities?.extensions) {
-              this.rawClientExtensions = m.params.capabilities.extensions;
-            }
-            handler?.(msg);
-          };
-          (transport as unknown as { _onmessage?: typeof wrapper })._onmessage = wrapper;
-        },
-        get: () => (transport as unknown as { _onmessage?: (msg: unknown) => void })._onmessage,
-        configurable: true,
-      });
-    }
 
     // Load command guidance from YAML before tools are listed
     await loadCommandGuidance();

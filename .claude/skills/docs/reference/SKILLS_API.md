@@ -13,7 +13,7 @@ npm install
 
 - Node.js >= 20.0.0
 - qsv installed and in PATH (for execution)
-- TypeScript 5.0+ (for development)
+- TypeScript 7.1+ (for development; installed by `npm ci`)
 
 ## Quick Start
 
@@ -305,11 +305,11 @@ Install from: https://github.com/dathere/qsv
 
 ### TypeScript compilation errors
 
-Ensure you have TypeScript 5.0+:
+Use the TypeScript version the project installs (7.1+), not a global one:
 
 ```bash
-npm install -g typescript@latest
-tsc --version
+npm ci
+npx tsc --version
 ```
 
 ### Skill not found

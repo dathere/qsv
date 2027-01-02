@@ -459,7 +459,7 @@ qsv --update-mcp-skills
 
 - Node.js >= 20.0.0
 - qsv installed and in PATH (for execution)
-- TypeScript 5.0+ (for development)
+- TypeScript 7.1+ (for development; installed by `npm ci`)
 
 ## License
 

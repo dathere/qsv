@@ -136,7 +136,7 @@ class QsvMcpServer {
   private loggedToolMode: boolean = false;
   private toolsListedOnce: boolean = false;
   /** Raw client extensions captured before Zod strips them from capabilities */
-  private rawClientExtensions: Record<string, unknown> | undefined;
+  private rawClientExtensions: Record<string, object> | undefined;
   /** Manages working directory state: confirmation, elicitation, roots sync. */
   private workingDirManager!: WorkingDirManager;
 
@@ -1188,7 +1188,7 @@ class QsvMcpServer {
       Object.defineProperty(transport, "onmessage", {
         set: (handler: ((msg: unknown) => void) | undefined) => {
           const wrapper = (msg: unknown) => {
-            const m = msg as { method?: string; params?: { capabilities?: { extensions?: Record<string, unknown> } } };
+            const m = msg as { method?: string; params?: { capabilities?: { extensions?: Record<string, object> } } };
             if (m?.method === "initialize" && m.params?.capabilities?.extensions) {
               this.rawClientExtensions = m.params.capabilities.extensions;
             }

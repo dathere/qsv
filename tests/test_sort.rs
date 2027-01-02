@@ -890,6 +890,38 @@ fn sort_numeric_negative_between_i64_and_u64() {
 }
 
 #[test]
+fn sort_numeric_unique_keeps_distinct_text() {
+    let wrk = Workdir::new("sort_numeric_unique_keeps_distinct_text");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["id"],
+            svec!["100"],
+            svec!["B22"],
+            svec!["A17"],
+            svec!["9"],
+            svec!["N/A"],
+            svec!["A17"],
+            svec!["100.0"],
+        ],
+    );
+
+    let mut cmd = wrk.command("sort");
+    cmd.args(["-N", "-u"]).arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["id"],
+        svec!["A17"],
+        svec!["B22"],
+        svec!["N/A"],
+        svec!["9"],
+        svec!["100"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn sort_natural_unique_keeps_names_that_start_alike() {
     let wrk = Workdir::new("sort_natural_unique_keeps_names_that_start_alike");
     wrk.create(

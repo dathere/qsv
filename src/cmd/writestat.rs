@@ -1581,6 +1581,10 @@ enum StatsTypes {
 }
 
 fn stats_dtypes_from(input: &Path, delim: u8, force: bool) -> StatsTypes {
+    // polars can infer the types instead, so don't compute stats just for this
+    if util::stats_cache_disabled() {
+        return StatsTypes::Unavailable;
+    }
     let Ok(pattern_columns) = crate::select::SelectColumns::parse("") else {
         return StatsTypes::Unavailable;
     };

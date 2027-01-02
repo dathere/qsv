@@ -4835,7 +4835,7 @@ fn read_current_sniff_whitelist(input_path: &std::path::Path, args: &Args) -> Op
 /// Resolves the "sniff" special value in dates-whitelist by sniffing the file
 /// in-process (via `sniff::date_columns`) and extracting the column names that have
 /// Date or `DateTime` types.
-fn resolve_sniff_whitelist(input_path: &std::path::Path) -> CliResult<String> {
+pub(crate) fn resolve_sniff_whitelist(input_path: &std::path::Path) -> CliResult<String> {
     let date_columns = crate::cmd::sniff::date_columns(input_path)?;
 
     if date_columns.is_empty() {

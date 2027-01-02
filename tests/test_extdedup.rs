@@ -299,3 +299,21 @@ fn generate_large_csv_with_duplicates(total_rows: usize) -> String {
     writer.flush().expect("Failed to flush writer");
     temp_path
 }
+
+// Keys used to be decoded lossily, turning every invalid UTF-8 byte into U+FFFD. Latin-1 "caf\xE9"
+// and "caf\xE8" then had the same key, and the second row was dropped as a duplicate.
+#[test]
+fn extdedup_csvmode_non_utf8_keys() {
+    let wrk = Workdir::new("extdedup_csvmode_non_utf8_keys");
+    let input = b"name,n\ncaf\xE9,1\ncaf\xE8,2\ncaf\xE9,3\n";
+    std::fs::write(wrk.path("in.csv"), input).unwrap();
+
+    let mut cmd = wrk.command("extdedup");
+    cmd.args(["--select", "name"]).args(["in.csv", "out.csv"]);
+    let output = wrk.output(&mut cmd);
+    assert!(output.status.success());
+
+    let got = std::fs::read(wrk.path("out.csv")).unwrap();
+    assert_eq!(got, b"name,n\ncaf\xE9,1\ncaf\xE8,2\n");
+    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "1");
+}

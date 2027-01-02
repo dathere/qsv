@@ -474,3 +474,32 @@ fn dedup_numeric_big_integer_against_float() {
     let expected = vec![vec!["n".to_string()], vec![float], vec![next]];
     assert_eq!(got, expected);
 }
+
+#[test]
+fn dedup_numeric_keeps_rows_that_differ_after_a_text_cell() {
+    let wrk = Workdir::new("dedup_numeric_keeps_rows_that_differ_after_a_text_cell");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["product", "size"],
+            svec!["pen", "10"],
+            svec!["pen", "9"],
+            svec!["ink", "10"],
+            svec!["ink", "2"],
+            svec!["pen", "10"],
+        ],
+    );
+
+    let mut cmd = wrk.command("dedup");
+    cmd.arg("-N").arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["product", "size"],
+        svec!["ink", "2"],
+        svec!["ink", "10"],
+        svec!["pen", "9"],
+        svec!["pen", "10"],
+    ];
+    assert_eq!(got, expected);
+}

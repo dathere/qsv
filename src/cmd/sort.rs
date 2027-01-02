@@ -316,7 +316,9 @@ where
     }
 }
 
-/// Try parsing `a` and `b` as numbers when ordering
+/// Try parsing `a` and `b` as numbers when ordering. Cells that aren't numbers come
+/// before those that are and compare as bytes among themselves, so that two rows are
+/// only equal when all of their cells are.
 #[inline]
 pub fn iter_cmp_num<'a, L, R>(mut a: L, mut b: R) -> Ordering
 where
@@ -328,7 +330,7 @@ where
             (None, None) => return Ordering::Equal,
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
-            (Some(x), Some(y)) => match compare_num(x, y) {
+            (Some(x), Some(y)) => match compare_cells(x, y) {
                 Ordering::Equal => (),
                 non_eq => return non_eq,
             },
@@ -415,6 +417,22 @@ where
                 non_eq => return non_eq,
             },
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Cell<'a> {
+    Text(&'a [u8]),
+    Num(Number<'a>),
+}
+
+#[inline]
+fn compare_cells(a: Cell, b: Cell) -> Ordering {
+    match (a, b) {
+        (Cell::Num(x), Cell::Num(y)) => compare_num(x, y),
+        (Cell::Text(x), Cell::Text(y)) => x.cmp(y),
+        (Cell::Text(_), Cell::Num(_)) => Ordering::Less,
+        (Cell::Num(_), Cell::Text(_)) => Ordering::Greater,
     }
 }
 
@@ -608,30 +626,31 @@ fn big_int(bytes: &[u8]) -> Option<Number<'_>> {
 }
 
 #[inline]
-fn next_num<'a, X>(xs: &mut X) -> Option<Number<'a>>
+fn next_num<'a, X>(xs: &mut X) -> Option<Cell<'a>>
 where
     X: Iterator<Item = &'a [u8]>,
 {
-    match xs.next() {
-        Some(bytes) => {
-            // `atoi_simd` is the fast path for the common case; anything past `i64`
-            // goes through the standard parser so `u64` and `i128` values keep their
-            // precision instead of degrading to `f64`.
-            if let Ok(i) = atoi_simd::parse::<i64, false, false>(bytes) {
-                Some(Number::Int(i128::from(i)))
-            } else if let Some(i) = from_utf8(bytes).ok().and_then(|s| s.parse::<i128>().ok()) {
-                Some(Number::Int(i))
-            } else if let Some(big) = big_int(bytes) {
-                Some(big)
-            } else {
-                // If parsing as an integer failed, try parsing as f64
-                from_utf8(bytes)
-                    .ok()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .map(Number::Float)
-            }
-        },
-        None => None,
+    xs.next()
+        .map(|bytes| parse_num(bytes).map_or(Cell::Text(bytes), Cell::Num))
+}
+
+#[inline]
+fn parse_num(bytes: &[u8]) -> Option<Number<'_>> {
+    // `atoi_simd` is the fast path for the common case; anything past `i64`
+    // goes through the standard parser so `u64` and `i128` values keep their
+    // precision instead of degrading to `f64`.
+    if let Ok(i) = atoi_simd::parse::<i64, false, false>(bytes) {
+        Some(Number::Int(i128::from(i)))
+    } else if let Some(i) = from_utf8(bytes).ok().and_then(|s| s.parse::<i128>().ok()) {
+        Some(Number::Int(i))
+    } else if let Some(big) = big_int(bytes) {
+        Some(big)
+    } else {
+        // If parsing as an integer failed, try parsing as f64
+        from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(Number::Float)
     }
 }
 

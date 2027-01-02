@@ -408,6 +408,24 @@ fn replace_exact_no_substring_match() {
 }
 
 #[test]
+fn replace_exact_with_literal() {
+    let wrk = Workdir::new("replace_exact_with_literal");
+    wrk.create(
+        "data.csv",
+        vec![svec!["id", "score"], svec!["1", "10"], svec!["2", "1"]],
+    );
+    let mut cmd = wrk.command("replace");
+    cmd.args(["--exact", "--literal", "1", "one", "data.csv"]);
+
+    let (got, got_err): (Vec<Vec<String>>, String) =
+        wrk.read_stdout_and_stderr_on_success(&mut cmd);
+    // --literal must not turn --exact off and change "10"
+    let expected = vec![svec!["id", "score"], svec!["one", "10"], svec!["2", "one"]];
+    assert_eq!(got, expected);
+    assert_eq!(got_err, "2\n");
+}
+
+#[test]
 fn replace_exact_case_insensitive() {
     let wrk = Workdir::new("replace_exact_case_insensitive");
     wrk.create(

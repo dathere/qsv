@@ -211,10 +211,11 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         args.flag_unicode
     };
 
-    let arg_regex = if args.flag_literal {
-        regex::escape(&args.arg_regex)
-    } else if args.flag_exact {
+    let arg_regex = if args.flag_exact {
+        // check --exact first: it's also literal, so it must win when both are set
         format!("^{}$", regex::escape(&args.arg_regex))
+    } else if args.flag_literal {
+        regex::escape(&args.arg_regex)
     } else {
         args.arg_regex.clone()
     };

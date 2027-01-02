@@ -9890,7 +9890,10 @@ fn sqlp_translate_and_round_by_column() {
 fn sqlp_subquery_in_group_by_and_exists_under_or_in_join() {
     // pola-rs/polars#31883 and #31882
     let wrk = Workdir::new("sqlp_subquery_in_group_by_and_exists_under_or_in_join");
-    wrk.create("a.csv", vec![svec!["id"], svec!["1"], svec!["3"]]);
+    wrk.create(
+        "a.csv",
+        vec![svec!["id"], svec!["1"], svec!["3"], svec!["4"]],
+    );
     wrk.create(
         "b.csv",
         vec![svec!["id", "v"], svec!["1", "20"], svec!["2", ""]],
@@ -9899,7 +9902,7 @@ fn sqlp_subquery_in_group_by_and_exists_under_or_in_join() {
     cmd.args(["a.csv", "b.csv"])
         .arg("SELECT COUNT(*) AS n FROM a GROUP BY id > (SELECT MAX(id) FROM b) ORDER BY n");
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
-    assert_eq!(got, vec![svec!["n"], svec!["1"], svec!["1"]]);
+    assert_eq!(got, vec![svec!["n"], svec!["1"], svec!["2"]]);
 
     let mut cmd = wrk.command("sqlp");
     cmd.args(["a.csv", "b.csv"]).arg(
@@ -9916,19 +9919,33 @@ fn sqlp_subquery_in_group_by_and_exists_under_or_in_join() {
             svec!["3", "2"]
         ]
     );
+
+    // an EXISTS that finds no rows leaves only the equality match
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["a.csv", "b.csv"]).arg(
+        "SELECT a.id, b.id AS bid FROM a JOIN b ON a.id = b.id OR (a.id = 3 AND EXISTS (SELECT 1 \
+         FROM b WHERE v > 99)) ORDER BY 1, 2",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["id", "bid"], svec!["1", "1"]]);
 }
 
 #[test]
 fn sqlp_null_argument_is_checked_like_any_other() {
-    // pola-rs/polars#31911: a constant NULL skipped the GROUP BY check
+    // pola-rs/polars#31911: a constant NULL skipped the GROUP BY check and the type check
     let wrk = Workdir::new("sqlp_null_argument_is_checked_like_any_other");
-    wrk.create("t.csv", vec![svec!["g", "s"], svec!["a", "x"]]);
+    wrk.create("t.csv", vec![svec!["g", "s", "n"], svec!["a", "x", "5"]]);
     let mut cmd = wrk.command("sqlp");
     cmd.arg("t.csv")
         .arg("SELECT g, LEFT(s, NULL) AS r FROM t GROUP BY g");
-    let got = wrk.output_stderr(&mut cmd);
+    let got = wrk.stderr_on_error(&mut cmd);
     assert!(
         got.contains("'s' should participate in the GROUP BY"),
         "{got}"
     );
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg("SELECT LEFT(n, NULL) AS r FROM t");
+    let got = wrk.stderr_on_error(&mut cmd);
+    assert!(got.contains("expected `String`, got `i64`"), "{got}");
 }

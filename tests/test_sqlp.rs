@@ -6793,11 +6793,11 @@ fn sqlp_read_csv_list_of_paths() {
 }
 
 #[test]
-fn sqlp_decimal_cast_to_int_truncates() {
-    // pola-rs/polars#30069: a Decimal cast to an integer truncates toward zero.
-    // It used to round half to even (-1.7 -> -2, 1.99 -> 2). Exact numeric
-    // literals are Decimal since py-2.0.0, so this covers literal casts too.
-    let wrk = Workdir::new("sqlp_decimal_cast_to_int_truncates");
+fn sqlp_cast_to_int_rounds() {
+    // pola-rs/polars#31885: a SQL cast to an integer rounds, as in PostgreSQL. A Decimal
+    // (which includes exact numeric literals) rounds halves away from zero, a float to
+    // the even integer. It truncated toward zero before.
+    let wrk = Workdir::new("sqlp_cast_to_int_rounds");
     wrk.create(
         "dec.csv",
         vec![svec!["x"], svec!["-1.7"], svec!["2.5"], svec!["1.99"]],
@@ -6807,13 +6807,23 @@ fn sqlp_decimal_cast_to_int_truncates() {
     cmd.arg("SKIP_INPUT")
         .arg("SELECT CAST(-1.7 AS INT) AS a, CAST(1.99 AS BIGINT) AS b, CAST(-2.5 AS INT) AS c");
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
-    assert_eq!(got, vec![svec!["a", "b", "c"], svec!["-1", "1", "-2"]]);
+    assert_eq!(got, vec![svec!["a", "b", "c"], svec!["-2", "2", "-3"]]);
 
     let mut cmd = wrk.command("sqlp");
-    cmd.arg("dec.csv")
-        .arg("SELECT CAST(CAST(x AS DECIMAL(10,2)) AS INT) AS i FROM dec");
+    cmd.arg("dec.csv").arg(
+        "SELECT CAST(CAST(x AS DECIMAL(10,2)) AS INT) AS d, CAST(x AS INT) AS f, TRY_CAST(x AS \
+         INT) AS tf, CAST(TRUNC(x) AS INT) AS t FROM dec",
+    );
     let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
-    assert_eq!(got, vec![svec!["i"], svec!["-1"], svec!["2"], svec!["1"]]);
+    assert_eq!(
+        got,
+        vec![
+            svec!["d", "f", "tf", "t"],
+            svec!["-2", "-2", "-2", "-1"],
+            svec!["3", "2", "2", "2"],
+            svec!["2", "2", "2", "1"],
+        ]
+    );
 }
 
 // Polars SQL behavior changed between rev c7da28c and 34cc518.
@@ -9807,5 +9817,118 @@ fn sqlp_population_variance() {
             svec!["b", "0.0", "0.0", ""],
             svec!["c", "", "", ""],
         ]
+    );
+}
+
+#[test]
+fn sqlp_cast_to_smaller_decimal_scale_rounds_half_away_from_zero() {
+    // pola-rs/polars#31885: a tie rounded to the even digit before
+    let wrk = Workdir::new("sqlp_cast_to_smaller_decimal_scale_rounds_half_away_from_zero");
+    wrk.create("t.csv", vec![svec!["x"], svec!["0.125"], svec!["-0.125"]]);
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg(
+        "SELECT CAST(x AS DECIMAL(5,2)) AS f, CAST(CAST(x AS DECIMAL(5,3)) AS DECIMAL(5,2)) AS d \
+         FROM t",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["f", "d"],
+            svec!["0.13", "0.13"],
+            svec!["-0.13", "-0.13"]
+        ]
+    );
+}
+
+#[test]
+fn sqlp_decimal_division_keeps_16_decimals() {
+    // pola-rs/polars#31873: dividing by a literal such as 365.0 kept only 6 decimals
+    let wrk = Workdir::new("sqlp_decimal_division_keeps_16_decimals");
+    wrk.create("t.csv", vec![svec!["x"], svec!["152"]]);
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv").arg(
+        "SELECT x / 365.0 AS a, 100.0 * x / 365 AS b, CAST(x / 365.0 AS DECIMAL(10,2)) AS c FROM t",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["a", "b", "c"],
+            svec!["0.4164383561643836", "41.6438356164383562", "0.42"]
+        ]
+    );
+}
+
+#[test]
+fn sqlp_translate_and_round_by_column() {
+    // pola-rs/polars#31872 (TRANSLATE) and #31885 (ROUND's number of decimals from a column)
+    let wrk = Workdir::new("sqlp_translate_and_round_by_column");
+    wrk.create(
+        "t.csv",
+        vec![
+            svec!["s", "x", "n"],
+            svec!["(020) 555-1234", "1.26", "1"],
+            svec!["020.555.1234", "3.26", "0"],
+        ],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT TRANSLATE(s, '. ()', '--') AS s, ROUND(x, n) AS r FROM t");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["s", "r"],
+            svec!["020-555-1234", "1.3"],
+            svec!["020-555-1234", "3.0"]
+        ]
+    );
+}
+
+#[test]
+fn sqlp_subquery_in_group_by_and_exists_under_or_in_join() {
+    // pola-rs/polars#31883 and #31882
+    let wrk = Workdir::new("sqlp_subquery_in_group_by_and_exists_under_or_in_join");
+    wrk.create("a.csv", vec![svec!["id"], svec!["1"], svec!["3"]]);
+    wrk.create(
+        "b.csv",
+        vec![svec!["id", "v"], svec!["1", "20"], svec!["2", ""]],
+    );
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["a.csv", "b.csv"])
+        .arg("SELECT COUNT(*) AS n FROM a GROUP BY id > (SELECT MAX(id) FROM b) ORDER BY n");
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["n"], svec!["1"], svec!["1"]]);
+
+    let mut cmd = wrk.command("sqlp");
+    cmd.args(["a.csv", "b.csv"]).arg(
+        "SELECT a.id, b.id AS bid FROM a JOIN b ON a.id = b.id OR (a.id = 3 AND EXISTS (SELECT 1 \
+         FROM b WHERE v IS NULL)) ORDER BY 1, 2",
+    );
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(
+        got,
+        vec![
+            svec!["id", "bid"],
+            svec!["1", "1"],
+            svec!["3", "1"],
+            svec!["3", "2"]
+        ]
+    );
+}
+
+#[test]
+fn sqlp_null_argument_is_checked_like_any_other() {
+    // pola-rs/polars#31911: a constant NULL skipped the GROUP BY check
+    let wrk = Workdir::new("sqlp_null_argument_is_checked_like_any_other");
+    wrk.create("t.csv", vec![svec!["g", "s"], svec!["a", "x"]]);
+    let mut cmd = wrk.command("sqlp");
+    cmd.arg("t.csv")
+        .arg("SELECT g, LEFT(s, NULL) AS r FROM t GROUP BY g");
+    let got = wrk.output_stderr(&mut cmd);
+    assert!(
+        got.contains("'s' should participate in the GROUP BY"),
+        "{got}"
     );
 }

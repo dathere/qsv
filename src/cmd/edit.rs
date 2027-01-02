@@ -47,6 +47,10 @@ edit options:
                            If the .bak file already exists, the command errors instead of overwriting it.
                            Symbolic links are rejected; pass the resolved path instead.
                            (Other Windows reparse points such as junction points are not detected.)
+                           The delimiter, Snappy compression and Unix permissions are kept, except
+                           that group access is dropped if the new file gets a different group.
+                           Files qsv can read but not write back in the same format, such as .zip,
+                           .gz or Parquet files, are rejected.
 
 Common options:
     -h, --help             Display this message
@@ -56,7 +60,6 @@ Common options:
 
 use csv::Writer;
 use serde::Deserialize;
-use tempfile::NamedTempFile;
 
 use crate::{
     CliResult,
@@ -110,16 +113,22 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
 
     // Build the CSV reader and iterate over each record.
     let conf = Config::new(input.as_ref()).no_headers(true);
+    // these are converted to CSV on read, and the edit would replace them with that CSV
+    if let Some(p) = in_place_path.as_ref()
+        && conf.is_special_format()
+    {
+        return fail_clierror!(
+            "--in-place cannot write {} back in its original format; use --output instead.",
+            p.display()
+        );
+    }
     let mut rdr = conf.reader()?;
 
     // Place the in-place tempfile in the same directory as the input so the
-    // final persist is a same-filesystem rename (atomic and fast).
+    // final install is a same-filesystem rename (atomic and fast). DerivedFile gives it the
+    // input's mode, without opening it to a group the input doesn't admit.
     let mut tempfile = if let Some(p) = in_place_path.as_ref() {
-        let parent = p
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        Some(NamedTempFile::new_in(parent)?)
+        Some(util::DerivedFile::create(p, p, "edit")?)
     } else {
         None
     };
@@ -128,11 +137,10 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         let snappy = in_place_path
             .as_ref()
             .is_some_and(|p| is_snappy_extension(p));
-        let file = tf.as_file_mut();
         let out: Box<dyn std::io::Write> = if snappy {
-            Box::new(snap::write::FrameEncoder::new(file))
+            Box::new(snap::write::FrameEncoder::new(tf))
         } else {
-            Box::new(file)
+            Box::new(tf)
         };
         csv::WriterBuilder::new()
             .delimiter(conf.configured_delimiter())
@@ -195,6 +203,9 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         if !row_matched {
             return fail_clierror!("Row {row} not found.");
         }
+        // install() syncs too, but between the two renames below, when input_path is missing.
+        // Syncing the data here leaves it next to nothing to do there.
+        tempfile.sync()?;
         let backup_path = input_path.with_added_extension("bak");
         // Atomically reserve the backup path with create_new so a concurrent
         // process can't slip in between an existence check and the rename.
@@ -221,17 +232,17 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
         // only case rename refuses to overwrite is directory-on-directory,
         // which doesn't apply here since our placeholder is a regular file.
         std::fs::rename(&input_path, &backup_path)?;
-        // Persist the edited tempfile to input_path. Since the tempfile lives
+        // Install the edited tempfile at input_path. Since the tempfile lives
         // in the same directory as the input, this is an atomic same-fs rename.
         // The window between this and the rename above is two same-dir rename
         // syscalls — much smaller than the prior copy, but not zero. We accept
-        // the small window rather than copy-then-persist (which would halve
+        // the small window rather than copy-then-install (which would halve
         // throughput on every successful edit by doubling disk I/O); the only
         // loser is a concurrent reader hitting ENOENT.
         // NOTE: the rollback branch below is not covered by an automated test
-        // — reliably forcing tempfile.persist to fail after a successful rename
+        // — reliably forcing tempfile.install to fail after a successful rename
         // requires platform-specific filesystem manipulation.
-        if let Err(e) = tempfile.persist(&input_path) {
+        if let Err(e) = tempfile.install() {
             // Best-effort rollback: restore the original from the backup we
             // just took, so the user isn't left without input_path.
             let recovery = match std::fs::rename(&backup_path, &input_path) {
@@ -245,7 +256,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
             return fail_clierror!(
                 "Failed to install edited file at {}: {}. {}.",
                 input_path.display(),
-                e.error,
+                e,
                 recovery
             );
         }

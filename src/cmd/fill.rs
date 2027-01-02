@@ -400,10 +400,12 @@ impl Filler {
             }
         }
 
-        // Ensure any remaining buffers are dumped at the end.
-        for (key, group) in &self.grouper {
-            for buffered_row in self.buffer.remove(key).unwrap_or_default() {
-                wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
+        // Only visit groups at EOF if there are still rows to backfill.
+        if !self.buffer.is_empty() {
+            for (key, group) in &self.grouper {
+                for buffered_row in self.buffer.remove(key).unwrap_or_default() {
+                    wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
+                }
             }
         }
 

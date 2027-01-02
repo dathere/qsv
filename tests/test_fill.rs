@@ -341,6 +341,36 @@ fn fill_backfill_groupby_without_values_order() {
 }
 
 #[test]
+fn fill_backfill_interleaved_groups_at_eof() {
+    let wrk = Workdir::new("fill_backfill_interleaved_groups_at_eof");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["g", "a", "id"],
+            svec!["y", "", "1"],
+            svec!["x", "", "2"],
+            svec!["z", "value", "3"],
+            svec!["y", "", "4"],
+            svec!["x", "", "5"],
+        ],
+    );
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g", "--backfill", "--", "a", "in.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["g", "a", "id"],
+        svec!["z", "value", "3"],
+        svec!["y", "", "1"],
+        svec!["y", "", "4"],
+        svec!["x", "", "2"],
+        svec!["x", "", "5"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn fill_backfill_first_multiple_columns() {
     // --first with --backfill was already right; keep it that way.
     let wrk = Workdir::new("fill_backfill_first_multiple_columns");

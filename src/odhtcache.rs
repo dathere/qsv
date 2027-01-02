@@ -91,7 +91,7 @@ impl Config for ExtDedupConfigImpl {
 }
 
 pub struct ExtDedupCache {
-    memo:             HashSet<String>,
+    memo:             HashSet<Vec<u8>>,
     memo_limit:       u64,
     memo_size:        u64,
     temp_file:        Option<NamedTempFile>,
@@ -140,8 +140,8 @@ impl ExtDedupCache {
 
     /// The on-disk key for an item: a single 128-bit digest, whatever the length.
     #[inline]
-    fn item_key(item: &str) -> [u8; 16] {
-        xxh3_128(item.as_bytes()).to_le_bytes()
+    fn item_key(item: &[u8]) -> [u8; 16] {
+        xxh3_128(item).to_le_bytes()
     }
 
     /// Allocate and initialize a fresh on-disk table with room for `capacity` items,
@@ -222,7 +222,8 @@ impl ExtDedupCache {
     /// silently forgets an item re-emits that item's duplicates into the output
     /// with a zero exit code, which is worse than failing outright.
     #[inline]
-    pub fn insert(&mut self, item: &str) -> CliResult<bool> {
+    pub fn insert(&mut self, item: impl AsRef<[u8]>) -> CliResult<bool> {
+        let item = item.as_ref();
         // Membership must consult both tiers: once spilled, an item lives only on
         // disk and a memo-only check would treat it as new.
         if self.memo.contains(item) || self.contains_on_disk(item) {
@@ -261,14 +262,15 @@ impl ExtDedupCache {
     /// cache's public API for read-only callers.
     #[inline]
     #[allow(dead_code)]
-    pub fn contains(&self, item: &str) -> bool {
+    pub fn contains(&self, item: impl AsRef<[u8]>) -> bool {
+        let item = item.as_ref();
         self.memo.contains(item) || self.contains_on_disk(item)
     }
 
     /// Check if an item exists in the on-disk hash table.
     /// Returns false when the disk cache has not been initialized yet.
     #[inline]
-    fn contains_on_disk(&self, item: &str) -> bool {
+    fn contains_on_disk(&self, item: &[u8]) -> bool {
         if !self.disk_initialized {
             return false;
         }
@@ -278,7 +280,7 @@ impl ExtDedupCache {
     }
 
     /// Insert an item into the on-disk table, growing the table first if it is full.
-    fn insert_on_disk(&mut self, item: &str) -> CliResult<()> {
+    fn insert_on_disk(&mut self, item: &[u8]) -> CliResult<()> {
         if !self.disk_initialized {
             // `spill_to_disk` is the only thing that brings the disk tier online,
             // and every caller reaches here through it. Erroring rather than

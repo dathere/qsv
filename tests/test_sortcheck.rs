@@ -816,3 +816,34 @@ fn sortcheck_numeric_big_integer_against_float() {
     cmd.arg("--numeric").arg("unsorted.csv");
     wrk.assert_err(&mut cmd);
 }
+
+#[test]
+fn sortcheck_numeric_checks_the_order_of_text_cells() {
+    let wrk = Workdir::new("sortcheck_numeric_checks_the_order_of_text_cells");
+    wrk.create(
+        "sorted.csv",
+        vec![svec!["id"], svec!["A17"], svec!["B22"], svec!["9"]],
+    );
+    wrk.create(
+        "unsorted.csv",
+        vec![svec!["id"], svec!["B22"], svec!["A17"], svec!["9"]],
+    );
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("sorted.csv");
+    wrk.assert_success(&mut cmd);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--numeric").arg("unsorted.csv");
+    wrk.assert_err(&mut cmd);
+}
+
+#[test]
+fn sortcheck_natural_rejects_a_prefix_after_the_longer_name() {
+    let wrk = Workdir::new("sortcheck_natural_rejects_a_prefix_after_the_longer_name");
+    wrk.create("in.csv", vec![svec!["name"], svec!["Anna"], svec!["Ann"]]);
+
+    let mut cmd = wrk.command("sortcheck");
+    cmd.arg("--natural").arg("in.csv");
+    wrk.assert_err(&mut cmd);
+}

@@ -6006,3 +6006,40 @@ fn ckan_groups_become_theme_concepts_in_the_portals_group_scheme() {
         out["projection_warnings"]
     );
 }
+
+#[test]
+fn profile_statscache_mode_none() {
+    // QSV_STATSCACHE_MODE=none wrote a profile with no stats and a column_count of 0
+    let wrk = Workdir::new("profile_statscache_mode_none");
+    seed_geo_csv(&wrk);
+    let profile = |mode: &str| -> Value {
+        let mut cmd = wrk.command("profile");
+        cmd.env("QSV_STATSCACHE_MODE", mode)
+            .args(["in.csv", "-o", "out.json"]);
+        wrk.assert_success(&mut cmd);
+        read_output(&wrk, "out.json")
+    };
+
+    let without_cache = profile("none");
+    assert_eq!(
+        without_cache.pointer("/dpp/dataset_stats/column_count"),
+        Some(&json!(6))
+    );
+    // no stats cache is left beside the input
+    for artifact in [
+        "in.stats.csv",
+        "in.stats.csv.json",
+        "in.stats.csv.data.jsonl",
+    ] {
+        assert!(!wrk.path(artifact).exists(), "{artifact} was created");
+    }
+
+    // the stats are the same as with the cache
+    let with_cache = profile("auto");
+    assert!(
+        without_cache["stats"]
+            .as_object()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert_eq!(without_cache["stats"], with_cache["stats"]);
+}

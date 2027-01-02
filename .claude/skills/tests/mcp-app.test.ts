@@ -13,8 +13,12 @@ import assert from "node:assert";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { EXTENSION_ID, getUiCapability, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js";
 import { ELICITATION_EXEMPT_TOOLS } from "../src/tool-constants.js";
-import { createTestDir, cleanupTestDir } from "./test-helpers.js";
+import { createTestDir, cleanupTestDir, QSV_AVAILABLE } from "./test-helpers.js";
 
 describe("MCP App tool definitions", () => {
   test("qsv_set_working_dir includes _meta.ui when enableMcpApps is true", async () => {
@@ -109,6 +113,63 @@ describe("clientSupportsApps detection", () => {
     const result = getUiCapability(caps);
     assert.ok(result, "should return capability object");
     assert.ok(result!.mimeTypes?.includes(RESOURCE_MIME_TYPE));
+  });
+});
+
+describe("MCP Apps support over a real connection", { skip: !QSV_AVAILABLE }, () => {
+  const serverPath = fileURLToPath(new URL("../src/mcp-server.js", import.meta.url));
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = await createTestDir("qsv-mcp-apps");
+  });
+
+  afterEach(async () => {
+    await cleanupTestDir(testDir);
+  });
+
+  async function browseDirectoryAs(capabilities: ClientCapabilities, enableApps = "true") {
+    const env: Record<string, string> = {
+      ...getDefaultEnvironment(),
+      QSV_MCP_WORKING_DIR: testDir,
+      QSV_MCP_ALLOWED_DIRS: testDir,
+      QSV_MCP_ENABLE_APPS: enableApps,
+    };
+    if (process.env.QSV_MCP_BIN_PATH) env.QSV_MCP_BIN_PATH = process.env.QSV_MCP_BIN_PATH;
+
+    const client = new Client({ name: "mcp-app-test", version: "1.0.0" }, { capabilities });
+    try {
+      await client.connect(
+        new StdioClientTransport({ command: process.execPath, args: [serverPath], env, cwd: testDir, stderr: "ignore" }),
+      );
+      const { tools } = await client.listTools();
+      const result = await client.callTool({ name: "qsv_browse_directory", arguments: { directory: testDir } });
+      return {
+        listed: tools.some((tool) => tool.name === "qsv_browse_directory"),
+        refused: result.isError === true,
+      };
+    } finally {
+      await client.close();
+    }
+  }
+
+  const appsCapable = { extensions: { [EXTENSION_ID]: { mimeTypes: [RESOURCE_MIME_TYPE] } } };
+
+  test("a client that declares the ui extension can use qsv_browse_directory", async () => {
+    assert.deepStrictEqual(await browseDirectoryAs(appsCapable), { listed: true, refused: false });
+  });
+
+  test("a client without the ui extension cannot", async () => {
+    assert.deepStrictEqual(await browseDirectoryAs({}), { listed: false, refused: true });
+  });
+
+  test("a ui extension without the MCP App MIME type is not enough", async () => {
+    const capabilities = { extensions: { [EXTENSION_ID]: { mimeTypes: ["text/html"] } } };
+    assert.deepStrictEqual(await browseDirectoryAs(capabilities), { listed: false, refused: true });
+  });
+
+  test("QSV_MCP_ENABLE_APPS=false turns it off for a capable client", async () => {
+    assert.deepStrictEqual(await browseDirectoryAs(appsCapable, "false"), { listed: false, refused: true });
   });
 });
 

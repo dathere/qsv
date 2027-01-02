@@ -59,7 +59,7 @@ sort options:
                             Takes precedence over --numeric. Composes with --ignore-case.
     -i, --ignore-case       Compare strings disregarding case. Ignored under pure
                             numeric comparison (i.e. --numeric without --natural),
-                            since numeric comparison is case-insensitive by definition.
+                            which compares cells that aren't numbers as bytes.
     --all                   Check all records. Do not stop/short-circuit the check
                             on the first unsorted record.
     --json                  Return results in JSON format, scanning --all records.

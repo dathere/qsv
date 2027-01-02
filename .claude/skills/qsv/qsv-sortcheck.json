@@ -27,7 +27,7 @@
       {
         "flag": "--ignore-case",
         "type": "flag",
-        "description": "Compare strings disregarding case. Ignored under pure numeric comparison (i.e. --numeric without --natural), since numeric comparison is case-insensitive by definition."
+        "description": "Compare strings disregarding case. Ignored under pure numeric comparison (i.e. --numeric without --natural), which compares cells that aren't numbers as bytes."
       },
       {
         "flag": "--json",

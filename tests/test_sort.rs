@@ -920,3 +920,68 @@ fn sort_numeric_unique_keeps_distinct_text() {
     ];
     assert_eq!(got, expected);
 }
+
+#[test]
+fn sort_natural_unique_keeps_names_that_start_alike() {
+    let wrk = Workdir::new("sort_natural_unique_keeps_names_that_start_alike");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["name"],
+            svec!["Annabel"],
+            svec!["file10"],
+            svec!["Ann"],
+            svec!["file"],
+            svec!["Anna"],
+            svec!["file9"],
+            svec!["Ann"],
+        ],
+    );
+
+    let mut cmd = wrk.command("sort");
+    cmd.args(["--natural", "-u"]).arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["name"],
+        svec!["Ann"],
+        svec!["Anna"],
+        svec!["Annabel"],
+        svec!["file"],
+        svec!["file9"],
+        svec!["file10"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn sort_natural_unique_keeps_long_and_zero_padded_numbers() {
+    let wrk = Workdir::new("sort_natural_unique_keeps_long_and_zero_padded_numbers");
+
+    // Past i64, and two cells whose numbers are all equal.
+    let long = format!("id{}", "9".repeat(20));
+    let longer = format!("id1{}", "0".repeat(20));
+    wrk.create(
+        "in.csv",
+        vec![
+            vec!["id".to_string()],
+            vec![longer.clone()],
+            vec!["id01-1".to_string()],
+            vec![long.clone()],
+            vec!["id1-01".to_string()],
+        ],
+    );
+
+    let mut cmd = wrk.command("sort");
+    cmd.args(["--natural", "-u"]).arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        vec!["id".to_string()],
+        vec!["id1-01".to_string()],
+        vec!["id01-1".to_string()],
+        vec![long],
+        vec![longer],
+    ];
+    assert_eq!(got, expected);
+}

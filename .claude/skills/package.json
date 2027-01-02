@@ -41,7 +41,7 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^1.7.2",
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "wink-bm25-text-search": "^3.0.0",
     "wink-nlp-utils": "^2.1.0",

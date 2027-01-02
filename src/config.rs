@@ -1131,6 +1131,14 @@ impl Config {
                         self.format_error.clone().unwrap(),
                     ));
                 }
+                if self.snappy {
+                    // decompressed data can't seek, so read it from a temporary file, which
+                    // is deleted when the reader is dropped
+                    let mut plain = tempfile::tempfile()?;
+                    io::copy(&mut self.io_reader()?, &mut plain)?;
+                    io::Seek::rewind(&mut plain)?;
+                    return Ok(self.from_reader(Box::new(plain)));
+                }
                 let base = self.preamble_len(p)?;
                 self.from_reader(Box::new(HeaderStart::new(fs::File::open(p)?, base)?))
             },

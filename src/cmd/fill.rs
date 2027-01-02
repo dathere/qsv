@@ -148,11 +148,14 @@ impl ops::Deref for ByteRecord {
 }
 
 type GroupKey = Option<ByteRecord>;
-type GroupBuffer = HashMap<GroupKey, Vec<ByteRecord>>;
-// Keeps the groups in the order of their first rows, so that the rows still buffered at the
-// end of the CSV are written in the same order on every run.
-type Grouper = IndexMap<GroupKey, GroupValues, foldhash::fast::RandomState>;
+type GroupBuffer = IndexMap<GroupKey, PendingRows, foldhash::fast::RandomState>;
+type Grouper = HashMap<GroupKey, GroupValues>;
 type GroupKeySelection = Option<Selection>;
+
+struct PendingRows {
+    start: u64,
+    rows:  Vec<ByteRecord>,
+}
 
 trait GroupKeyConstructor {
     fn key(&self, record: &csv::ByteRecord) -> Result<GroupKey, String>;
@@ -317,10 +320,10 @@ struct Filler {
 impl Filler {
     fn new(groupby: GroupKeySelection, select: Selection) -> Self {
         Self {
-            grouper: Grouper::default(),
+            grouper: Grouper::new(),
             groupby,
             select,
-            buffer: GroupBuffer::new(),
+            buffer: GroupBuffer::default(),
             first: false,
             backfill: false,
             default_value: None,
@@ -389,10 +392,14 @@ impl Filler {
 
             // Handle buffering rows which still have nulls.
             if self.select.iter().any(|&i| row[i].is_empty()) {
-                self.buffer.entry(key.clone()).or_default().push(row);
+                let pending = self.buffer.entry(key).or_insert_with(|| PendingRows {
+                    start: rdr.position().record(),
+                    rows:  Vec::new(),
+                });
+                pending.rows.push(row);
             } else {
-                if let Some(rows) = self.buffer.remove(&key) {
-                    for buffered_row in rows {
+                if let Some(pending) = self.buffer.swap_remove(&key) {
+                    for buffered_row in pending.rows {
                         wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
                     }
                 }
@@ -400,12 +407,16 @@ impl Filler {
             }
         }
 
-        // Only visit groups at EOF if there are still rows to backfill.
-        if !self.buffer.is_empty() {
-            for (key, group) in &self.grouper {
-                for buffered_row in self.buffer.remove(key).unwrap_or_default() {
-                    wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
-                }
+        // swap_remove avoids shifting every later group on each flush. Restore the
+        // order of the first still-pending rows only for the groups left at EOF.
+        let pending = self
+            .buffer
+            .sorted_unstable_by(|_, a, _, b| a.start.cmp(&b.start));
+        for (key, pending_rows) in pending {
+            // safety: every buffered key was inserted into grouper above and never removed.
+            let group = self.grouper.get(&key).unwrap();
+            for buffered_row in pending_rows.rows {
+                wtr.write_record(group.fill_leading(&self.select, buffered_row).iter())?;
             }
         }
 

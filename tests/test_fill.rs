@@ -371,6 +371,38 @@ fn fill_backfill_interleaved_groups_at_eof() {
 }
 
 #[test]
+fn fill_backfill_group_pending_again_after_flush() {
+    // An empty default disables forward fill, so y can start buffering again.
+    let wrk = Workdir::new("fill_backfill_group_pending_again_after_flush");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["g", "a", "id"],
+            svec!["y", "", "1"],
+            svec!["x", "", "2"],
+            svec!["z", "", "3"],
+            svec!["y", "value", "4"],
+            svec!["y", "", "5"],
+        ],
+    );
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g", "--backfill", "--default", ""])
+        .args(["--", "a", "in.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["g", "a", "id"],
+        svec!["y", "", "1"],
+        svec!["y", "value", "4"],
+        svec!["x", "", "2"],
+        svec!["z", "", "3"],
+        svec!["y", "", "5"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn fill_backfill_first_multiple_columns() {
     // --first with --backfill was already right; keep it that way.
     let wrk = Workdir::new("fill_backfill_first_multiple_columns");

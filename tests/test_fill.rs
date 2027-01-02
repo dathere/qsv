@@ -321,6 +321,88 @@ fn fill_backfill_multiple_columns_groupby() {
 }
 
 #[test]
+fn fill_backfill_groupby_without_values_order() {
+    // Groups that never get a valid value are written at the end, in the order of
+    // their first rows. Their order used to be random, and change on every run.
+    let wrk = Workdir::new("fill_backfill_groupby_without_values_order");
+    let mut rows = vec![svec!["g", "a"]];
+    rows.extend((0..20).map(|g| vec![format!("g{g}"), String::new()]));
+    wrk.create("in.csv", rows.clone());
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g"])
+        .arg("--backfill")
+        .arg("--")
+        .arg("a")
+        .arg("in.csv");
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    assert_eq!(got, rows);
+}
+
+#[test]
+fn fill_backfill_interleaved_groups_at_eof() {
+    let wrk = Workdir::new("fill_backfill_interleaved_groups_at_eof");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["g", "a", "id"],
+            svec!["y", "", "1"],
+            svec!["x", "", "2"],
+            svec!["z", "value", "3"],
+            svec!["y", "", "4"],
+            svec!["x", "", "5"],
+        ],
+    );
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g", "--backfill", "--", "a", "in.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["g", "a", "id"],
+        svec!["z", "value", "3"],
+        svec!["y", "", "1"],
+        svec!["y", "", "4"],
+        svec!["x", "", "2"],
+        svec!["x", "", "5"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn fill_backfill_group_pending_again_after_flush() {
+    // An empty default disables forward fill, so y can start buffering again.
+    let wrk = Workdir::new("fill_backfill_group_pending_again_after_flush");
+    wrk.create(
+        "in.csv",
+        vec![
+            svec!["g", "a", "id"],
+            svec!["y", "", "1"],
+            svec!["x", "", "2"],
+            svec!["z", "", "3"],
+            svec!["y", "value", "4"],
+            svec!["y", "", "5"],
+        ],
+    );
+
+    let mut cmd = wrk.command("fill");
+    cmd.args(["-g", "g", "--backfill", "--default", ""])
+        .args(["--", "a", "in.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let expected = vec![
+        svec!["g", "a", "id"],
+        svec!["y", "", "1"],
+        svec!["y", "value", "4"],
+        svec!["x", "", "2"],
+        svec!["z", "", "3"],
+        svec!["y", "", "5"],
+    ];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn fill_backfill_first_multiple_columns() {
     // --first with --backfill was already right; keep it that way.
     let wrk = Workdir::new("fill_backfill_first_multiple_columns");

@@ -47,7 +47,7 @@ qsv table --help
 |--------|------|-------------|--------|
 | &nbsp;`‑w,`<br>`‑‑width`&nbsp; | integer | The minimum width of each column. | `2` |
 | &nbsp;`‑p,`<br>`‑‑pad`&nbsp; | integer | The minimum number of spaces between each column. | `2` |
-| &nbsp;`‑a,`<br>`‑‑align`&nbsp; | string | How entries should be aligned in a column. Options: "left", "right", "center", "leftendtab", "leftfwf". "leftendtab" is a special alignment that similar to "left" but with whitespace padding ending with a tab character. The resulting output still validates as a valid TSV file, while also being more human-readable (aka "aligned" TSV). "leftfwf" is similar to "left" with Fixed Width Format alignment. The first line is a comment (prefixed with "#") that enumerates the position (1-based, comma-separated) of each column. | `left` |
+| &nbsp;`‑a,`<br>`‑‑align`&nbsp; | string | How entries should be aligned in a column. Options: "left", "right", "center", "leftendtab", "leftfwf". "leftendtab" is a special alignment that similar to "left" but with whitespace padding ending with a tab character. The resulting output still validates as a valid TSV file, while also being more human-readable (aka "aligned" TSV). "leftfwf" is similar to "left" with Fixed Width Format alignment. The first line is a comment (prefixed with "#") that enumerates the position (1-based, in bytes, comma-separated) of each column. Columns are padded by bytes too, so they can look misaligned when the data isn't ASCII. | `left` |
 | &nbsp;`‑c,`<br>`‑‑condense`&nbsp; | integer | Limits the length of each field to the value specified. If the field is UTF-8 encoded, then &lt;arg&gt; refers to the number of code points. Otherwise, it refers to the number of bytes. |  |
 
 <a name="common-options"></a>

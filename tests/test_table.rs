@@ -180,3 +180,39 @@ fn table_leftfwf_align() {
         "#1,10,15\nh1       h2   h3\nabcdefg  a    a\na        abc  z"
     );
 }
+
+#[test]
+fn table_leftfwf_non_ascii_counts_bytes() {
+    let wrk = Workdir::new("table_leftfwf_non_ascii_counts_bytes");
+    wrk.create("in.csv", vec![svec!["name", "n"], svec!["日本", "1"]]);
+
+    let mut cmd = wrk.command("table");
+    cmd.args(["--align", "leftfwf", "in.csv"]);
+
+    let got: String = wrk.stdout(&mut cmd);
+    // "日本" is 6 bytes, so the second column starts at byte 9
+    assert_eq!(&*got, "#1,9\nname    n\n日本  1");
+}
+
+#[test]
+fn table_leftfwf_one_column() {
+    let wrk = Workdir::new("table_leftfwf_one_column");
+    wrk.create("in.csv", vec![svec!["h1"], svec!["abc"], svec!["d"]]);
+
+    let mut cmd = wrk.command("table");
+    cmd.args(["--align", "leftfwf", "in.csv"]);
+
+    let got: String = wrk.stdout(&mut cmd);
+    assert_eq!(&*got, "#1\nh1\nabc\nd");
+}
+
+#[test]
+fn table_leftfwf_unequal_lengths() {
+    let wrk = Workdir::new("table_leftfwf_unequal_lengths");
+    wrk.create_from_string("in.csv", "title\na,b\n");
+
+    let mut cmd = wrk.command("table");
+    cmd.args(["--align", "leftfwf", "in.csv"]);
+
+    wrk.assert_err(&mut cmd);
+}

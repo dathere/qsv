@@ -341,8 +341,9 @@ impl RequestedRange {
             .map(|r| r - 1)
     }
 
-    /// `worksheet_size` is from range.getsize, height,width. 1 indexed.
-    fn from_string(range: &str, worksheet_size: (usize, usize)) -> CliResult<RequestedRange> {
+    /// An end that `range` leaves open goes as far as the used area of `sheet_range`, which
+    /// doesn't have to begin in the first row and column.
+    fn from_string(range: &str, sheet_range: &Range<Data>) -> CliResult<RequestedRange> {
         let Some((start, end)) = range.split_once(':') else {
             return fail_clierror!("Unable to parse range string");
         };
@@ -352,12 +353,12 @@ impl RequestedRange {
         let start_col = Self::parse_col(start);
         let end_col = Self::parse_col(end);
 
+        let first = sheet_range.start().unwrap_or_default();
+        let last = sheet_range.end().unwrap_or_default();
+
         Ok(RequestedRange {
-            start: (start_row.unwrap_or(0), start_col.unwrap_or(0)),
-            end:   (
-                end_row.unwrap_or_else(|| (worksheet_size.0 as u32).saturating_sub(1)),
-                end_col.unwrap_or_else(|| (worksheet_size.1 as u32).saturating_sub(1)),
-            ),
+            start: (start_row.unwrap_or(first.0), start_col.unwrap_or(first.1)),
+            end:   (end_row.unwrap_or(last.0), end_col.unwrap_or(last.1)),
         })
     }
 }
@@ -1008,7 +1009,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     Some(result) => result?,
                     _ => Range::empty(),
                 };
-                RequestedRange::from_string(requested_range, sheet_range.get_size())?
+                RequestedRange::from_string(requested_range, &sheet_range)?
             } else if name_contains_exclamation {
                 // if there is an exclamation mark, we treat it as a range in an explicitly named
                 // sheet parse the range string to get the sheet name and the range
@@ -1021,7 +1022,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     &mut sheet_range,
                     &mut sheets,
                 )?;
-                RequestedRange::from_string(&range_str, sheet_range.get_size())?
+                RequestedRange::from_string(&range_str, &sheet_range)?
             } else {
                 // if there is no colon, we treat it as a named range
                 let wb = open_workbook_auto(path)?;
@@ -1047,7 +1048,7 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     &mut sheet_range,
                     &mut sheets,
                 )?;
-                RequestedRange::from_string(&range_str, sheet_range.get_size())?
+                RequestedRange::from_string(&range_str, &sheet_range)?
             };
             info!("parsed_range: {parsed_range:?}");
             let range_result = match (sheet_range.start(), sheet_range.end()) {
@@ -1055,6 +1056,13 @@ pub fn run(argv: &[&str]) -> CliResult<()> {
                     if parsed_range.start < start || parsed_range.end > end {
                         return fail_clierror!(
                             "Cannot retrieve range \"{requested_range}\": larger than sheet"
+                        );
+                    }
+                    if parsed_range.start.0 > parsed_range.end.0
+                        || parsed_range.start.1 > parsed_range.end.1
+                    {
+                        return fail_clierror!(
+                            "Cannot retrieve range \"{requested_range}\": it ends before it starts"
                         );
                     }
                     sheet_range.range(parsed_range.start, parsed_range.end)

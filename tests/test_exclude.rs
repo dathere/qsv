@@ -314,3 +314,39 @@ fn exclude_1497_empty_fields() {
 
     assert_eq!(got, expected);
 }
+
+#[test]
+fn exclude_snappy_inputs() {
+    let wrk = Workdir::new("exclude_snappy_inputs");
+    wrk.create(
+        "all.csv",
+        vec![svec!["1", "x"], svec!["2", "y"], svec!["3", "z"]],
+    );
+    wrk.create("gone.csv", vec![svec!["1"], svec!["3"]]);
+    for name in ["all.csv", "gone.csv"] {
+        let mut cmd = wrk.command("snappy");
+        cmd.args(["compress", name, "--output", &format!("{name}.sz")]);
+        wrk.assert_success(&mut cmd);
+    }
+
+    for (all, gone) in [
+        ("all.csv", "gone.csv.sz"),
+        ("all.csv.sz", "gone.csv"),
+        ("all.csv.sz", "gone.csv.sz"),
+    ] {
+        let mut cmd = wrk.command("exclude");
+        cmd.arg("--no-headers").args(["1", all, "1", gone]);
+        let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+        assert_eq!(got, vec![svec!["2", "y"]], "{all} {gone}");
+    }
+
+    // with headers, a column can be selected by its name
+    wrk.create("named.csv", vec![svec!["id"], svec!["1"], svec!["3"]]);
+    let mut cmd = wrk.command("snappy");
+    cmd.args(["compress", "named.csv", "--output", "named.csv.sz"]);
+    wrk.assert_success(&mut cmd);
+    let mut cmd = wrk.command("exclude");
+    cmd.args(["id", "named.csv.sz", "1", "gone.csv"]);
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    assert_eq!(got, vec![svec!["id"], svec!["1"]]);
+}

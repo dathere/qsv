@@ -950,6 +950,19 @@ fn search_exact_no_match_substring() {
 }
 
 #[test]
+fn search_exact_with_literal() {
+    let wrk = Workdir::new("search_exact_with_literal");
+    wrk.create("data.csv", data_with_dots(true));
+    let mut cmd = wrk.command("search");
+    cmd.args(["--exact", "--literal", "J. Bloggs", "data.csv"]);
+
+    let got: Vec<Vec<String>> = wrk.read_stdout_on_success(&mut cmd);
+    // --literal must not turn --exact off and match "F. J. Bloggs"
+    let expected = vec![svec!["id", "name"], svec!["3", "J. Bloggs"]];
+    assert_eq!(got, expected);
+}
+
+#[test]
 fn search_exact_case_insensitive() {
     let wrk = Workdir::new("search_exact_case_insensitive");
     wrk.create("data.csv", data_with_dots(true));

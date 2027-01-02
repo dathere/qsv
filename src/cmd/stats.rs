@@ -283,10 +283,12 @@ stats options:
                                              differ slightly between --jobs values:
                                              parallel runs then merge one sketch per chunk,
                                              and the result can depend on how the rows were
-                                             split. Runs with the same --jobs value match,
-                                             so pin it when comparing cardinality across
-                                             runs. Without an index no sketches are merged,
-                                             so the --jobs value makes no difference.
+                                             split. Runs with the same --jobs value normally
+                                             match, but a large file can be split differently
+                                             when available memory changes. Use --jobs 1 for
+                                             a repeatable estimate. Without an index no
+                                             sketches are merged, so the --jobs value makes
+                                             no difference.
                                            * Requires a little-endian target. Apache
                                              DataSketches does not support big-endian
                                              platforms (e.g., s390x); on those builds,
@@ -7711,10 +7713,11 @@ impl Commute for Stats {
         // Merge HLL sketches via a transient HllUnion. The merged estimate is NOT merge-order-
         // nor chunk-count-invariant: from roughly 400 to a few thousand distinct values, it
         // can vary by a few percent with how the rows were split and the order the sketches
-        // are folded in. Runs with the same --jobs are reproducible only because
-        // `merge_chunks_in_order` folds the chunks in file order. The lg_k here MUST match the
-        // HLL_LG_K used in `Stats::new`; reading from the same constant prevents a silent precision
-        // downgrade if one site is bumped.
+        // are folded in. `merge_chunks_in_order` folds them in file order, so runs with the same
+        // chunk boundaries are reproducible. Those follow --jobs, but on large files can also
+        // shift with available memory (`calculate_dynamic_chunk_size`). The lg_k here MUST match
+        // the HLL_LG_K used in `Stats::new`; reading from the same constant prevents a silent
+        // precision downgrade if one site is bumped.
         //
         // Skipped on big-endian targets: `HllSlot` is always `Default` (the inner
         // `Option<HllSketchStub>` is always `None`) since Apache DataSketches is

@@ -35,17 +35,17 @@
   "author": "Joel Natividad",
   "license": "MIT",
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^20.19.43",
     "archiver": "^8.0.0",
     "c8": "^10.0.0",
     "typescript": "^5.0.0"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.2",
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "wink-bm25-text-search": "^3.0.0",
     "wink-nlp-utils": "^2.1.0",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.1"
   },
   "overrides": {
     "test-exclude": {

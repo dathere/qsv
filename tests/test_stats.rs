@@ -8381,6 +8381,36 @@ fn stats_cardinality_method_approx_within_envelope() {
 }
 
 #[test]
+fn stats_cardinality_method_approx_merges_indexed_chunks() {
+    // Only an indexed parallel run merges per-chunk HLL sketches. Repeats are adjacent, so each
+    // chunk holds different values and dropping any chunk's sketch undercounts.
+    let wrk = Workdir::new("stats_cardinality_method_approx_merges_indexed_chunks");
+    let mut rows = vec![svec!["few", "many"]];
+    for i in 0..40_000_u32 {
+        rows.push(vec![format!("f{}", i / 2_000), format!("m{}", i / 4)]);
+    }
+    wrk.create("data.csv", rows);
+    let mut idx = wrk.command("index");
+    idx.arg("data.csv");
+    wrk.assert_success(&mut idx);
+
+    let mut cmd = wrk.command("stats");
+    cmd.args(["--cardinality", "--cardinality-method", "approx"])
+        .args(["--jobs", "4"])
+        .arg("data.csv");
+    let got: Vec<Vec<String>> = wrk.read_stdout(&mut cmd);
+    let col = got[0].iter().position(|h| h == "cardinality").unwrap();
+    let card = |row: usize| got[row][col].parse::<f64>().unwrap();
+
+    assert_eq!(card(1), 20.0, "a low cardinality is exact after merging");
+    let many = card(2);
+    assert!(
+        (many - 10_000.0).abs() / 10_000.0 < 0.05,
+        "merged approx cardinality = {many} not within 5% of 10_000"
+    );
+}
+
+#[test]
 fn stats_cardinality_method_approx_no_cap_sentinel() {
     // Under approx, the --mode-cardinality-cap should NOT cause the cardinality column
     // to emit ">=<cap>" — HLL provides an estimate at fixed memory regardless of cap.
